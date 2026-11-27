@@ -1,0 +1,518 @@
+from __future__ import annotations
+
+import json
+from datetime import date, datetime, timedelta
+from typing import Literal
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import case, func, select
+from sqlalchemy.orm import Session, aliased
+
+from app.api.dependencies import get_current_employee
+from app.api.endpoints.management.management_overview import _active_context
+from app.authorization.policy_scope_evaluator import decide
+from app.authorization.attendance_action_authorization import _identity
+from app.core import get_db
+from app.models.action_registry import ActionRegistryRecord
+from app.models.attendance_schedule import AttendanceSchedule, AttendanceScheduleAssignment
+from app.models.employees import Employees
+from app.models.positions import Position
+from app.models.shift import Shift
+from app.models.site_location import SiteLocation
+from app.models.time_record import TimeRecord
+from app.models.time_checkout import TimeCheckout
+from app.services.attendance_report_status import attendance_flags
+from app.services.attendance_schedule import AttendancePlan, resolve_attendance_plan
+from app.services.attendance_window import build_attendance_window
+
+router = APIRouter(prefix="/attendance", tags=["attendance"])
+
+
+def _format_time(value: object | None) -> str | None:
+    return str(value)[:5] if value is not None else None
+
+
+def _record_location(site: SiteLocation | None, location_type: str | None, action: str) -> dict | None:
+    if site is None and location_type != "UNREGISTERED":
+        return None
+    return {
+        "location_id": site.location_id if site else None,
+        "location_type": "REGISTERED" if site else "UNREGISTERED",
+        "location_name": site.location_name if site else "สถานที่นอกระบบ",
+        "latitude": float(site.latitude) if site else None,
+        "longitude": float(site.longitude) if site else None,
+        "radius_meter": site.radius_meter if site else None,
+        "grace_meter": site.grace_meter if site else None,
+        "location_detail": site.location_detail if site else None,
+        "radius_status": site.radius_status if site else None,
+        "radius_status_color": site.radius_status_color if site else None,
+        "allowed_actions": [action],
+    }
+
+
+def _can_read_employee(db: Session, actor: Employees, employee: Employees) -> bool:
+    if actor.employee_code == employee.employee_code:
+        return True
+    action = db.scalar(select(ActionRegistryRecord.action_json).where(
+        ActionRegistryRecord.action_code == "employee.read",
+        ActionRegistryRecord.is_active.is_(True),
+    ))
+    try:
+        definition = json.loads(action) if action else None
+    except (TypeError, ValueError):
+        definition = None
+    if not (
+        isinstance(definition, dict)
+        and definition.get("resource") == "employee"
+        and definition.get("operation") == "read"
+    ):
+        return False
+    assignments, authorities, policies = _active_context(db)
+    return decide(
+        actor=_identity(actor),
+        target=_identity(employee),
+        resource="employee",
+        operation="read",
+        day=datetime.now(ZoneInfo("Asia/Bangkok")).date(),
+        assignments=assignments,
+        authorities=authorities,
+        policies=policies,
+    ).result == "ALLOW"
+
+
+@router.get("/context")
+def get_attendance_context(
+    work_date: date | None = Query(default=None),
+    db: Session = Depends(get_db),
+    actor: Employees = Depends(get_current_employee),
+) -> dict:
+    """Return the employee's effective plan and permitted punch locations.
+
+    This is the single read model used by the employee home, punch and
+    permitted-location screens.  It deliberately resolves the authenticated
+    employee on the server instead of accepting an employee code from the UI.
+    """
+    selected_date = work_date or datetime.now(ZoneInfo("Asia/Bangkok")).date()
+    plan = resolve_attendance_plan(db, actor.employee_code, selected_date)
+    latest_record = db.scalar(
+        select(TimeRecord)
+        .where(
+            TimeRecord.employee_code == actor.employee_code,
+            TimeRecord.work_date == selected_date,
+        )
+        .order_by(TimeRecord.time_record_id.desc())
+        .limit(1)
+    )
+    checkin_site = (
+        db.get(SiteLocation, latest_record.checkin_location_id)
+        if latest_record is not None and latest_record.checkin_location_id is not None
+        else None
+    )
+    checkout_site = (
+        db.get(SiteLocation, latest_record.checkout_location_id)
+        if latest_record is not None and latest_record.checkout_location_id is not None
+        else None
+    )
+
+    response = {
+        "employee_code": actor.employee_code,
+        "work_date": selected_date.isoformat(),
+        "status": "NO_SCHEDULE" if plan is None else plan.day_type,
+        "schedule_assign_id": plan.schedule_assign_id if plan else None,
+        "schedule_id": plan.schedule_id if plan else None,
+        "schedule_code": None,
+        "schedule_name": None,
+        "shift_id": plan.shift_id if plan else None,
+        "shift_name": None,
+        "work_mode": plan.work_mode if plan else None,
+        "shift_start": None,
+        "shift_end": None,
+        "checkin_open": None,
+        "checkin_close": None,
+        "checkout_open": None,
+        "checkout_close": None,
+        "checkin": latest_record.checkin if latest_record else None,
+        "checkout": latest_record.checkout if latest_record else None,
+        "checkin_location_name": checkin_site.location_name if checkin_site else (
+            "สถานที่นอกระบบ" if latest_record and latest_record.checkin_location_type == "UNREGISTERED" else None
+        ),
+        "checkout_location_name": checkout_site.location_name if checkout_site else (
+            "สถานที่นอกระบบ" if latest_record and latest_record.checkout_location_type == "UNREGISTERED" else None
+        ),
+        "checkin_record_location": _record_location(
+            checkin_site, latest_record.checkin_location_type if latest_record else None, "CHECKIN"
+        ),
+        "checkout_record_location": _record_location(
+            checkout_site, latest_record.checkout_location_type if latest_record else None, "CHECKOUT"
+        ),
+        "checkin_lat": float(latest_record.checkin_lat) if latest_record and latest_record.checkin_lat is not None else None,
+        "checkin_lng": float(latest_record.checkin_lng) if latest_record and latest_record.checkin_lng is not None else None,
+        "checkout_lat": float(latest_record.checkout_lat) if latest_record and latest_record.checkout_lat is not None else None,
+        "checkout_lng": float(latest_record.checkout_lng) if latest_record and latest_record.checkout_lng is not None else None,
+        "reason": plan.reason if plan else None,
+        "allowed_locations": [],
+    }
+    if plan is None:
+        return response
+
+    schedule = db.get(AttendanceSchedule, plan.schedule_id) if plan.schedule_id else None
+    response["schedule_code"] = schedule.schedule_code if schedule else None
+    response["schedule_name"] = schedule.schedule_name if schedule else None
+
+    if plan.shift_id is not None:
+        shift = db.get(Shift, plan.shift_id)
+        if shift is not None:
+            window = build_attendance_window(shift, selected_date)
+            response.update({
+                "shift_name": shift.shift_name,
+                "shift_start": _format_time(shift.start_time),
+                "shift_end": _format_time(shift.end_time),
+                "grace_in_minutes": shift.grace_in_minutes or 0,
+                "grace_out_minutes": shift.grace_out_minutes or 0,
+                "checkin_open": window.checkin_open.isoformat(),
+                "checkin_close": window.checkin_close.isoformat(),
+                "checkout_open": window.checkout_open.isoformat(),
+                "checkout_close": window.checkout_close.isoformat(),
+            })
+
+    locations: dict[tuple[str, int | None], dict] = {}
+    for action, location_type, location_id in (
+        ("CHECKIN", plan.checkin_location_type, plan.checkin_location_id),
+        ("CHECKOUT", plan.checkout_location_type, plan.checkout_location_id),
+    ):
+        key = (location_type, location_id)
+        item = locations.get(key)
+        if item is None:
+            location = db.get(SiteLocation, location_id) if location_id is not None else None
+            fallback_name = (
+                "สถานที่ลงทะเบียนที่เข้าเงื่อนไข"
+                if location_type == "REGISTERED"
+                else "สถานที่นอกระบบ"
+            )
+            item = {
+                "location_id": location_id,
+                "location_type": location_type,
+                "location_name": location.location_name if location else fallback_name,
+                "latitude": float(location.latitude) if location else None,
+                "longitude": float(location.longitude) if location else None,
+                "radius_meter": location.radius_meter if location else None,
+                "grace_meter": location.grace_meter if location else None,
+                "location_detail": location.location_detail if location else None,
+                "radius_status": location.radius_status if location else None,
+                "radius_status_color": location.radius_status_color if location else None,
+                "allowed_actions": [],
+            }
+            locations[key] = item
+        item["allowed_actions"].append(action)
+    response["allowed_locations"] = list(locations.values())
+    return response
+
+
+@router.get("/personal/records")
+def list_personal_attendance_records(
+    from_date: date | None = Query(default=None),
+    to_date: date | None = Query(default=None),
+    db: Session = Depends(get_db),
+    actor: Employees = Depends(get_current_employee),
+) -> dict:
+    return list_attendance_records("self", from_date, to_date, bool(from_date and to_date), db, actor)
+
+
+@router.get("/personal/records/{time_record_id}")
+def get_personal_attendance_record_detail(
+    time_record_id: int,
+    db: Session = Depends(get_db),
+    actor: Employees = Depends(get_current_employee),
+) -> dict:
+    return get_attendance_record_detail(time_record_id, "self", db, actor)
+
+
+@router.get("/records")
+def list_attendance_records(
+    scope: Literal["self", "authorized"] = Query(default="authorized"),
+    from_date: date | None = Query(default=None),
+    to_date: date | None = Query(default=None),
+    include_schedule: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    actor: Employees = Depends(get_current_employee),
+) -> dict:
+    if (from_date is None) != (to_date is None) or (from_date and to_date and (to_date < from_date or (to_date - from_date).days > 366)):
+        raise HTTPException(status_code=400, detail="Select a valid date range of at most 366 days")
+    if include_schedule and (scope != "self" or from_date is None or to_date is None):
+        raise HTTPException(status_code=400, detail="Scheduled-day report requires a personal date range")
+    action = db.scalar(select(ActionRegistryRecord.action_json).where(
+        ActionRegistryRecord.action_code == "employee.read",
+        ActionRegistryRecord.is_active.is_(True),
+    ))
+    try:
+        definition = json.loads(action) if action else None
+    except (TypeError, ValueError):
+        definition = None
+    can_read_staff = scope == "authorized" and (
+        isinstance(definition, dict)
+        and definition.get("resource") == "employee"
+        and definition.get("operation") == "read"
+    )
+    assignments, authorities, policies = _active_context(db)
+    today = datetime.now(ZoneInfo("Asia/Bangkok")).date()
+    visible_codes = [actor.employee_code]
+    if can_read_staff:
+        for target in db.scalars(select(Employees).where(Employees.is_active.is_(True))):
+            if target.employee_code != actor.employee_code and decide(
+                actor=_identity(actor), target=_identity(target),
+                resource="employee", operation="read", day=today,
+                assignments=assignments, authorities=authorities, policies=policies,
+            ).result == "ALLOW":
+                visible_codes.append(target.employee_code)
+    checkin_site = aliased(SiteLocation)
+    checkout_site = aliased(SiteLocation)
+    image_count = sum(
+        case((func.nullif(column, "").is_not(None), 1), else_=0)
+        for column in (
+            TimeRecord.images_checkin_1,
+            TimeRecord.images_checkin_2,
+            TimeRecord.images_checkout_1,
+            TimeRecord.images_checkout_2,
+        )
+    )
+    query = (
+        select(
+            TimeRecord.time_record_id,
+            TimeRecord.shift_id,
+            TimeRecord.planned_schedule_assign_id,
+            TimeRecord.planned_schedule_id,
+            TimeRecord.employee_code,
+            func.trim(Employees.first_name + " " + Employees.last_name).label("employee_name"),
+            Position.position_name.label("position_name"),
+            TimeRecord.work_date,
+            TimeRecord.checkin,
+            TimeRecord.checkout,
+            TimeRecord.checkin_remark,
+            TimeRecord.checkout_remark,
+            TimeRecord.checkin_location_type,
+            TimeRecord.checkout_location_type,
+            TimeRecord.checkin_location_id,
+            TimeRecord.checkout_location_id,
+            Shift.shift_name.label("shift_name"),
+            Shift.start_time.label("scheduled_start"),
+            Shift.end_time.label("scheduled_end"),
+            Shift.overtime_mode,
+            func.coalesce(checkin_site.location_name, case((TimeRecord.checkin_location_type == "UNREGISTERED", "สถานที่นอกระบบ"))).label("checkin_location_name"),
+            func.coalesce(checkout_site.location_name, case((TimeRecord.checkout_location_type == "UNREGISTERED", "สถานที่นอกระบบ"))).label("checkout_location_name"),
+            image_count.label("image_count"),
+        )
+        .join(Employees, Employees.employee_code == TimeRecord.employee_code)
+        .outerjoin(Position, Position.position_id == Employees.position_id)
+        .outerjoin(Shift, Shift.shift_id == TimeRecord.shift_id)
+        .outerjoin(checkin_site, checkin_site.location_id == TimeRecord.checkin_location_id)
+        .outerjoin(checkout_site, checkout_site.location_id == TimeRecord.checkout_location_id)
+        .order_by(TimeRecord.work_date.desc(), TimeRecord.time_record_id.desc())
+        .limit(500)
+    )
+    if from_date is not None and to_date is not None:
+        query = query.where(TimeRecord.work_date >= from_date, TimeRecord.work_date <= to_date)
+    rows = []
+    for index in range(0, len(visible_codes), 400):
+        rows.extend(db.execute(query.where(
+            TimeRecord.employee_code.in_(visible_codes[index:index + 400])
+        )).mappings().all())
+    rows.sort(key=lambda row: (str(row["work_date"]), row["time_record_id"]), reverse=True)
+    plans = {}
+    if include_schedule and from_date is not None and to_date is not None:
+        for offset in range((to_date - from_date).days + 1):
+            work_date = from_date + timedelta(days=offset)
+            plans[work_date] = resolve_attendance_plan(db, actor.employee_code, work_date)
+
+    records = []
+    recorded_dates = set()
+    ot_policy_cache: dict[tuple[str, date], bool] = {}
+    schedule_metadata_cache: dict[tuple[int | None, int | None], dict] = {}
+
+    def schedule_metadata_for(plan: AttendancePlan | None = None, *, assignment_id=None, schedule_id=None) -> dict:
+        if plan is not None:
+            assignment_id, schedule_id = plan.schedule_assign_id, plan.schedule_id
+        key = (assignment_id, schedule_id)
+        if key not in schedule_metadata_cache:
+            assignment = db.get(AttendanceScheduleAssignment, assignment_id) if assignment_id is not None else None
+            resolved_id = schedule_id if schedule_id is not None else assignment.schedule_id if assignment else None
+            schedule = db.get(AttendanceSchedule, resolved_id) if resolved_id is not None else None
+            name = schedule.schedule_name.strip() if schedule and schedule.schedule_name else None
+            fallback_id = resolved_id if resolved_id is not None else assignment_id
+            schedule_metadata_cache[key] = {
+                "schedule_assign_id": assignment_id,
+                "schedule_id": resolved_id,
+                "schedule_name": name or (f"#{fallback_id}" if fallback_id is not None else None),
+                "schedule_effective_from": assignment.effective_from.isoformat() if assignment else None,
+                "schedule_effective_to": assignment.effective_to.isoformat() if assignment and assignment.effective_to else None,
+            }
+        return schedule_metadata_cache[key]
+
+    def ot_schedule_for(employee_code: str, work_date: date, shift: Shift | None) -> str | None:
+        if shift is None or shift.overtime_mode != "FIXED" or not shift.overtime_start_time or not shift.overtime_end_time:
+            return None
+        key = (employee_code, work_date)
+        if key not in ot_policy_cache:
+            employee = db.get(Employees, employee_code)
+            identity = _identity(employee) if employee is not None else None
+            ot_policy_cache[key] = bool(identity and decide(
+                actor=identity, target=identity, resource="attendance", operation="ot_request",
+                day=work_date, assignments=assignments, authorities=authorities, policies=policies,
+            ).result in {"ALLOW", "REQUIRE_APPROVAL"})
+        if not ot_policy_cache[key]:
+            return None
+        return f"{_format_time(shift.overtime_start_time)}–{_format_time(shift.overtime_end_time)}"
+
+    for row in rows[:500]:
+        record = dict(row)
+        recorded_dates.add(row["work_date"])
+        shift = db.get(Shift, row["shift_id"]) if row["shift_id"] is not None else None
+        plan = plans.get(row["work_date"])
+        saved_assignment_id = row["planned_schedule_assign_id"]
+        saved_schedule_id = row["planned_schedule_id"]
+        metadata = schedule_metadata_for(assignment_id=saved_assignment_id, schedule_id=saved_schedule_id) if saved_assignment_id is not None or saved_schedule_id is not None else schedule_metadata_for(plan)
+        flags, late_minutes, early_minutes = attendance_flags(
+            work_date=row["work_date"], shift=shift,
+            checkin=row["checkin"], checkout=row["checkout"],
+            work_mode=plan.work_mode if plan else None,
+        )
+        records.append({
+            **record,
+            "work_date": str(row["work_date"]),
+            "scheduled_start": str(row["scheduled_start"])[:5] if row["scheduled_start"] else None,
+            "scheduled_end": str(row["scheduled_end"])[:5] if row["scheduled_end"] else None,
+            "ot_schedule": ot_schedule_for(row["employee_code"], row["work_date"], shift),
+            "overtime_minutes": 0,
+            "day_type": plan.day_type if plan else "WORK" if shift else None,
+            "work_mode": plan.work_mode if plan else None,
+            "attendance_flags": flags,
+            "late_minutes": late_minutes,
+            "early_minutes": early_minutes,
+            "status": "MISSING_CHECKIN" if not row["checkin"] else "OPEN" if not row["checkout"] else "RECORDED",
+            "source": "ATTENDANCE",
+            **metadata,
+        })
+    actor_position = db.get(Position, actor.position_id)
+    for work_date, plan in plans.items():
+        if plan is None or work_date in recorded_dates:
+            continue
+        shift = db.get(Shift, plan.shift_id) if plan.shift_id is not None else None
+        flags, _, _ = attendance_flags(
+            work_date=work_date, shift=shift, checkin=None, checkout=None,
+            work_mode=plan.work_mode,
+        )
+        if plan.day_type == "OFF":
+            status = "OFF"
+        elif plan.day_type == "HOLIDAY":
+            status = "HOLIDAY"
+        else:
+            status = "MISSING_PUNCH" if "MISSING_PUNCH" in flags else "UPCOMING"
+        records.append({
+            "time_record_id": None,
+            "employee_code": actor.employee_code,
+            "employee_name": f"{actor.first_name} {actor.last_name}".strip(),
+            "position_name": actor_position.position_name if actor_position else None,
+            "work_date": work_date.isoformat(),
+            "shift_id": plan.shift_id,
+            "shift_name": shift.shift_name if shift else None,
+            "scheduled_start": _format_time(plan.planned_start_at.time()) if plan.planned_start_at else None,
+            "scheduled_end": _format_time(plan.planned_end_at.time()) if plan.planned_end_at else None,
+            "ot_schedule": ot_schedule_for(actor.employee_code, work_date, shift),
+            "overtime_mode": shift.overtime_mode if shift else None,
+            "overtime_minutes": 0,
+            "checkin": None,
+            "checkout": None,
+            "checkin_remark": None,
+            "checkout_remark": None,
+            "checkin_location_name": None,
+            "checkout_location_name": None,
+            "checkin_location_type": None,
+            "checkout_location_type": None,
+            "checkin_location_id": None,
+            "checkout_location_id": None,
+            "image_count": 0,
+            "day_type": plan.day_type,
+            "work_mode": plan.work_mode,
+            "attendance_flags": flags if plan.day_type == "WORK" else [],
+            "late_minutes": 0,
+            "early_minutes": 0,
+            "status": status,
+            "source": "SCHEDULE",
+            **schedule_metadata_for(plan),
+        })
+    records.sort(key=lambda record: (record["work_date"], record["time_record_id"] or 0), reverse=True)
+    records = records[:500]
+    return {"actor": actor.employee_code, "records": records}
+
+
+@router.get("/records/{time_record_id}")
+def get_attendance_record_detail(
+    time_record_id: int,
+    scope: Literal["self", "authorized"] = Query(default="self"),
+    db: Session = Depends(get_db),
+    actor: Employees = Depends(get_current_employee),
+) -> dict:
+    record = db.get(TimeRecord, time_record_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Attendance record not found")
+    employee = db.get(Employees, record.employee_code)
+    if employee is None or (
+        record.employee_code != actor.employee_code
+        and (scope != "authorized" or not _can_read_employee(db, actor, employee))
+    ):
+        raise HTTPException(status_code=403, detail="Attendance record is outside your authority scope")
+
+    shift = db.get(Shift, record.shift_id) if record.shift_id is not None else None
+    position = db.get(Position, employee.position_id) if employee.position_id is not None else None
+    schedule_id = record.planned_schedule_id
+    if schedule_id is None and record.planned_schedule_assign_id is not None:
+        assignment = db.get(AttendanceScheduleAssignment, record.planned_schedule_assign_id)
+        schedule_id = assignment.schedule_id if assignment else None
+    schedule = db.get(AttendanceSchedule, schedule_id) if schedule_id is not None else None
+    schedule_name = schedule.schedule_name.strip() if schedule and schedule.schedule_name else None
+    checkin_site = db.get(SiteLocation, record.checkin_location_id) if record.checkin_location_id else None
+    checkout_site = db.get(SiteLocation, record.checkout_location_id) if record.checkout_location_id else None
+    checkout_logs = db.scalars(
+        select(TimeCheckout)
+        .where(TimeCheckout.time_record_id == record.time_record_id)
+        .order_by(TimeCheckout.checkout.asc(), TimeCheckout.id.asc())
+    ).all()
+
+    def checkout_event(log: TimeCheckout) -> dict:
+        site = db.get(SiteLocation, log.checkout_location_id) if log.checkout_location_id else None
+        return {
+            "id": log.id,
+            "checkout": log.checkout,
+            "checkout_location_name": site.location_name if site else None,
+            "checkout_location": _record_location(site, log.checkout_location_type, "CHECKOUT"),
+            "checkout_lat": float(log.checkout_lat) if log.checkout_lat is not None else None,
+            "checkout_lng": float(log.checkout_lng) if log.checkout_lng is not None else None,
+            "checkout_remark": log.checkout_remark,
+            "image_path": log.image_path,
+        }
+    return {
+        "time_record_id": record.time_record_id,
+        "employee_code": record.employee_code,
+        "employee_name": f"{employee.first_name} {employee.last_name}".strip(),
+        "position_name": position.position_name if position else None,
+        "work_date": record.work_date.isoformat(),
+        "schedule_name": schedule_name or (f"#{schedule_id}" if schedule_id is not None else None),
+        "shift_name": shift.shift_name if shift else None,
+        "scheduled_start": _format_time(shift.start_time) if shift else None,
+        "scheduled_end": _format_time(shift.end_time) if shift else None,
+        "checkin": record.checkin,
+        "checkout": record.checkout,
+        "checkin_location_name": checkin_site.location_name if checkin_site else None,
+        "checkout_location_name": checkout_site.location_name if checkout_site else None,
+        "checkin_location": _record_location(checkin_site, record.checkin_location_type, "CHECKIN"),
+        "checkout_location": _record_location(checkout_site, record.checkout_location_type, "CHECKOUT"),
+        "checkin_lat": float(record.checkin_lat) if record.checkin_lat is not None else None,
+        "checkin_lng": float(record.checkin_lng) if record.checkin_lng is not None else None,
+        "checkout_lat": float(record.checkout_lat) if record.checkout_lat is not None else None,
+        "checkout_lng": float(record.checkout_lng) if record.checkout_lng is not None else None,
+        "checkin_remark": record.checkin_remark,
+        "checkout_remark": record.checkout_remark,
+        "images_checkin": [value for value in (record.images_checkin_1, record.images_checkin_2) if value],
+        "images_checkout": [value for value in (record.images_checkout_1, record.images_checkout_2) if value],
+        "checkout_events": [checkout_event(log) for log in checkout_logs],
+    }

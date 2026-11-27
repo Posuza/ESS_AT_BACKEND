@@ -1,0 +1,151 @@
+from __future__ import annotations
+
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from fastapi import HTTPException
+from sqlalchemy import select, func
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.error_messages import INVALID_TIME_RECORD_UPDATE_DETAIL
+from app.models.time_checkout import TimeCheckout
+from app.models.shift import Shift
+from app.models.time_record import TimeRecord
+from app.schemas.time_record import TimeRecordCheckOut
+from app.services.attendance_schedule import resolve_attendance_plan
+from app.services.attendance_window import build_attendance_window, resolve_punch_time, build_plan_window
+from app.services.session_attendance import record_plan
+from app.services.image_storage import ImageStorageError, ImageStorageService
+from app.services.time_record import TimeRecordService
+
+
+class TimeCheckoutService:
+    @staticmethod
+    def append_checkout(db: Session, record: TimeRecord, payload: TimeRecordCheckOut) -> TimeRecord:
+        """Append checkout history + update latest summary in one DB transaction.
+
+        The parent TimeRecord is locked by TimeRecordService before calling here.
+        """
+        if record.employee_code != payload.updated_by:
+            raise HTTPException(status_code=403, detail="Attendance belongs to another employee")
+        if not record.checkin:
+            raise HTTPException(status_code=409, detail="Check in once before checking out")
+        if TimeRecordService._is_time_record_linked_to_checkpoint(db, record.time_record_id):
+            raise HTTPException(status_code=403, detail="Checkpoint checkout must use checkpoint workflow")
+
+        # Multiple legacy rows may exist; never update a stale or unrelated row.
+        latest = TimeRecordService._get_latest_attendance_time_record_by_employee_raw(
+            db, record.employee_code, record.work_date,
+        )
+        if record.schedule_session_id is None and (latest is None or latest.time_record_id != record.time_record_id):
+            raise HTTPException(status_code=409, detail="Refresh and use the latest attendance record")
+
+        if payload.request_id:
+            previous = db.scalar(select(TimeCheckout).where(TimeCheckout.request_id == payload.request_id))
+            if previous is not None:
+                if previous.time_record_id != record.time_record_id:
+                    raise HTTPException(status_code=409, detail="Checkout request ID was already used")
+                return record
+
+        # At least one real photo for every new checkout, stored only once in the log.
+        photo = payload.images_checkout_1 or payload.images_checkout_2
+        if not photo:
+            raise HTTPException(status_code=400, detail="Checkout requires one photo")
+
+        plan = record_plan(db, record)
+        shift_id = record.shift_id or TimeRecordService._attendance_shift_id(plan)
+        TimeRecordService._validate_attendance_shift_window(
+            db, shift_id, record.work_date, payload.checkout, "checkout", plan,
+        )
+        if record.schedule_session_id is None:
+            TimeRecordService._validate_checkout_after_checkin(record, payload.checkout)
+        shift = db.get(Shift, shift_id)
+        window = build_plan_window(db, plan) if record.schedule_session_id is not None else build_attendance_window(shift, record.work_date)
+        server_now = datetime.now(ZoneInfo("Asia/Bangkok")).replace(tzinfo=None)
+        if not window.checkout_open <= server_now <= window.checkout_close:
+            raise HTTPException(status_code=403, detail="Checkout is outside the current shift window")
+        new_time = resolve_punch_time(
+            TimeRecordService._parse_check_time(payload.checkout, record.work_date),
+            record.work_date, window.checkout_open, window.checkout_close,
+            TimeRecordService._is_datetime_value(payload.checkout),
+        )
+        if new_time is None:
+            raise HTTPException(status_code=400, detail="Checkout is outside assigned shift window")
+        if record.schedule_session_id is not None:
+            new_time = server_now
+            previous_in = resolve_punch_time(TimeRecordService._parse_check_time(record.checkin, record.work_date), record.work_date, window.checkin_open, window.checkin_close, TimeRecordService._is_datetime_value(record.checkin))
+            if previous_in is None or new_time < previous_in:
+                raise HTTPException(400, detail="Checkout precedes the recorded check-in")
+        if record.checkout:
+            old_time = resolve_punch_time(
+                TimeRecordService._parse_check_time(record.checkout, record.work_date),
+                record.work_date, window.checkout_open, window.checkout_close,
+                TimeRecordService._is_datetime_value(record.checkout),
+            )
+            if old_time is not None and new_time < old_time:
+                raise HTTPException(status_code=409, detail="Checkout time cannot be earlier than the last checkout")
+
+        location_type = plan.checkout_location_type if plan else "REGISTERED"
+        if location_type == "UNREGISTERED":
+            if not (payload.checkout_remark or plan.reason):
+                raise HTTPException(status_code=400, detail="Unregistered checkout requires a reason")
+            site = None
+        elif plan and plan.work_mode == "WFH" and plan.checkout_location_id is None:
+            raise HTTPException(status_code=403, detail="WFH checkout location is not configured")
+        else:
+            site = TimeRecordService._validate_plan_location(db, plan, "checkout", payload.current_latitude, payload.current_longitude)
+
+        remark = (payload.checkout_remark or plan.reason) if location_type == "UNREGISTERED" else payload.checkout_remark
+        row = TimeCheckout(
+            time_record_id=record.time_record_id,
+            employee_code=record.employee_code,
+            work_date=record.work_date,
+            checkout=new_time.isoformat(sep=" ",timespec="seconds") if record.schedule_session_id is not None else payload.checkout,
+            checkout_location_type=location_type,
+            checkout_location_id=site.location_id if site else None,
+            checkout_lat=payload.current_latitude,
+            checkout_lng=payload.current_longitude,
+            gps_accuracy=payload.gps_accuracy,
+            checkout_remark=remark,
+            image_path=None,
+            request_id=payload.request_id,
+            created_by=payload.updated_by,
+        )
+        image_path = None
+        try:
+            db.add(row)
+            db.flush()  # allocate unique checkout record ID before photo path creation
+            image_path = ImageStorageService.save_checkout_log_image(
+                image_base64=photo,
+                work_date=record.work_date,
+                employee_code=record.employee_code,
+                time_record_id=record.time_record_id,
+                checkout_record_id=row.id,
+                sequence_no=db.scalar(select(func.count(TimeCheckout.id)).where(
+                    TimeCheckout.time_record_id == record.time_record_id
+                )),
+            )
+            row.image_path = image_path
+            record.checkout = row.checkout
+            record.checkout_location_type = location_type
+            record.checkout_location_id = site.location_id if site else None
+            record.checkout_lat = payload.current_latitude
+            record.checkout_lng = payload.current_longitude
+            record.checkout_remark = remark
+            record.images_checkout_1 = image_path
+            record.images_checkout_2 = None
+            record.updated_by = payload.updated_by
+            db.commit()
+            db.refresh(record)
+            return record
+        except (IntegrityError, ImageStorageError) as exc:
+            db.rollback()
+            if image_path:
+                TimeRecordService._cleanup_saved_images([image_path])
+            raise HTTPException(status_code=409 if isinstance(exc, IntegrityError) else 400, detail=str(exc)) from exc
+        except Exception:
+            db.rollback()
+            if image_path:
+                TimeRecordService._cleanup_saved_images([image_path])
+            raise
