@@ -17,7 +17,7 @@ from sqlalchemy.exc import (
 from sqlalchemy.exc import TimeoutError as SQLTimeoutError
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from app.core.audit_logger import audit
+from app.core.at_auditlog import at_auditlog as audit
 
 try:
     from app.core.registries import RESPONSE_REGISTRY
@@ -263,7 +263,7 @@ class DatabaseErrorMiddleware(BaseHTTPMiddleware):
                 "BACKEND",
                 "ER_BACKEND_3001",
                 request,
-                f"Unexpected error: {str(error)[:100]}",
+                "Unexpected server error",
             )
 
             return _json_error(entry)

@@ -3,8 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Path, Query, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import get_current_employee
-from app.api.endpoints.admin_workspace import require_admin
+from app.api.dependencies import authen, authorize
 from app.core import get_db
 from app.core.constants import DBConstants
 from app.models.employees import Employees
@@ -25,10 +24,11 @@ router = APIRouter()
     response_model=SiteLocationResponse,
     status_code=status.HTTP_201_CREATED,
 )
+@authen.employee
 def create_site_location(
     payload: SiteLocationCreate,
     db: Session = Depends(get_db),
-    actor: Employees = Depends(get_current_employee),
+    actor: Employees = None,
 ) -> SiteLocationResponse:
     return SiteLocationService.create_site_location(
         db=db,
@@ -41,6 +41,7 @@ def create_site_location(
     response_model=list[SiteLocationResponse],
     status_code=status.HTTP_200_OK,
 )
+@authen.employee(parameter="_actor")
 def get_site_locations(
     skip: int = Query(DBConstants.DEFAULT_PAGE_SKIP, ge=0),
     limit: int = Query(
@@ -55,7 +56,7 @@ def get_site_locations(
         max_length=DBConstants.LOCATION_NAME_LENGTH,
     ),
     db: Session = Depends(get_db),
-    _actor: Employees = Depends(get_current_employee),
+    _actor: Employees = None,
 ) -> list[SiteLocationResponse]:
     return SiteLocationService.get_site_locations(
         db=db,
@@ -71,10 +72,11 @@ def get_site_locations(
     response_model=SiteLocationResponse,
     status_code=status.HTTP_200_OK,
 )
+@authen.employee(parameter="_actor")
 def get_site_location_by_id(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
-    _actor: Employees = Depends(get_current_employee),
+    _actor: Employees = None,
 ) -> SiteLocationResponse:
     return SiteLocationService.get_site_location_by_id(
         db=db,
@@ -87,11 +89,12 @@ def get_site_location_by_id(
     response_model=SiteLocationResponse,
     status_code=status.HTTP_200_OK,
 )
+@authen.employee
 def update_site_location(
     payload: SiteLocationUpdate,
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
-    actor: Employees = Depends(get_current_employee),
+    actor: Employees = None,
 ) -> SiteLocationResponse:
     role = db.get(Role, actor.role_id)
     can_edit_all = role is not None and role.role_name.strip().lower() in {"hr", "admin", "super admin"}
@@ -109,11 +112,12 @@ def update_site_location(
     response_model=SiteLocationResponse,
     status_code=status.HTTP_200_OK,
 )
+@authorize.admin(parameter="admin")
 def deactivate_site_location(
     _payload: SiteLocationAction,
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
-    admin: Employees = Depends(require_admin),
+    admin: Employees = None,
 ) -> SiteLocationResponse:
     return SiteLocationService.deactivate_site_location(
         db=db,
@@ -127,11 +131,12 @@ def deactivate_site_location(
     response_model=SiteLocationResponse,
     status_code=status.HTTP_200_OK,
 )
+@authorize.admin(parameter="admin")
 def activate_site_location(
     _payload: SiteLocationAction,
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
-    admin: Employees = Depends(require_admin),
+    admin: Employees = None,
 ) -> SiteLocationResponse:
     return SiteLocationService.activate_site_location(
         db=db,
@@ -144,10 +149,11 @@ def activate_site_location(
     "/{location_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
+@authorize.admin(parameter="admin")
 def delete_site_location(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
-    admin: Employees = Depends(require_admin),
+    admin: Employees = None,
 ) -> Response:
     SiteLocationService.delete_site_location(
         db=db,

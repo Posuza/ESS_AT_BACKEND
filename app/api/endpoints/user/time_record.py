@@ -1,6 +1,9 @@
 # app/api/endpoints/time_record.py
 
 from __future__ import annotations
+from app.api.dependencies import authen
+from app.core.at_auditlog import audit_event
+from app.core.registries.service import at_audit_message as audit_messages
 
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
@@ -11,8 +14,7 @@ from sqlalchemy.orm import Session
 from app.core import get_db
 from app.core.constants import DBConstants
 from app.core.error_messages import OPEN_TIME_RECORD_NOT_FOUND_DETAIL
-from app.api.dependencies import get_current_employee
-from app.authorization.attendance_action_authorization import (
+from app.api.dependencies.authorization.runtime import (
     ActionDecision,
     decide_attendance_action,
     record_attendance_action,
@@ -86,14 +88,13 @@ def _is_open_time_record_not_found(error: HTTPException) -> bool:
     )
 
 
-
-
 @router.get("/eligibility/{employee_code}")
+@authen.employee(parameter="current_employee")
 def get_attendance_eligibility(
     employee_code: str,
     work_date: date = Query(...),
     db: Session = Depends(get_db),
-    current_employee: Employees = Depends(get_current_employee),
+    current_employee: Employees = None,
 ):
     """Read-only preflight; final POST/PATCH repeats validation."""
     _require_owner(employee_code, current_employee)
@@ -145,12 +146,14 @@ def get_attendance_eligibility(
     response_model=TimeRecordResponse,
     status_code=status.HTTP_201_CREATED,
 )
+@authen.employee(parameter="current_employee")
+@audit_event(audit_messages.AT_CHECKOUT)
 def create_checkout_event(
     payload: TimeRecordCheckOut,
     employee_code: str,
     work_date: date = Query(...),
     db: Session = Depends(get_db),
-    current_employee: Employees = Depends(get_current_employee),
+    current_employee: Employees = None,
 ) -> TimeRecordResponse:
     """Record an extra checkout when no matching open attendance row exists."""
     if payload.assignment_id is not None:
@@ -181,10 +184,12 @@ def create_checkout_event(
     response_model=TimeRecordResponse,
     status_code=status.HTTP_201_CREATED,
 )
+@authen.employee(parameter="current_employee")
+@audit_event(audit_messages.AT_CHECKIN)
 def create_time_record(
     payload: TimeRecordCheckIn,
     db: Session = Depends(get_db),
-    current_employee: Employees = Depends(get_current_employee),
+    current_employee: Employees = None,
 ) -> TimeRecordResponse:
     if payload.assignment_id is not None:
         raise HTTPException(status_code=422, detail="Checkpoint assignments are retired; use an attendance schedule")
@@ -220,6 +225,7 @@ def create_time_record(
     response_model=TimeRecordResponse | None,
     status_code=status.HTTP_200_OK,
 )
+@authen.employee(parameter="current_employee")
 def get_open_attendance_time_record_by_employee(
     employee_code: str = Path(
         ...,
@@ -231,7 +237,7 @@ def get_open_attendance_time_record_by_employee(
         description="วันที่ปฏิบัติงานปัจจุบัน รูปแบบ YYYY-MM-DD",
     ),
     db: Session = Depends(get_db),
-    current_employee: Employees = Depends(get_current_employee),
+    current_employee: Employees = None,
 ) -> TimeRecordResponse | None:
     _require_owner(employee_code, current_employee)
     try:
@@ -264,6 +270,7 @@ def get_open_attendance_time_record_by_employee(
     response_model=TimeRecordResponse | None,
     status_code=status.HTTP_200_OK,
 )
+@authen.employee(parameter="current_employee")
 def get_open_time_record_by_employee(
     employee_code: str = Path(
         ...,
@@ -275,7 +282,7 @@ def get_open_time_record_by_employee(
         description="วันที่ปฏิบัติงานปัจจุบัน รูปแบบ YYYY-MM-DD",
     ),
     db: Session = Depends(get_db),
-    current_employee: Employees = Depends(get_current_employee),
+    current_employee: Employees = None,
 ) -> TimeRecordResponse | None:
     _require_owner(employee_code, current_employee)
     try:
@@ -296,6 +303,7 @@ def get_open_time_record_by_employee(
     response_model=list[TimeRecordListItemResponse],
     status_code=status.HTTP_200_OK,
 )
+@authen.employee(parameter="current_employee")
 def get_time_record_list_items(
     skip: int = Query(DBConstants.DEFAULT_PAGE_SKIP, ge=0),
     limit: int = Query(
@@ -313,7 +321,7 @@ def get_time_record_list_items(
         description="กรองข้อมูลตามวันที่ปฏิบัติงาน (YYYY-MM-DD)",
     ),
     db: Session = Depends(get_db),
-    current_employee: Employees = Depends(get_current_employee),
+    current_employee: Employees = None,
 ) -> list[TimeRecordListItemResponse]:
     if employee_code is not None:
         _require_owner(employee_code, current_employee)
@@ -331,10 +339,11 @@ def get_time_record_list_items(
     response_model=TimeRecordResponse,
     status_code=status.HTTP_200_OK,
 )
+@authen.employee(parameter="current_employee")
 def get_time_record_by_id(
     time_record_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
-    current_employee: Employees = Depends(get_current_employee),
+    current_employee: Employees = None,
 ) -> TimeRecordResponse:
     record = TimeRecordService.get_time_record_by_id(
         db=db,
@@ -349,6 +358,7 @@ def get_time_record_by_id(
     response_model=list[TimeRecordResponse],
     status_code=status.HTTP_200_OK,
 )
+@authen.employee(parameter="current_employee")
 def get_time_records(
     skip: int = Query(DBConstants.DEFAULT_PAGE_SKIP, ge=0),
     limit: int = Query(
@@ -366,7 +376,7 @@ def get_time_records(
         description="กรองข้อมูลตามวันที่ปฏิบัติงาน (YYYY-MM-DD)",
     ),
     db: Session = Depends(get_db),
-    current_employee: Employees = Depends(get_current_employee),
+    current_employee: Employees = None,
 ) -> list[TimeRecordResponse]:
     if employee_code is not None:
         _require_owner(employee_code, current_employee)
@@ -384,11 +394,13 @@ def get_time_records(
     response_model=TimeRecordResponse,
     status_code=status.HTTP_200_OK,
 )
+@authen.employee(parameter="current_employee")
+@audit_event(audit_messages.AT_CHECKOUT)
 def update_time_record(
     payload: TimeRecordCheckOut,
     time_record_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
-    current_employee: Employees = Depends(get_current_employee),
+    current_employee: Employees = None,
 ) -> TimeRecordResponse:
     if payload.assignment_id is not None:
         raise HTTPException(status_code=422, detail="Checkpoint assignments are retired; use attendance check-out")

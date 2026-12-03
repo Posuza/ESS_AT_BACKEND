@@ -1,5 +1,5 @@
-from app.api.dependencies import active_employee_required, get_current_employee
-from app.core.audit_logger import _extract_request_context, audit
+from app.api.dependencies import authen, authorize
+from app.core.at_auditlog import _extract_request_context, at_auditlog as audit
 from app.core.db.engine import get_db
 from app.core.security.security import create_access_token
 from app.models.departments import Department
@@ -15,8 +15,7 @@ from app.schemas.auth.auth import (
     LogoutResponse,
 )
 from app.services.auth.auth import employee_auth_service
-from app.services.management_scope import resolve_management_scope
-from app.api.endpoints.admin_workspace import require_admin
+from app.api.dependencies.authorization.management_scope import can_view_hr_workspace, resolve_management_scope
 from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.orm import Session
 
@@ -24,22 +23,24 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 
 @router.get("/management-capability")
+@authen.employee
 def get_management_capability(
     db: Session = Depends(get_db),
-    actor: Employee = Depends(get_current_employee),
+    actor: Employee = None,
 ) -> dict[str, bool]:
-    return {"can_manage": resolve_management_scope(db, actor) is not None, "can_manage_team": resolve_management_scope(db, actor, team_only=True) is not None}
+    return {"can_manage": resolve_management_scope(db, actor) is not None, "can_manage_team": resolve_management_scope(db, actor, team_only=True) is not None, "can_view_hr": can_view_hr_workspace(db, actor)}
 
 
 # Employee registration
 @router.post(
     "/register", response_model=EmployeeResponse, status_code=status.HTTP_201_CREATED
 )
+@authorize.admin(parameter="current_admin")
 async def employee_register(
     request: Request,
     employee_data: EmployeeRegister,
     db: Session = Depends(get_db),
-    current_admin: Employee = Depends(require_admin),
+    current_admin: Employee = None,
 ):
     # Delegate to service layer
     db_employee = employee_auth_service.register_employee(
@@ -63,19 +64,9 @@ async def employee_register(
         leave_date=employee_data.leave_date,
     )
 
-    # Audit registration success
-    employee_full_name = (
-        f"{db_employee.first_name} {db_employee.last_name}".strip()
-        or db_employee.email
-        or db_employee.employee_code
-    )
-
-    audit.log(
-        action=f"[AUTH_REGISTER] Employee registered: {db_employee.employee_code}",
-        user_name=employee_full_name,
-        employee_code=db_employee.employee_code,
-        **_extract_request_context(request),
-    )
+    # The administrator is the actor; the created employee is the target.
+    from app.core.registries.service.at_audit_message import AT_EMPLOYEE_REGISTERED
+    audit.log(action=AT_EMPLOYEE_REGISTERED.format(employee_code=db_employee.employee_code), request=request)
 
     return db_employee
 
@@ -180,6 +171,7 @@ async def employee_login(
             "position_id": employee_position_id,
             "can_manage": resolve_management_scope(db, employee) is not None,
             "can_manage_team": resolve_management_scope(db, employee, team_only=True) is not None,
+            "can_view_hr": can_view_hr_workspace(db, employee),
             "department_name": department_name,
 
             # เพิ่มสำหรับให้ Frontend รู้ว่า user มีเขต/สายตรวจหรือไม่
@@ -197,7 +189,7 @@ async def employee_login(
 
 # Employee logout (no token revocation, just audit logging)
 @router.post("/logout", response_model=LogoutResponse)
-@active_employee_required
+@authen.employee(parameter="current_employee")
 async def employee_logout(
     current_employee: Employee = None,
     request: Request = None,

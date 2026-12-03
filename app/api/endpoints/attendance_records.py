@@ -10,14 +10,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, aliased
 
-from app.api.dependencies import get_current_employee
-from app.api.endpoints.management_overview import _active_context
+from app.api.dependencies import authen
+from app.api.dependencies.authorization.context import load_active_context as _active_context
 from app.api.endpoints.user.attendance_records import list_attendance_records as list_schedule_aware_records
-from app.authorization.evaluator import decide
-from app.authorization.runtime import _identity
+from app.api.dependencies.authorization.evaluator import decide
+from app.api.dependencies.authorization.runtime import _identity
 from app.core import get_db
 from app.models.action_registry import ActionRegistryRecord
-from app.models.attendance_schedule import AttendanceSchedule, AttendanceScheduleAssignment
+from app.models.attendance_schedule import AttendanceSchedule
 from app.models.employees import Employees
 from app.models.positions import Position
 from app.models.roles import Role
@@ -32,7 +32,7 @@ from app.services.attendance_schedule import resolve_attendance_plan, published_
 from app.services.attendance_window import build_attendance_window, build_plan_window
 from app.services.session_attendance import selected_plan
 from app.services.time_record import TimeRecordService
-from app.services.management_scope import can_manage_employee, resolve_management_scope, visible_management_employee_codes
+from app.api.dependencies.authorization.management_scope import can_manage_employee, resolve_management_scope, visible_management_employee_codes
 
 router = APIRouter(prefix="/attendance", tags=["attendance"])
 
@@ -77,7 +77,8 @@ def _can_read_employee(db: Session, actor: Employees, employee: Employees) -> bo
 
 
 @router.get("/sessions")
-def get_my_sessions(db: Session = Depends(get_db), actor: Employees = Depends(get_current_employee)) -> list[dict]:
+@authen.employee
+def get_my_sessions(db: Session = Depends(get_db), actor: Employees = None) -> list[dict]:
     now = datetime.now(ZoneInfo("Asia/Bangkok")).replace(tzinfo=None)
     result = []
     for day in (now.date()-timedelta(days=1), now.date()):
@@ -85,16 +86,17 @@ def get_my_sessions(db: Session = Depends(get_db), actor: Employees = Depends(ge
             if plan.day_type != "WORK": continue
             window = build_plan_window(db, plan)
             if day != now.date() and window.checkout_close < now: continue
-            result.append({"session_id":plan.schedule_session_id,"work_date":day.isoformat(),"shift_name":plan.snapshot["shift_name"],"schedule_name":plan.snapshot["schedule_name"],"planned_start_at":window.start.isoformat(),"planned_end_at":window.end.isoformat()})
+            result.append({"session_id":plan.schedule_session_id,"day_code":plan.snapshot.get("day_code"),"day_item_code":plan.snapshot.get("day_item_code"),"day_item_version":plan.snapshot.get("session_version"),"work_date":day.isoformat(),"shift_name":plan.snapshot["shift_name"],"schedule_name":plan.snapshot["schedule_name"],"planned_start_at":window.start.isoformat(),"planned_end_at":window.end.isoformat()})
     return result
 
 
 @router.get("/context")
+@authen.employee
 def get_attendance_context(
     work_date: date | None = Query(default=None),
-    schedule_session_id: int | None = Query(None, gt=0),
+    schedule_session_id: str | None = Query(None),
     db: Session = Depends(get_db),
-    actor: Employees = Depends(get_current_employee),
+    actor: Employees = None,
 ) -> dict:
     """Return the employee's effective plan and permitted punch locations.
 
@@ -121,6 +123,9 @@ def get_attendance_context(
         "work_date": selected_date.isoformat(),
         "status": "NO_SCHEDULE" if plan is None else plan.day_type,
         "schedule_session_id": plan.schedule_session_id if plan else None,
+        "day_code": plan.snapshot.get("day_code") if plan and plan.snapshot else None,
+        "day_item_code": plan.snapshot.get("day_item_code") if plan and plan.snapshot else None,
+        "day_item_version": plan.snapshot.get("session_version") if plan and plan.snapshot else None,
         "time_record_id": latest_record.time_record_id if latest_record else None,
         "schedule_assign_id": plan.schedule_assign_id if plan else None,
         "schedule_id": plan.schedule_id if plan else None,
@@ -223,12 +228,13 @@ def get_attendance_context(
 
 
 @router.get("/records")
+@authen.employee
 def list_attendance_records(
     scope: Literal["self", "authorized", "management"] = Query(default="authorized"),
     from_date: date | None = Query(default=None),
     to_date: date | None = Query(default=None),
     db: Session = Depends(get_db),
-    actor: Employees = Depends(get_current_employee),
+    actor: Employees = None,
     include_schedule: bool = False,
     team_only: bool = False,
 ) -> dict:
@@ -312,7 +318,7 @@ def list_attendance_records(
         .outerjoin(Shift, Shift.shift_id == TimeRecord.shift_id)
         .outerjoin(checkin_site, checkin_site.location_id == TimeRecord.checkin_location_id)
         .outerjoin(checkout_site, checkout_site.location_id == TimeRecord.checkout_location_id)
-        .order_by(TimeRecord.work_date.desc(), TimeRecord.time_record_id.desc())
+        .order_by(TimeRecord.work_date.desc(), func.length(TimeRecord.time_record_id).desc(), TimeRecord.time_record_id.desc())
         .limit(500)
     )
     if from_date is not None and to_date is not None and from_date > to_date:
@@ -380,23 +386,25 @@ def list_attendance_records(
 
 
 @router.get("/management/summary")
+@authen.employee
 def list_management_attendance_summary(
     from_date: date,
     to_date: date,
     params: AttendanceSummaryQuery = Depends(),
     team_only: bool = False,
     db: Session = Depends(get_db),
-    actor: Employees = Depends(get_current_employee),
+    actor: Employees = None,
 ) -> dict:
     return attendance_summary(db, actor, params, from_date, to_date, team_only)
 
 
 @router.get("/management/records")
+@authen.employee
 def list_management_attendance_records(
     from_date: date | None = Query(default=None),
     to_date: date | None = Query(default=None),
     db: Session = Depends(get_db),
-    actor: Employees = Depends(get_current_employee),
+    actor: Employees = None,
     team_only: bool = False,
 ) -> dict:
     """Compatibility path for authorized attendance management reports."""
@@ -406,12 +414,13 @@ def list_management_attendance_records(
 
 
 @router.get("/management/employees/{employee_code}/records")
+@authen.employee
 def list_management_employee_attendance_records(
     employee_code: str,
     from_date: date = Query(...),
     to_date: date = Query(...),
     db: Session = Depends(get_db),
-    actor: Employees = Depends(get_current_employee),
+    actor: Employees = None,
     team_only: bool = False,
 ) -> dict:
     if resolve_management_scope(db, actor, team_only=team_only) is None:
@@ -427,11 +436,12 @@ def list_management_employee_attendance_records(
 
 
 @router.get("/personal/records")
+@authen.employee
 def list_personal_attendance_records(
     from_date: date | None = Query(default=None),
     to_date: date | None = Query(default=None),
     db: Session = Depends(get_db),
-    actor: Employees = Depends(get_current_employee),
+    actor: Employees = None,
 ) -> dict:
     """Compatibility path for personal attendance history, scoped to the actor."""
     return list_attendance_records(
@@ -441,11 +451,12 @@ def list_personal_attendance_records(
 
 
 @router.get("/records/{time_record_id}")
+@authen.employee
 def get_attendance_record_detail(
-    time_record_id: int,
+    time_record_id: str,
     scope: Literal["self", "authorized"] = Query(default="self"),
     db: Session = Depends(get_db),
-    actor: Employees = Depends(get_current_employee),
+    actor: Employees = None,
 ) -> dict:
     record = db.get(TimeRecord, time_record_id)
     if record is None:
@@ -462,9 +473,6 @@ def get_attendance_record_detail(
     shift = db.get(Shift, record.shift_id) if record.shift_id is not None else None
     position = db.get(Position, employee.position_id) if employee.position_id is not None else None
     schedule_id = record.planned_schedule_id
-    if schedule_id is None and record.planned_schedule_assign_id is not None:
-        assignment = db.get(AttendanceScheduleAssignment, record.planned_schedule_assign_id)
-        schedule_id = assignment.schedule_id if assignment else None
     schedule = db.get(AttendanceSchedule, schedule_id) if schedule_id is not None else None
     schedule_name = schedule.schedule_name.strip() if schedule and schedule.schedule_name else None
     checkin_site = db.get(SiteLocation, record.checkin_location_id) if record.checkin_location_id else None
@@ -545,10 +553,11 @@ def get_attendance_record_detail(
 
 
 @router.get("/management/records/{time_record_id}")
+@authen.employee
 def get_management_attendance_record_detail(
-    time_record_id: int,
+    time_record_id: str,
     db: Session = Depends(get_db),
-    actor: Employees = Depends(get_current_employee),
+    actor: Employees = None,
     team_only: bool = False,
 ) -> dict:
     record = db.get(TimeRecord, time_record_id)
@@ -561,10 +570,11 @@ def get_management_attendance_record_detail(
 
 
 @router.get("/personal/records/{time_record_id}")
+@authen.employee
 def get_personal_attendance_record_detail(
-    time_record_id: int,
+    time_record_id: str,
     db: Session = Depends(get_db),
-    actor: Employees = Depends(get_current_employee),
+    actor: Employees = None,
 ) -> dict:
     return get_attendance_record_detail(
         time_record_id=time_record_id, scope="self", db=db, actor=actor,

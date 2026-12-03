@@ -6,6 +6,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
+from app.core.reference_validation import install_reference_validation
+from app.core.code_sequences import install_code_allocation
 
 
 engine = create_engine(
@@ -31,6 +33,9 @@ SessionLocal = sessionmaker(
     future=True,
 )
 
+
+install_code_allocation(SessionLocal)
+install_reference_validation(SessionLocal)
 
 def get_db() -> Generator[Session, None, None]:
     """

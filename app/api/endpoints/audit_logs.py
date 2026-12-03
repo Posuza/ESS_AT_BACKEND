@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Path, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy.orm import Session
 
+from app.api.dependencies import authorize
 from app.core import get_db
 from app.core.constants import DBConstants
 from app.schemas.audit_logs import AuditLogCreate, AuditLogResponse
@@ -11,34 +12,20 @@ from app.services.audit_logs import AuditLogService
 router = APIRouter()
 
 
-@router.post(
-    "/",
-    response_model=AuditLogResponse,
-    status_code=status.HTTP_201_CREATED,
-)
-def create_audit_log(
-    payload: AuditLogCreate,
-    db: Session = Depends(get_db),
-) -> AuditLogResponse:
-    return AuditLogService.create_audit_log(
-        db=db,
-        payload=payload,
-    )
-
-
 @router.get(
     "/{log_id}",
     response_model=AuditLogResponse,
     status_code=status.HTTP_200_OK,
 )
+@authorize.admin
 def get_audit_log_by_id(
     log_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
 ) -> AuditLogResponse:
-    return AuditLogService.get_audit_log_by_id(
-        db=db,
-        log_id=log_id,
-    )
+    row = AuditLogService.get_audit_log_by_id(db=db, log_id=log_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Audit log not found")
+    return row
 
 
 @router.get(
@@ -46,6 +33,7 @@ def get_audit_log_by_id(
     response_model=list[AuditLogResponse],
     status_code=status.HTTP_200_OK,
 )
+@authorize.admin
 def get_audit_logs(
     skip: int = Query(DBConstants.DEFAULT_PAGE_SKIP, ge=0),
     limit: int = Query(

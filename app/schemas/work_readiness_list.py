@@ -49,7 +49,7 @@ class ReadyEmployeeList(BaseModel):
 
 
 class ReadinessHistoryEvent(BaseModel):
-    readiness_id: int
+    readiness_id: str
     status: str
     remark: str | None
     submitted_at: str
@@ -68,7 +68,7 @@ class ReadinessLocation(BaseModel):
 
 
 class ReadinessCheckoutEvent(BaseModel):
-    id: int
+    id: str
     checkout: str
     checkout_location_name: str | None
     checkout_location: ReadinessLocation
@@ -79,7 +79,7 @@ class ReadinessCheckoutEvent(BaseModel):
 
 
 class ReadinessAttendanceRecord(BaseModel):
-    time_record_id: int
+    time_record_id: str
     shift_name: str | None
     scheduled_start: str | None
     scheduled_end: str | None

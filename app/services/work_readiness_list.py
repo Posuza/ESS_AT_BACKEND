@@ -88,7 +88,7 @@ def build_readiness_list(db: Session, visible: list[dict], *, work_date: date | 
             select(WorkReadiness).where(
                 WorkReadiness.employee_code.in_(codes),
                 WorkReadiness.work_date.in_(dates),
-            ).order_by(WorkReadiness.readiness_id.desc())
+            ).order_by(func.length(WorkReadiness.readiness_id).desc(), WorkReadiness.readiness_id.desc())
         )
         for row in all_rows:
             if row.work_date == effective_dates[row.employee_code]:
@@ -166,7 +166,7 @@ def build_readiness_page(db: Session, query, actor: Employees, params, *, work_d
             effective_date = case(*[(WorkReadiness.employee_code.in_(codes), day) for day, codes in groups.items()], else_=now.date()) if groups else now.date()
         latest = (select(WorkReadiness.status)
                   .where(WorkReadiness.employee_code == Employees.employee_code, WorkReadiness.work_date == effective_date)
-                  .order_by(WorkReadiness.readiness_id.desc()).limit(1).correlate(Employees).scalar_subquery())
+                  .order_by(func.length(WorkReadiness.readiness_id).desc(), WorkReadiness.readiness_id.desc()).limit(1).correlate(Employees).scalar_subquery())
         query = query.where(func.coalesce(latest, "NONE") == {"ready": "READY", "not_ready": "NOT_READY", "none": "NONE"}[params.status])
     total = db.scalar(select(func.count()).select_from(query.order_by(None).subquery())) or 0
     page = min(params.page, max(1, (total + params.page_size - 1) // params.page_size))
@@ -181,12 +181,12 @@ def build_readiness_day_detail(db: Session, employee_code: str, work_date: date,
     readiness_rows = db.scalars(
         select(WorkReadiness)
         .where(WorkReadiness.employee_code == employee_code, WorkReadiness.work_date == work_date)
-        .order_by(WorkReadiness.readiness_id.desc())
+        .order_by(func.length(WorkReadiness.readiness_id).desc(), WorkReadiness.readiness_id.desc())
     ).all()
     attendance_rows = db.scalars(
         select(TimeRecord)
         .where(TimeRecord.employee_code == employee_code, TimeRecord.work_date == work_date)
-        .order_by(TimeRecord.time_record_id.desc())
+        .order_by(func.length(TimeRecord.time_record_id).desc(), TimeRecord.time_record_id.desc())
     ).all() if attendance_access else []
 
     def location_details(location_id: int | None, location_type: str | None, action: str) -> dict:

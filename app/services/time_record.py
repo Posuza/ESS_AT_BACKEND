@@ -7,7 +7,7 @@ from math import asin, cos, isfinite, radians, sin, sqrt
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
@@ -61,7 +61,7 @@ class TimeRecordService:
     @staticmethod
     def _validate_attendance_shift_window(
         db: Session,
-        shift_id: int | None,
+        shift_id: str | None,
         work_date: date,
         value: str,
         kind: str,
@@ -184,7 +184,7 @@ class TimeRecordService:
     @staticmethod
     def _get_time_record_by_id_raw(
         db: Session,
-        time_record_id: int,
+        time_record_id: str,
         for_update: bool = False,
     ) -> TimeRecord | None:
         stmt = select(TimeRecord).where(TimeRecord.time_record_id == time_record_id)
@@ -197,7 +197,7 @@ class TimeRecordService:
     @staticmethod
     def _is_time_record_linked_to_checkpoint(
         db: Session,
-        time_record_id: int,
+        time_record_id: str,
     ) -> bool:
         """
         ตรวจว่า time_record_id นี้ถูกผูกกับ checkpoint_assignment หรือไม่
@@ -240,14 +240,14 @@ class TimeRecordService:
 
         stmt = stmt.order_by(
             TimeRecord.created_at.desc(),
-            TimeRecord.time_record_id.desc(),
+            func.length(TimeRecord.time_record_id).desc(), TimeRecord.time_record_id.desc(),
         )
 
         return db.scalar(stmt)
 
     @staticmethod
     def _get_latest_attendance_time_record_by_employee_raw(
-        db: Session, employee_code: str, work_date: date, session_id: int | None = None,
+        db: Session, employee_code: str, work_date: date, session_id: str | None = None,
     ) -> TimeRecord | None:
         """Current main attendance row, even after checkout; never a checkpoint row."""
         linked_checkpoint = select(CheckpointAssignment.assignment_id).where(
@@ -260,14 +260,14 @@ class TimeRecordService:
                 TimeRecord.checkin.is_not(None),
                 ~linked_checkpoint,
                 *((TimeRecord.schedule_session_id == session_id,) if session_id is not None else ()),
-            ).order_by(TimeRecord.time_record_id.desc()).limit(1)
+            ).order_by(func.length(TimeRecord.time_record_id).desc(), TimeRecord.time_record_id.desc()).limit(1)
         )
 
     @staticmethod
     def _get_open_checkpoint_time_record_by_employee_raw(
         db: Session,
         employee_code: str,
-        assignment_id: int,
+        assignment_id: str,
     ) -> TimeRecord | None:
         stmt = (
             select(TimeRecord)
@@ -280,7 +280,7 @@ class TimeRecordService:
             .where(TimeRecord.checkout.is_(None))
             .order_by(
                 TimeRecord.created_at.desc(),
-                TimeRecord.time_record_id.desc(),
+                func.length(TimeRecord.time_record_id).desc(), TimeRecord.time_record_id.desc(),
             )
         )
 
@@ -410,27 +410,16 @@ class TimeRecordService:
         return current_lat, current_lng
 
     @staticmethod
-    def _coerce_checkpoint_shift_id(value: Any) -> int:
-        try:
-            shift_id = int(value)
-        except (TypeError, ValueError) as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=CHECKPOINT_ASSIGNMENT_SHIFT_NOT_FOUND_DETAIL,
-            ) from exc
-
-        if shift_id <= 0:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=CHECKPOINT_ASSIGNMENT_SHIFT_NOT_FOUND_DETAIL,
-            )
-
-        return shift_id
+    def _coerce_checkpoint_shift_id(value: Any) -> str:
+        import re
+        if not isinstance(value, str) or not re.fullmatch(r"sh[0-9]{6,}", value):
+            raise HTTPException(422, detail="Invalid shift code")
+        return value
 
     @staticmethod
     def _get_assignment_and_site_location(
         db: Session,
-        assignment_id: int,
+        assignment_id: str,
         detail: str,
     ) -> tuple[CheckpointAssignment, SiteLocation]:
         """
@@ -518,7 +507,7 @@ class TimeRecordService:
     @staticmethod
     def _lock_and_validate_assignment_for_checkin(
         db: Session,
-        assignment_id: int,
+        assignment_id: str,
         detail: str,
     ) -> CheckpointAssignment:
         """
@@ -592,7 +581,7 @@ class TimeRecordService:
     @staticmethod
     def _lock_assignment_for_checkout(
         db: Session,
-        assignment_id: int,
+        assignment_id: str,
         detail: str,
     ) -> CheckpointAssignment:
         """
@@ -620,7 +609,7 @@ class TimeRecordService:
     @staticmethod
     def _validate_assignment_location_gate(
         db: Session,
-        assignment_id: int,
+        assignment_id: str,
         current_latitude: Any,
         current_longitude: Any,
         detail: str,
@@ -815,7 +804,7 @@ class TimeRecordService:
         return (
             stmt.order_by(
                 TimeRecord.created_at.desc(),
-                TimeRecord.time_record_id.desc(),
+                func.length(TimeRecord.time_record_id).desc(), TimeRecord.time_record_id.desc(),
             )
             .offset(skip)
             .limit(limit)
@@ -942,7 +931,7 @@ class TimeRecordService:
         assignment_id = getattr(payload, "assignment_id", None)
 
         assignment: CheckpointAssignment | None = None
-        assignment_shift_id: int | None = None
+        assignment_shift_id: str | None = None
 
         if assignment_id is not None:
             assignment_shift_id = TimeRecordService._coerce_checkpoint_shift_id(
@@ -1040,6 +1029,7 @@ class TimeRecordService:
                 "planned_schedule_id": plan.schedule_id,
                 "planned_schedule_item_id": plan.schedule_item_id,
                 "schedule_session_id": plan.schedule_session_id,
+                "day_item_version": plan.snapshot.get("version") if plan.snapshot else None,
                 "planned_override_id": plan.override_id,
                 "planned_day_type": plan.day_type,
                 "planned_work_mode": plan.work_mode,
@@ -1107,7 +1097,7 @@ class TimeRecordService:
     @staticmethod
     def get_time_record_by_id(
         db: Session,
-        time_record_id: int,
+        time_record_id: str,
     ) -> TimeRecord:
         time_record = TimeRecordService._get_time_record_by_id_raw(
             db=db,
@@ -1163,7 +1153,7 @@ class TimeRecordService:
     def get_open_checkpoint_time_record_by_employee(
         db: Session,
         employee_code: str,
-        assignment_id: int,
+        assignment_id: str,
     ) -> TimeRecord:
         TimeRecordService._ensure_employee_exists(
             db=db,
@@ -1361,7 +1351,7 @@ class TimeRecordService:
     @staticmethod
     def update_time_record(
         db: Session,
-        time_record_id: int,
+        time_record_id: str,
         payload: TimeRecordCheckOut,
     ) -> TimeRecord:
         # Lock TimeRecord เพื่อกันกดออกซ้ำพร้อมกัน
@@ -1410,7 +1400,7 @@ class TimeRecordService:
         assignment_id = getattr(payload, "assignment_id", None)
 
         assignment: CheckpointAssignment | None = None
-        assignment_shift_id: int | None = None
+        assignment_shift_id: str | None = None
 
         if assignment_id is not None:
             assignment_shift_id = TimeRecordService._coerce_checkpoint_shift_id(

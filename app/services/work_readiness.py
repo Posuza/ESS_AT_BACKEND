@@ -5,7 +5,7 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
 from app.models.shift import Shift
@@ -65,15 +65,15 @@ def _work_date(db: Session, employee_code: str, now: datetime) -> date:
     return now.date()
 
 
-def _find(db: Session, employee_code: str, work_date: date, session_id: int | None = None) -> WorkReadiness | None:
+def _find(db: Session, employee_code: str, work_date: date, session_id: str | None = None) -> WorkReadiness | None:
     return db.scalar(select(WorkReadiness).where(
         WorkReadiness.employee_code == employee_code,
         WorkReadiness.work_date == work_date,
         WorkReadiness.schedule_session_id == session_id,
-    ).order_by(WorkReadiness.readiness_id.desc()).limit(1))
+    ).order_by(func.length(WorkReadiness.readiness_id).desc(), WorkReadiness.readiness_id.desc()).limit(1))
 
 
-def readiness_status(db: Session, employee_code: str, *, now: datetime | None = None, work_date: date | None = None, session_id: int | None = None) -> dict:
+def readiness_status(db: Session, employee_code: str, *, now: datetime | None = None, work_date: date | None = None, session_id: str | None = None) -> dict:
     current = _local_naive(now or bangkok_now())
     plan = selected_plan(db, employee_code, work_date, session_id, current)
     work_date = plan.work_date if plan and plan.schedule_session_id is not None else (work_date or _work_date(db, employee_code, current))
@@ -83,9 +83,13 @@ def readiness_status(db: Session, employee_code: str, *, now: datetime | None = 
     return {
         "ready": status == "READY",
         "schedule_session_id": session_id,
+        "day_code": plan.snapshot.get("day_code") if plan and plan.snapshot else None,
+        "day_item_code": plan.snapshot.get("day_item_code") if plan and plan.snapshot else None,
+        "day_item_version": plan.snapshot.get("session_version") if plan and plan.snapshot else None,
         "status": status,
         "work_date": work_date.isoformat(),
         "readiness_id": row.readiness_id if row else None,
+        "readiness_code": row.readiness_code if row else None,
         "remark": row.remark if row else None,
         "created_at": _to_iso(row.created_at) if row else None,
         "created_by": row.created_by if row else None,
@@ -94,7 +98,7 @@ def readiness_status(db: Session, employee_code: str, *, now: datetime | None = 
     }
 
 
-def is_ready_for_work_date(db: Session, employee_code: str, work_date: date, *, now: datetime | None = None, session_id: int | None = None) -> bool:
+def is_ready_for_work_date(db: Session, employee_code: str, work_date: date, *, now: datetime | None = None, session_id: str | None = None) -> bool:
     """Only the latest READY submission for the work date authorizes check-in."""
     row = _find(db, employee_code, work_date, session_id)
     return row is not None and row.status == "READY"
@@ -108,7 +112,7 @@ def set_readiness(
     remark: str | None = None,
     now: datetime | None = None,
     work_date: date | None = None,
-    session_id: int | None = None,
+    session_id: str | None = None,
 ) -> dict:
     if status not in ("READY", "NOT_READY"):
         raise HTTPException(status_code=422, detail="Invalid readiness status")
@@ -144,6 +148,7 @@ def set_readiness(
         work_date=work_date,
         status=status,
         schedule_session_id=session_id,
+        day_item_version=plan.snapshot.get("version") if plan.snapshot else None,
         remark=cleaned if status == "NOT_READY" else None,
         created_at=current,
         created_by=employee_code,

@@ -22,14 +22,8 @@ except ImportError:
         engine = None
 
 
-def get_db() -> Generator[Session, None, None]:
-    """
-    Wrapper สำหรับโค้ดของทีมที่ import:
-    from app.core.db.engine import get_db
-
-    ใช้ get_db เดิมของโปรเจกต์เรา ไม่สร้าง engine ใหม่
-    """
-    yield from _project_get_db()
+# Alias rather than wrap: FastAPI caches by callable identity.
+get_db = _project_get_db
 
 
 @contextmanager

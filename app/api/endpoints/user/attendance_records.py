@@ -9,13 +9,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, aliased
 
-from app.api.dependencies import get_current_employee
+from app.api.dependencies import authen
 from app.api.endpoints.management.management_overview import _active_context
-from app.authorization.policy_scope_evaluator import decide
-from app.authorization.attendance_action_authorization import _identity
+from app.api.dependencies.authorization.evaluator import decide
+from app.api.dependencies.authorization.runtime import _identity
 from app.core import get_db
 from app.models.action_registry import ActionRegistryRecord
-from app.models.attendance_schedule import AttendanceSchedule, AttendanceScheduleAssignment
+from app.models.attendance_schedule import AttendanceSchedule
 from app.models.employees import Employees
 from app.models.positions import Position
 from app.models.shift import Shift
@@ -82,10 +82,11 @@ def _can_read_employee(db: Session, actor: Employees, employee: Employees) -> bo
 
 
 @router.get("/context")
+@authen.employee
 def get_attendance_context(
     work_date: date | None = Query(default=None),
     db: Session = Depends(get_db),
-    actor: Employees = Depends(get_current_employee),
+    actor: Employees = None,
 ) -> dict:
     """Return the employee's effective plan and permitted punch locations.
 
@@ -101,7 +102,7 @@ def get_attendance_context(
             TimeRecord.employee_code == actor.employee_code,
             TimeRecord.work_date == selected_date,
         )
-        .order_by(TimeRecord.time_record_id.desc())
+        .order_by(func.length(TimeRecord.time_record_id).desc(), TimeRecord.time_record_id.desc())
         .limit(1)
     )
     checkin_site = (
@@ -210,32 +211,35 @@ def get_attendance_context(
 
 
 @router.get("/personal/records")
+@authen.employee
 def list_personal_attendance_records(
     from_date: date | None = Query(default=None),
     to_date: date | None = Query(default=None),
     db: Session = Depends(get_db),
-    actor: Employees = Depends(get_current_employee),
+    actor: Employees = None,
 ) -> dict:
     return list_attendance_records("self", from_date, to_date, bool(from_date and to_date), db, actor)
 
 
 @router.get("/personal/records/{time_record_id}")
+@authen.employee
 def get_personal_attendance_record_detail(
-    time_record_id: int,
+    time_record_id: str,
     db: Session = Depends(get_db),
-    actor: Employees = Depends(get_current_employee),
+    actor: Employees = None,
 ) -> dict:
     return get_attendance_record_detail(time_record_id, "self", db, actor)
 
 
 @router.get("/records")
+@authen.employee
 def list_attendance_records(
     scope: Literal["self", "authorized"] = Query(default="authorized"),
     from_date: date | None = Query(default=None),
     to_date: date | None = Query(default=None),
     include_schedule: bool = Query(default=False),
     db: Session = Depends(get_db),
-    actor: Employees = Depends(get_current_employee),
+    actor: Employees = None,
 ) -> dict:
     if (from_date is None) != (to_date is None) or (from_date and to_date and (to_date < from_date or (to_date - from_date).days > 366)):
         raise HTTPException(status_code=400, detail="Select a valid date range of at most 366 days")
@@ -307,7 +311,7 @@ def list_attendance_records(
         .outerjoin(Shift, Shift.shift_id == TimeRecord.shift_id)
         .outerjoin(checkin_site, checkin_site.location_id == TimeRecord.checkin_location_id)
         .outerjoin(checkout_site, checkout_site.location_id == TimeRecord.checkout_location_id)
-        .order_by(TimeRecord.work_date.desc(), TimeRecord.time_record_id.desc())
+        .order_by(TimeRecord.work_date.desc(), func.length(TimeRecord.time_record_id).desc(), TimeRecord.time_record_id.desc())
         .limit(500)
     )
     if from_date is not None and to_date is not None:
@@ -334,8 +338,7 @@ def list_attendance_records(
             assignment_id, schedule_id = plan.schedule_assign_id, plan.schedule_id
         key = (assignment_id, schedule_id)
         if key not in schedule_metadata_cache:
-            assignment = db.get(AttendanceScheduleAssignment, assignment_id) if assignment_id is not None else None
-            resolved_id = schedule_id if schedule_id is not None else assignment.schedule_id if assignment else None
+            resolved_id = schedule_id
             schedule = db.get(AttendanceSchedule, resolved_id) if resolved_id is not None else None
             name = schedule.schedule_name.strip() if schedule and schedule.schedule_name else None
             fallback_id = resolved_id if resolved_id is not None else assignment_id
@@ -343,8 +346,8 @@ def list_attendance_records(
                 "schedule_assign_id": assignment_id,
                 "schedule_id": resolved_id,
                 "schedule_name": name or (f"#{fallback_id}" if fallback_id is not None else None),
-                "schedule_effective_from": assignment.effective_from.isoformat() if assignment else None,
-                "schedule_effective_to": assignment.effective_to.isoformat() if assignment and assignment.effective_to else None,
+                "schedule_effective_from": None,
+                "schedule_effective_to": None,
             }
         return schedule_metadata_cache[key]
 
@@ -440,17 +443,18 @@ def list_attendance_records(
             "source": "SCHEDULE",
             **schedule_metadata_for(plan),
         })
-    records.sort(key=lambda record: (record["work_date"], record["time_record_id"] or 0), reverse=True)
+    records.sort(key=lambda record: (record["work_date"], record["time_record_id"] or ""), reverse=True)
     records = records[:500]
     return {"actor": actor.employee_code, "records": records}
 
 
 @router.get("/records/{time_record_id}")
+@authen.employee
 def get_attendance_record_detail(
-    time_record_id: int,
+    time_record_id: str,
     scope: Literal["self", "authorized"] = Query(default="self"),
     db: Session = Depends(get_db),
-    actor: Employees = Depends(get_current_employee),
+    actor: Employees = None,
 ) -> dict:
     record = db.get(TimeRecord, time_record_id)
     if record is None:
@@ -465,9 +469,6 @@ def get_attendance_record_detail(
     shift = db.get(Shift, record.shift_id) if record.shift_id is not None else None
     position = db.get(Position, employee.position_id) if employee.position_id is not None else None
     schedule_id = record.planned_schedule_id
-    if schedule_id is None and record.planned_schedule_assign_id is not None:
-        assignment = db.get(AttendanceScheduleAssignment, record.planned_schedule_assign_id)
-        schedule_id = assignment.schedule_id if assignment else None
     schedule = db.get(AttendanceSchedule, schedule_id) if schedule_id is not None else None
     schedule_name = schedule.schedule_name.strip() if schedule and schedule.schedule_name else None
     checkin_site = db.get(SiteLocation, record.checkin_location_id) if record.checkin_location_id else None

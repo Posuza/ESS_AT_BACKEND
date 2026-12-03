@@ -8,14 +8,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.authorization.evaluator import Assignment, Authority, Policy, decide
-from app.authorization.runtime import _identity
+from app.api.dependencies.authorization.evaluator import decide
+from app.api.dependencies.authorization.context import load_active_context
+from app.api.dependencies.authorization.runtime import _identity
 from app.core import get_db
 from app.core.security.request_actor import extract_actor_employee_code
 from app.models.action_registry import ActionRegistryRecord
-from app.models.authority import AuthorityRecord
 from app.models.policy import PolicyRecord
-from app.models.policy_assignment import PolicyAssignmentRecord
 from app.models.departments import Department
 from app.models.divisions import Divisions
 from app.models.employees import Employees
@@ -26,72 +25,13 @@ from app.models.zone import Zone
 from app.models.shift import Shift
 from app.models.site_location import SiteLocation
 from app.services.attendance_schedule import resolve_attendance_plan
-from app.services.management_scope import resolve_management_scope, visible_management_employee_codes
+from app.api.dependencies.authorization.management_scope import resolve_management_scope, visible_management_employee_codes
 from app.models.roles import Role
 
 router = APIRouter(prefix="/management", tags=["management"])
 
 
-def _active_context(db: Session) -> tuple[list[Assignment], dict[str, Authority], dict[str, Policy]]:
-    assignments: list[Assignment] = []
-    authorities: dict[str, Authority] = {}
-    policies: dict[str, Policy] = {}
-    rows = db.execute(
-        select(
-            PolicyAssignmentRecord.assignment_id, PolicyAssignmentRecord.auth_id,
-            PolicyAssignmentRecord.policy_id, PolicyAssignmentRecord.subject_type,
-            PolicyAssignmentRecord.subject_id, PolicyAssignmentRecord.overrides_json,
-            PolicyAssignmentRecord.effective_from, PolicyAssignmentRecord.effective_to,
-            AuthorityRecord.auth_scope, AuthorityRecord.scope_json,
-            PolicyRecord.rules_json, PolicyRecord.protected_rules_json,
-            PolicyRecord.parent_policy_id,
-        )
-        .join(AuthorityRecord, AuthorityRecord.auth_id == PolicyAssignmentRecord.auth_id)
-        .join(PolicyRecord, PolicyRecord.policy_id == PolicyAssignmentRecord.policy_id)
-        .where(
-            PolicyAssignmentRecord.status == "ACTIVE",
-            AuthorityRecord.active.is_(True),
-            PolicyRecord.status == "ACTIVE",
-        )
-    ).mappings()
-    for row in rows:
-        try:
-            scope = json.loads(row["scope_json"])
-            rules = json.loads(row["rules_json"])
-            protected = json.loads(row["protected_rules_json"])
-            overrides = json.loads(row["overrides_json"])
-            if not all(isinstance(value, dict) for value in (scope, rules, protected, overrides)):
-                continue
-            if row["parent_policy_id"] is not None or protected or set(rules) - {"grants", "conditions", "obligations"}:
-                continue
-            grants = rules.get("grants")
-            if not isinstance(grants, list) or not grants or any(
-                not isinstance(grant, dict)
-                or set(grant) != {"resource", "actions"}
-                or not isinstance(grant["actions"], list)
-                or any(not isinstance(action, str) for action in grant["actions"])
-                for grant in grants
-            ):
-                continue
-            conditions = rules.get("conditions", {})
-            obligations = rules.get("obligations", {})
-            if not isinstance(conditions, dict) or set(conditions) - {"require_active_employment"}:
-                continue
-            if not isinstance(obligations, dict) or set(obligations) - {"approval"}:
-                continue
-            assignment = Assignment(
-                assignment_id=row["assignment_id"], policy_id=str(row["policy_id"]),
-                auth_id=row["auth_id"], subject_type=row["subject_type"],
-                subject_id=row["subject_id"], effective_from=row["effective_from"],
-                effective_to=row["effective_to"],
-                overrides_json=overrides,
-            )
-        except (TypeError, ValueError, KeyError):
-            continue
-        assignments.append(assignment)
-        authorities[assignment.auth_id] = Authority(assignment.auth_id, row["auth_scope"], scope)
-        policies[assignment.policy_id] = Policy(assignment.policy_id, rules)
-    return assignments, authorities, policies
+_active_context = load_active_context
 
 
 @router.get("/overview")

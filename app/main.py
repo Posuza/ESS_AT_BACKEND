@@ -9,11 +9,10 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.api.endpoints import api_router
 from app.core import settings
-from app.core.audit_logger import clear_audit_context, set_audit_context
+from app.core.at_auditlog import AuditContextMiddleware
 from app.core.db.error_handler import DatabaseErrorMiddleware
 from app.models import (  # noqa: F401
     AuditLog,
@@ -44,25 +43,6 @@ def parse_allowed_origins(origin_value: str | None) -> list[str]:
         for origin in origin_value.split(",")
         if origin.strip()
     ]
-
-
-class AuditContextMiddleware(BaseHTTPMiddleware):
-    """
-    Inject audit context so audit.action() / audit.error()
-    can work without repeating request params everywhere.
-    """
-
-    async def dispatch(self, request: Request, call_next):
-        set_audit_context(
-            request=request,
-            user_name="SYSTEM",
-        )
-
-        try:
-            response = await call_next(request)
-            return response
-        finally:
-            clear_audit_context()
 
 
 @asynccontextmanager
@@ -99,10 +79,9 @@ app.add_middleware(
 )
 
 # Inject audit context for endpoints
-app.add_middleware(AuditContextMiddleware)
-
-# Catch DB errors globally and return consistent JSON error format
 app.add_middleware(DatabaseErrorMiddleware)
+# Audit wraps database error translation to observe the final HTTP status.
+app.add_middleware(AuditContextMiddleware)
 
 
 @app.exception_handler(HTTPException)
@@ -112,6 +91,7 @@ async def http_exception_handler(
 ):
     return JSONResponse(
         status_code=exc.status_code,
+        headers=exc.headers,
         content={
             "detail": exc.detail,
         },

@@ -3,9 +3,17 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from typing import Literal
 from fastapi import HTTPException
-from app.api.endpoints import attendance_schedules as legacy, team_schedules as team
-from app.api.endpoints.hr_workspace import require_hr_or_admin
-from app.api.endpoints.hr_governance import _check
+from app.api.dependencies import (
+    check_registered_action,
+    require_hr_or_admin,
+    require_team_scope,
+)
+from app.api.endpoints import team_schedules as team
+from app.models.fields import Field as FieldModel
+from app.models.departments import Department
+from app.models.divisions import Divisions
+from app.models.sector import Sector
+from app.models.zone import Zone
 from app.models.employees import Employees
 from app.models.route import Route
 from app.models.site_location import SiteLocation
@@ -26,17 +34,22 @@ def days(start, end):
 def access(db,actor,mode):
     if not actor.is_active: raise HTTPException(403,'Inactive account')
     if mode=='hr': require_hr_or_admin(db,actor)
-    else: team.require_team_manager(db,actor)
+    else: require_team_scope(db,actor)
 
 
 def write_access(db,actor,mode):
     access(db,actor,mode)
-    if mode=='hr': _check(db,actor,'attendance.schedule_manage','attendance','schedule_manage')
+    if mode=='hr':
+        check_registered_action(
+            db, actor, actor, code='attendance.schedule_manage',
+            resource='attendance', operation='schedule_manage',
+            organization_wide=True,
+        )
 
 
 def check_target(db,actor,mode,p):
     if mode=='team' and (p.target_scope!='EMPLOYEE' or p.target_id not in team.team_codes(db,actor)): raise HTTPException(403,'Only team employees may be assigned')
-    models={'FIELD':legacy.FieldModel,'DEPARTMENT':legacy.Department,'DIVISION':legacy.Divisions,'SECTOR':legacy.Sector,'ZONE':legacy.Zone,'ROUTE':legacy.Route}
+    models={'FIELD':FieldModel,'DEPARTMENT':Department,'DIVISION':Divisions,'SECTOR':Sector,'ZONE':Zone,'ROUTE':Route}
     if p.target_scope=='EMPLOYEE': target=db.get(Employees,p.target_id)
     else:
         try: target=db.get(models[p.target_scope],int(p.target_id))
@@ -60,3 +73,6 @@ def check_sites(db,obj):
             if not site or not site.is_active: raise HTTPException(400,f'Location {i} is not active')
 
 
+def roster_access(db,actor,mode,id=None,write=False):
+    (write_access if write else access)(db,actor,mode)
+    if mode=='team' and id is not None: team.check_roster(db,actor,id)

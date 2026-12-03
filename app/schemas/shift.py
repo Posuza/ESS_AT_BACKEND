@@ -1,7 +1,8 @@
 from __future__ import annotations
+from pydantic import AliasChoices
 
 from datetime import date, datetime, time
-from typing import Literal
+from typing import Literal, Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -158,12 +159,18 @@ class ShiftBase(BaseModel):
         return self
 
 
-class ShiftCreate(ShiftBase):
+class ShiftTemplateCreate(ShiftBase):
+    # Legacy clients may still send a code; the service always generates its own.
+    shift_code: str = Field(default="", max_length=DBConstants.SHIFT_CODE_LENGTH)
     created_by: str = Field(
         ...,
         min_length=DBConstants.EMPLOYEE_CODE_LENGTH,
         max_length=DBConstants.EMPLOYEE_CODE_LENGTH,
     )
+
+
+class ShiftCreate(ShiftTemplateCreate):
+    template_id: Annotated[str, Field(pattern=r"^sht[0-9]{6,}$")] | None = Field(default=None, validation_alias=AliasChoices("shift_template_code", "template_id"))
 
 
 class ShiftUpdate(BaseModel):
@@ -281,7 +288,9 @@ class ShiftResponse(ShiftBase):
         str_strip_whitespace=True,
     )
 
-    shift_id: int
+    shift_id: str
+    shift_template_code: str | None = None
+    template_id: str | None = None
     mark_flag: bool
     created_at: datetime
     updated_at: datetime

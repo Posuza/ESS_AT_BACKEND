@@ -2,11 +2,14 @@ from __future__ import annotations
 
 from datetime import timedelta
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 from urllib.parse import quote_plus
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
 class Settings(BaseSettings):
@@ -88,7 +91,7 @@ class Settings(BaseSettings):
     REPORT_EXPORT_WORKER_LOG_LEVEL: str = "INFO"
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=BACKEND_DIR / ".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -157,9 +160,14 @@ class Settings(BaseSettings):
         return self
 
     @property
+    def sqlite_file_path(self) -> Path:
+        path = Path(self.SQLITE_DB_FILE).expanduser()
+        return (path if path.is_absolute() else BACKEND_DIR / path).resolve()
+
+    @property
     def database_url(self) -> str:
         if self.DB_DRIVER == "sqlite":
-            return f"sqlite:///./{self.SQLITE_DB_FILE}"
+            return f"sqlite:///{self.sqlite_file_path}"
 
         encoded_password = quote_plus(self.DB_PASSWORD)
 
@@ -171,7 +179,7 @@ class Settings(BaseSettings):
     @property
     def database_url_masked(self) -> str:
         if self.DB_DRIVER == "sqlite":
-            return f"sqlite:///./{self.SQLITE_DB_FILE}"
+            return self.database_url
 
         masked_password = "***" if self.DB_PASSWORD else ""
 

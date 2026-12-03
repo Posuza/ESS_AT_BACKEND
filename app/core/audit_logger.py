@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import contextvars
 import logging
-import threading
+import re
+from ipaddress import ip_address as parse_ip
 from typing import Optional
 
 from fastapi import Request
 
 from app.core.registries import AUDIT_ACTION_REGISTRY, RESPONSE_REGISTRY
+from app.core.registries.service import at_audit_message as messages
 from app.schemas.audit_logs import AuditLogCreate
 from app.services.audit_logs import AuditLogService
 
@@ -35,6 +37,7 @@ def set_audit_context(
     _current_request.set(request)
     _current_user_name.set(user_name)
     _current_employee_code.set(employee_code)
+    request.state.at_audit_identity = (user_name, employee_code)
 
 
 def clear_audit_context() -> None:
@@ -49,10 +52,12 @@ def clear_audit_context() -> None:
 
 def get_client_ip(request: Request) -> str:
     """Extract the real client IP, respecting X-Forwarded-For proxies."""
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+    # Uvicorn applies proxy headers only from configured trusted proxies.
+    host = request.client.host if request.client else "unknown"
+    try:
+        return str(parse_ip(host))
+    except ValueError:
+        return "unknown"
 
 
 def get_geo_info(
@@ -106,17 +111,10 @@ def _extract_request_context(request: Optional[Request]) -> dict:
         return {"ip_address": "unknown/unavailable/Desktop"}
 
     ip = get_client_ip(request)
-    lat, lng, geo_status = get_geo_info(request)
-    device, _os = get_device_info(request)
+    device, os_name = get_device_info(request)
+    # Client-supplied geo headers are not trusted attendance evidence.
+    return {"ip_address": f"{ip}/unverified-location/{device}/{os_name}"}
 
-    if lat and lng:
-        geo_part = f"Latitude : {lat} Longitude : {lng}"
-    elif geo_status:
-        geo_part = geo_status
-    else:
-        geo_part = "unavailable"
-
-    return {"ip_address": f"{ip}/{geo_part}/{device}"}
 
 
 # ─── Audit wrapper ────────────────────────────────────────────────────────────
@@ -129,8 +127,10 @@ def _resolve_context(
 ) -> tuple[Request, str, Optional[str]]:
     """Fall back to middleware-injected context when args are not passed."""
     req = request or _current_request.get()
-    un = user_name or _current_user_name.get() or "SYSTEM"
-    ec = employee_code or _current_employee_code.get()
+    identity = getattr(req.state, "at_audit_identity", None) if req is not None else None
+    default_name, default_code = identity or (_current_user_name.get(), _current_employee_code.get())
+    un = user_name or default_name or "SYSTEM"
+    ec = employee_code if employee_code is not None else default_code
     return req, un, ec
 
 
@@ -142,42 +142,28 @@ class _AuditWrapper:
 
     # ── raw write ────────────────────────────────────────────────────────────
 
-    def log(
-        self,
-        *,
-        action: str,
-        user_name: str,
-        ip_address: str,
-        employee_code: Optional[str] = None,
-    ) -> None:
-        """Persist one audit entry. Safe to call anywhere — never blocks the request.
-
-        The DB write is executed in a background daemon thread so failures
-        cannot delay or break request processing. Exceptions from the write
-        are logged but not propagated.
-        """
-        payload = AuditLogCreate(
-            employee_code=employee_code,
-            user_name=user_name,
-            ip_address=ip_address,
-            action=action,
-        )
-
-        def _worker(p: AuditLogCreate) -> None:
-            try:
-                _service.create(p)
-            except Exception as exc:  # pragma: no cover - audit must not raise
-                _logger.error(
-                    "audit.log failed in background thread: %s", exc, exc_info=True
-                )
-
+    def log(self, *, action: str, user_name: Optional[str] = None,
+            ip_address: Optional[str] = None, employee_code: Optional[str] = None,
+            request: Optional[Request] = None) -> None:
+        """Queue a safe snapshot; flush after the request DB sessions close."""
         try:
-            t = threading.Thread(target=_worker, args=(payload,), daemon=True)
-            t.start()
-        except Exception as exc:  # pragma: no cover
-            _logger.error(
-                "failed to start audit background thread: %s", exc, exc_info=True
+            req, name, code = _resolve_context(request, user_name, employee_code)
+            clean = lambda value, limit: re.sub(r"[\x00-\x1f\x7f]", " ", str(value)).strip()[:limit]
+            payload = AuditLogCreate(
+                employee_code=code if isinstance(code, str) and re.fullmatch(r"[A-Za-z0-9]{6}", code) else None,
+                user_name=clean(name, 150) or "SYSTEM",
+                ip_address=clean(ip_address or _extract_request_context(req)["ip_address"], 512) or "unknown",
+                action=clean(action, 8192) or "[AT_UNKNOWN]",
             )
+            queue = getattr(req.state, "at_audit_pending", None) if req is not None else None
+            if queue is None:
+                _service.create(payload)
+            elif len(queue) < 100:
+                queue.append(payload)
+            else:
+                _logger.error("Attendance audit queue limit reached")
+        except Exception:
+            _logger.exception("Attendance audit entry could not be recorded")
 
     # ── action helper ────────────────────────────────────────────────────────
 
@@ -213,7 +199,7 @@ class _AuditWrapper:
                 else message_template
             )
             full_action = f"[{key}]{action_name} | {message}"
-        except KeyError:
+        except (KeyError, ValueError, IndexError):
             full_action = f"[UNKNOWN] {category}.{key}"
 
         self.log(
@@ -260,7 +246,7 @@ class _AuditWrapper:
 
             # Format: [ACT_KEY]ACTION | message | ERROR_KEY | ERROR_TYPE | ERROR_MESSAGE
             full_action = f"[{key}]{action_name} | {message} | {error_key} | {error_type} | {error_message}"
-        except KeyError:
+        except (KeyError, ValueError, IndexError):
             full_action = (
                 f"[UNKNOWN] {category}.{key} | Error: {error_category}.{error_key}"
             )
@@ -304,7 +290,7 @@ class _AuditWrapper:
                 + (f" | detail={detail}" if detail else "")
                 + (f" | contacts={contacts_str}" if contacts_str else "")
             )
-        except KeyError:
+        except (KeyError, ValueError, IndexError):
             full_action = f"[ERR-UNKNOWN] {category}.{key}" + (
                 f" | detail={detail}" if detail else ""
             )
@@ -319,3 +305,23 @@ class _AuditWrapper:
 
 # ─── Singleton ────────────────────────────────────────────────────────────────
 audit = _AuditWrapper()
+at_auditlog = audit
+audit_logger = audit
+
+
+def flush_audit_entries(entries) -> None:
+    """Use independent sessions so audit failures cannot roll back attendance."""
+    for payload in entries:
+        try:
+            _service.create(payload)
+        except Exception:
+            _logger.exception("Attendance audit persistence failed")
+
+
+def audit_event(template):
+    """Mark a route for auditing its final HTTP outcome, not just guard success."""
+    def decorate(func):
+        func.__at_audit_event__ = template
+        return func
+    return decorate
+

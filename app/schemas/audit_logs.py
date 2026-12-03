@@ -29,7 +29,7 @@ class AuditLogBase(BaseModel):
     ip_address: str = Field(
         ...,
         min_length=1,
-        max_length=DBConstants.IP_ADDRESS_LENGTH,
+        max_length=512,
     )
 
     action: str = Field(

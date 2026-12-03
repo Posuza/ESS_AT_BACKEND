@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.api.endpoints.admin.admin_workspace import require_admin
+from app.api.dependencies import authorize
 from app.core import get_db, settings
 from app.models.employees import Employees
 from app.models.time_record import TimeRecord
@@ -72,7 +72,7 @@ class SimulationInput(BaseModel):
 
 class SimulatedRequestInput(BaseModel):
     employee_code: str
-    time_record_id: int = Field(gt=0)
+    time_record_id: str = Field(pattern=r"^tr[0-9]{6,}$")
     request_kind: Literal["WFH", "LOCATION_CHANGE", "PARTIAL_SICK"]
     approval_route: ApprovalRoute
     reason: str | None = Field(default=None, max_length=255)
@@ -138,10 +138,11 @@ def _append_event(
 
 
 @router.post("/requests", status_code=201)
+@authorize.admin(parameter="admin")
 def create_simulated_request(
     payload: SimulatedRequestInput,
     db: Session = Depends(get_db),
-    admin: Employees = Depends(require_admin),
+    admin: Employees = None,
 ) -> dict:
     _demo_only()
     record = db.get(TimeRecord, payload.time_record_id)
@@ -162,11 +163,12 @@ def create_simulated_request(
 
 
 @router.post("/requests/{request_id}/decisions", status_code=201)
+@authorize.admin(parameter="admin")
 def record_simulated_decision(
     request_id: str,
     payload: SimulatedDecisionInput,
     db: Session = Depends(get_db),
-    admin: Employees = Depends(require_admin),
+    admin: Employees = None,
 ) -> dict:
     _demo_only()
     request = db.execute(text("""
@@ -204,9 +206,10 @@ def record_simulated_decision(
 
 
 @router.post("/evaluate")
+@authorize.admin(parameter="_admin")
 def evaluate_simulation(
     payload: SimulationInput,
-    _admin: Employees = Depends(require_admin),
+    _admin: Employees = None,
 ) -> dict:
     _demo_only()
     return simulate_approval(payload.approval_route, payload.decisions)
@@ -221,10 +224,11 @@ class PolicySimulationInput(BaseModel):
 
 
 @router.post("/policy-evaluate")
+@authorize.admin(parameter="_admin")
 def evaluate_policy_simulation(
     payload: PolicySimulationInput,
     db: Session = Depends(get_db),
-    _admin: Employees = Depends(require_admin),
+    _admin: Employees = None,
 ) -> dict:
     _demo_only()
     try:
@@ -242,10 +246,11 @@ class ScopeSimulationInput(BaseModel):
 
 
 @router.post('/scope-evaluate')
+@authorize.admin(parameter="_admin")
 def evaluate_scope_simulation(
     payload: ScopeSimulationInput,
     db: Session = Depends(get_db),
-    _admin: Employees = Depends(require_admin),
+    _admin: Employees = None,
 ) -> dict:
     _demo_only()
     return {'simulation_only': True, **evaluate_grant(
@@ -255,9 +260,10 @@ def evaluate_scope_simulation(
 
 
 @router.get("/")
+@authorize.admin(parameter="_admin")
 def list_simulated_requests(
     db: Session = Depends(get_db),
-    _admin: Employees = Depends(require_admin),
+    _admin: Employees = None,
 ) -> list[dict]:
     _demo_only()
     rows = db.execute(text("""

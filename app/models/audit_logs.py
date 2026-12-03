@@ -11,7 +11,7 @@ from app.core.orm import Base
 
 
 class AuditLog(Base):
-    __tablename__ = "audit_logs"
+    __tablename__ = "at_auditlog"
 
     log_id: Mapped[int] = mapped_column(
         BigInteger().with_variant(Integer, "sqlite"),
@@ -38,7 +38,7 @@ class AuditLog(Base):
     )
 
     ip_address: Mapped[str] = mapped_column(
-        String(DBConstants.IP_ADDRESS_LENGTH),
+        String(512),
         nullable=False,
     )
 

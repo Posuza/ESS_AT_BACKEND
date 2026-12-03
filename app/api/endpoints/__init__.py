@@ -2,7 +2,6 @@ from fastapi import APIRouter
 
 from .attendance_records import router as attendance_records_router
 from .attendance_readiness import router as attendance_readiness_router
-from .attendance_schedules import router as attendance_schedules_router
 from .team_schedules import router as team_schedules_router
 from .scheduling import router as schedule_planning_router
 from .attendance_approval_simulation import router as attendance_approval_simulation_router
@@ -18,12 +17,11 @@ from .divisions import router as divisions_router
 from .employees import router as employees_router
 from .password import router as password_router
 from .route import router as route_router
-from .route_location_update_setting import (
-    router as route_location_update_setting_router,
-)
+from .route_location_update_setting import router as route_location_update_setting_router
 from .route_site_location import router as route_site_location_router
 from .route_site_location_change import router as route_site_location_change_router
 from .scheduling.shift import router as shift_router
+from .scheduling.shift_template import router as shift_template_router
 from .site_location import router as site_location_router
 from .time_record import router as time_record_router
 
@@ -34,7 +32,6 @@ api_router.include_router(admin_auth_router)
 api_router.include_router(admin_workspace_router)
 api_router.include_router(attendance_records_router)
 api_router.include_router(attendance_readiness_router)
-api_router.include_router(attendance_schedules_router)
 api_router.include_router(team_schedules_router)
 api_router.include_router(schedule_planning_router)
 api_router.include_router(attendance_approval_simulation_router)
@@ -85,6 +82,8 @@ api_router.include_router(
     prefix="/route-site-location-changes",
     tags=["route_site_location_changes"],
 )
+
+api_router.include_router(shift_template_router, prefix="/shift-templates", tags=["shift_templates"])
 
 api_router.include_router(
     shift_router,

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.core.registries import dependencies_message as messages
+
 import re
 
 from fastapi import HTTPException, Request
@@ -25,9 +27,9 @@ def extract_actor_employee_code(request: Request) -> str:
                 return employee_code
         except JWTError:
             pass
-        raise HTTPException(status_code=401, detail="Invalid or expired actor session")
+        raise HTTPException(status_code=401, detail=messages.INVALID_ACTOR_SESSION)
 
     raise HTTPException(
         status_code=401,
-        detail="Missing actor session. Provide a signed Bearer token.",
+        detail=messages.MISSING_ACTOR_SESSION,
     )

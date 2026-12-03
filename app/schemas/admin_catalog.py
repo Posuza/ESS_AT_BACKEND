@@ -117,7 +117,7 @@ AdminCatalogItem: TypeAlias = (
 
 
 class ShiftCatalogItem(CatalogItem):
-    shift_id: int
+    shift_id: str
     shift_name: str
     shift_code: str
     start_time: str

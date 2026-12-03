@@ -1,10 +1,12 @@
 # app/schemas/time_record.py
 
 from __future__ import annotations
+from pydantic import AliasChoices
 
 import re
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -62,14 +64,14 @@ class TimeRecordBase(BaseModel):
 
 
 class TimeRecordCheckIn(TimeRecordBase):
-    schedule_session_id: int | None = Field(default=None, gt=0)
+    schedule_session_id: Annotated[str, Field(pattern=r"^D[A-Za-z0-9]+[0-9]{8}-[1-9][0-9]*$")] | None = Field(default=None, validation_alias=AliasChoices("day_item_code", "schedule_session_id"))
     # ใช้เฉพาะกรณีมาจากตารางงานสายตรวจ
     # ถ้าเป็นลงเวลาเข้า-ออกงานปกติ ไม่ต้องส่ง shift_id
-    shift_id: int | None = Field(default=None, gt=0)
+    shift_id: str | None = Field(default=None, pattern=r"^sh[0-9]{6,}$")
 
     # ใช้เฉพาะกรณีมาจากตารางงานสายตรวจ
     # ถ้าเป็นลงเวลาเข้า-ออกงานปกติ ไม่ต้องส่ง assignment_id
-    assignment_id: int | None = Field(default=None, gt=0)
+    assignment_id: str | None = Field(default=None, pattern=r"^as[0-9]{6,}$")
 
     current_latitude: Decimal = Field(..., ge=Decimal("-90"), le=Decimal("90"))
     current_longitude: Decimal = Field(..., ge=Decimal("-180"), le=Decimal("180"))
@@ -122,11 +124,11 @@ class TimeRecordCheckOut(BaseModel):
 
     # ใช้เฉพาะกรณีออกงานจากตารางงานสายตรวจ
     # ถ้าเป็นออกงานปกติ ไม่ต้องส่ง shift_id
-    shift_id: int | None = Field(default=None, gt=0)
+    shift_id: str | None = Field(default=None, pattern=r"^sh[0-9]{6,}$")
 
     # ใช้เฉพาะกรณีออกงานจากตารางงานสายตรวจ
     # ถ้าเป็นออกงานปกติ ไม่ต้องส่ง assignment_id
-    assignment_id: int | None = Field(default=None, gt=0)
+    assignment_id: str | None = Field(default=None, pattern=r"^as[0-9]{6,}$")
 
     current_latitude: Decimal = Field(..., ge=Decimal("-90"), le=Decimal("90"))
     current_longitude: Decimal = Field(..., ge=Decimal("-180"), le=Decimal("180"))
@@ -181,12 +183,16 @@ class TimeRecordResponse(TimeRecordBase):
         str_strip_whitespace=True,
     )
 
-    time_record_id: int
-    schedule_session_id: int | None = None
+    time_record_id: str
+    time_record_code: str
+    day_item_code: str | None = None
+    day_item_version: int | None = None
+    shift_code: str | None = None
+    schedule_session_id: str | None = None
 
     # ใช้รองรับข้อมูลรายงานตามผลัด
     # ข้อมูลเก่าหรือ attendance ปกติ อาจเป็น NULL
-    shift_id: int | None = None
+    shift_id: str | None = None
 
     checkin: str | None = None
     checkin_location_type: str | None = None
@@ -222,11 +228,11 @@ class TimeRecordListItemResponse(BaseModel):
         str_strip_whitespace=True,
     )
 
-    time_record_id: int
+    time_record_id: str
     work_date: date
 
     # เผื่อ list-items ส่ง shift_id กลับมาด้วย
-    shift_id: int | None = None
+    shift_id: str | None = None
 
     location_id: int | None = None
 

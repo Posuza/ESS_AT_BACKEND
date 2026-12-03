@@ -13,7 +13,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, synonym
 
 from app.core.constants import DBConstants
 from app.core.orm import Base
@@ -25,7 +25,7 @@ class CheckpointAssignment(Base):
     __table_args__ = (
         UniqueConstraint(
             "work_date",
-            "schedule_item_id",
+            "schedule_item_code",
             "parent_assignment_key",
             "active_unique_key",
             name="uq_cp_assign_work_item_parent",
@@ -40,22 +40,16 @@ class CheckpointAssignment(Base):
         ),
     )
 
-    assignment_id: Mapped[int] = mapped_column(
-        Integer,
-        primary_key=True,
-        autoincrement=True,
-    )
+    assignment_code: Mapped[str] = mapped_column(String(80), primary_key=True, nullable=False)
+    assignment_id = synonym("assignment_code")
 
     work_date: Mapped[date] = mapped_column(
         Date,
         nullable=False,
     )
 
-    schedule_item_id: Mapped[int] = mapped_column(
-        Integer,
-        nullable=False,
-        index=True,
-    )
+    schedule_item_code: Mapped[str] = mapped_column(String(80), nullable=False)
+    schedule_item_id = synonym("schedule_item_code")
 
     # ============================================================
     # Schedule Rule Engine
@@ -94,17 +88,11 @@ class CheckpointAssignment(Base):
 
     # ใช้เชื่อมงานสายตรวจกับหลักฐานการลงเวลาใน time_record
     # งานที่ยังไม่ได้เช็คอิน หรือเป็นงานที่ไม่ได้ผูก time_record จะเป็น NULL
-    time_record_id: Mapped[int | None] = mapped_column(
-        Integer,
-        nullable=True,
-        index=True,
-    )
+    time_record_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    time_record_id = synonym("time_record_code")
 
-    parent_assignment_id: Mapped[int | None] = mapped_column(
-        Integer,
-        nullable=True,
-        index=True,
-    )
+    parent_assignment_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    parent_assignment_id = synonym("parent_assignment_code")
 
     parent_assignment_key: Mapped[int] = mapped_column(
         Integer,

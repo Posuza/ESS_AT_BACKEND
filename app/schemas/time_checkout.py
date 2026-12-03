@@ -8,8 +8,10 @@ from pydantic import BaseModel, ConfigDict
 
 class TimeCheckoutResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
-    id: int
-    time_record_id: int
+    id: str
+    time_checkout_code: str
+    time_record_id: str
+    time_record_code: str
     employee_code: str
     work_date: date
     checkout: str

@@ -7,8 +7,8 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.authorization.policy_scope_evaluator import Assignment, Authority, Policy, decide
-from app.authorization.attendance_action_authorization import _identity
+from app.api.dependencies.authorization.evaluator import Assignment, Authority, Policy, decide
+from app.api.dependencies.authorization.runtime import _identity
 from app.models.action_registry import ActionRegistryRecord
 from app.models.authority import AuthorityRecord
 from app.models.policy import PolicyRecord

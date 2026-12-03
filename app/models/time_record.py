@@ -16,7 +16,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.mysql import LONGTEXT
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, synonym
 
 from app.core.constants import DBConstants
 from app.core.orm import Base
@@ -38,7 +38,7 @@ class TimeRecord(Base):
             "ix_time_record_employee_work_date",
             "employee_code",
             "work_date",
-            "time_record_id",
+            "time_record_code",
         ),
         Index(
             "ix_time_record_checkin_location_work_date",
@@ -52,11 +52,8 @@ class TimeRecord(Base):
         ),
     )
 
-    time_record_id: Mapped[int] = mapped_column(
-        Integer,
-        primary_key=True,
-        autoincrement=True,
-    )
+    time_record_code: Mapped[str] = mapped_column(String(80), primary_key=True, nullable=False)
+    time_record_id = synonym("time_record_code")
 
     employee_code: Mapped[str] = mapped_column(
         String(DBConstants.EMPLOYEE_CODE_LENGTH),
@@ -66,11 +63,8 @@ class TimeRecord(Base):
 
     # เก็บกะที่ใช้ตรวจเวลาสำหรับรายการใหม่
     # nullable เพื่อรองรับข้อมูลเก่าที่ไม่มี shift_id
-    shift_id: Mapped[int | None] = mapped_column(
-        Integer,
-        nullable=True,
-        index=True,
-    )
+    shift_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    shift_id = synonym("shift_code")
 
     work_date: Mapped[date] = mapped_column(
         Date,
@@ -80,9 +74,12 @@ class TimeRecord(Base):
 
     # Immutable planning snapshot captured when the first punch is written.
     planned_schedule_assign_id: Mapped[int | None] = mapped_column(Integer)
-    planned_schedule_id: Mapped[int | None] = mapped_column(Integer)
-    planned_schedule_item_id: Mapped[int | None] = mapped_column(Integer)
-    schedule_session_id: Mapped[int | None] = mapped_column(Integer)
+    planned_schedule_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    planned_schedule_id = synonym("planned_schedule_code")
+    planned_schedule_item_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    planned_schedule_item_id = synonym("planned_schedule_item_code")
+    day_item_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    schedule_session_id = synonym("day_item_code")
     planned_override_id: Mapped[int | None] = mapped_column(Integer)
     planned_day_type: Mapped[str | None] = mapped_column(String(10))
     planned_work_mode: Mapped[str | None] = mapped_column(String(10))
@@ -192,5 +189,7 @@ class TimeRecord(Base):
         nullable=True,
         index=True,
     )
+
+    day_item_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     # ============================================================

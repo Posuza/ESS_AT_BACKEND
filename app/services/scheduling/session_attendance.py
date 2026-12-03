@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from app.models.time_record import TimeRecord
 from .attendance_schedule import published_plans, resolve_attendance_plan
+from .code_lookup import resolve_day_item
 from app.services.attendance_window import build_plan_window
 
 
@@ -16,6 +17,7 @@ def selected_plan(db, employee, day=None, session_id=None, now=None):
     now=now or now_local()
     if session_id is not None:
         if day is None: raise HTTPException(422,'work_date is required with session ID')
+        session_id=resolve_day_item(db,employee,day,session_id)
         plan=resolve_attendance_plan(db,employee,day,session_id=session_id)
         if plan is None: raise HTTPException(409,'Published session is no longer available for this employee/date')
         return plan

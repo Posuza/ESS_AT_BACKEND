@@ -7,29 +7,27 @@ from sqlalchemy import (
     Date,
     DateTime,
     Integer,
+    FetchedValue,
     String,
     Time,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, synonym
 
 from app.core.constants import DBConstants
 from app.core.orm import Base
 
 
 class Shift(Base):
-    __tablename__ = "at_shifts"
+    __tablename__ = "at_shift"
+    __table_args__ = {"implicit_returning": False}
 
-    shift_id: Mapped[int] = mapped_column(
-        Integer,
-        primary_key=True,
-        autoincrement=True,
-    )
+    shift_code: Mapped[str] = mapped_column(String(80), primary_key=True, nullable=False)
+    shift_id = synonym("shift_code")
 
-    shift_code: Mapped[str] = mapped_column(
-        String(DBConstants.SHIFT_CODE_LENGTH),
-        nullable=False,
-    )
+    shift_template_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    template_id = synonym("shift_template_code")
+
     shift_name: Mapped[str] = mapped_column(
         String(DBConstants.SHIFT_NAME_LENGTH),
         nullable=False,

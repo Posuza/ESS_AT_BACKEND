@@ -120,12 +120,10 @@ class ImageStorageService:
         return cleaned_value
 
     @staticmethod
-    def _validate_time_record_id(time_record_id: int) -> int:
-        if time_record_id <= 0:
-            raise ImageStorageError(
-                "time_record_id must be greater than 0"
-            )
-
+    def _validate_time_record_id(time_record_id: str) -> str:
+        import re
+        if not isinstance(time_record_id, str) or not re.fullmatch(r"tr[0-9]{6,}", time_record_id):
+            raise ImageStorageError("Invalid time record code")
         return time_record_id
 
     @staticmethod
@@ -279,7 +277,7 @@ class ImageStorageService:
         cls,
         work_date: date,
         employee_code: str,
-        time_record_id: int,
+        time_record_id: str,
         image_type: str,
     ) -> Path:
         return (
@@ -320,7 +318,7 @@ class ImageStorageService:
         image_base64: str,
         work_date: date,
         employee_code: str,
-        time_record_id: int,
+        time_record_id: str,
         image_type: str,
         sequence_no: int,
     ) -> str:
@@ -426,7 +424,7 @@ class ImageStorageService:
     @classmethod
     def save_checkout_log_image(
         cls, *, image_base64: str, work_date: date, employee_code: str,
-        time_record_id: int, checkout_record_id: int,
+        time_record_id: str, checkout_record_id: str,
         sequence_no: int | None = None,
     ) -> str:
         """One uniquely numbered photo per checkout, under the parent's checkout/ folder.
@@ -436,7 +434,9 @@ class ImageStorageService:
         """
         employee_code = cls._validate_employee_code(employee_code)
         time_record_id = cls._validate_time_record_id(time_record_id)
-        cls._validate_time_record_id(checkout_record_id)
+        import re
+        if not isinstance(checkout_record_id, str) or not re.fullmatch(r"tc[0-9]{6,}", checkout_record_id):
+            raise ImageStorageError("Invalid checkout code")
         image_bytes, extension = cls._decode_base64_image(image_base64)
         directory = (
             Path("time_record") / f"{work_date.year:04d}" / f"{work_date.month:02d}"

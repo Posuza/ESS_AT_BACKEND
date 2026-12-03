@@ -14,7 +14,7 @@ from app.models.site_location import SiteLocation
 from app.models.time_record import TimeRecord
 from app.schemas.work_readiness_list import ReadinessListQuery
 from app.services.attendance_report_status import attendance_flags
-from app.services.management_scope import resolve_management_scope, visible_management_employee_codes
+from app.api.dependencies.authorization.management_scope import resolve_management_scope, visible_management_employee_codes
 from app.services.work_readiness_list import employee_readiness_query, filter_employee_organization
 
 
