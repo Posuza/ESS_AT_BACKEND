@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import json
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import text
+from sqlalchemy import select, Table, MetaData, func
 from sqlalchemy.orm import Session
 
 from app.models.employees import Employees
@@ -73,19 +73,26 @@ def _normalize_location_history(value):
 
 def published_plans(db, employee_code, work_date, session_id=None, historical=False, log_code=None):
     from fastapi import HTTPException
-    conditions = " AND x.emp_shift_code=:sid" if session_id is not None else ""
+    metadata=MetaData()
+    shift=Table('at_emp_shift',metadata,autoload_with=db.connection())
+    history=Table('at_emp_shift_log',metadata,autoload_with=db.connection())
+    stmt=select(shift).where(shift.c.employee_code==employee_code,shift.c.work_date==work_date)
+    if session_id is not None:
+        stmt=stmt.where(shift.c.emp_shift_code==session_id)
     if not historical:
-        conditions += " AND x.status='ACTIVE'"
-    rows = db.execute(text("SELECT x.* FROM at_emp_shift x WHERE x.employee_code=:employee AND x.work_date=:day" + conditions + " ORDER BY x.planned_start_at,x.emp_shift_code"),
-        {'employee':employee_code,'day':work_date.isoformat(),'sid':session_id}).mappings().all()
+        stmt=stmt.where(shift.c.status=='ACTIVE')
+    rows=db.execute(stmt.order_by(shift.c.planned_start_at,shift.c.emp_shift_code)).mappings().all()
     result=[]
     for row in rows:
         live=dict(row)
-        log=db.execute(text("SELECT * FROM at_emp_shift_log WHERE emp_shift_code=:key AND action!='LEGACY_DAY_MIGRATED'" + (" AND emp_shift_log_code=:log" if log_code else "") + " ORDER BY changed_at DESC, CAST(substr(emp_shift_log_code,4) AS " + ('UNSIGNED' if db.get_bind().dialect.name=='mysql' else 'INTEGER') + ") DESC LIMIT 1"), {'key':live['emp_shift_code'],'log':log_code}).mappings().first()
+        lookup=select(history).where(history.c.emp_shift_code==live['emp_shift_code'],history.c.action!='LEGACY_DAY_MIGRATED')
+        if log_code:
+            lookup=lookup.where(history.c.emp_shift_log_code==log_code)
+        log=db.execute(lookup.order_by(history.c.changed_at.desc(),func.length(history.c.emp_shift_log_code).desc(),history.c.emp_shift_log_code.desc()).limit(1)).mappings().first()
         if not log or not log['after_data']:
             raise HTTPException(409,'Employee shift history is missing')
         try:
-            snapshot=json.loads(log['after_data'])
+            snapshot=json.loads(log['after_data']) if isinstance(log['after_data'],str) else log['after_data']
             legacy=snapshot.get('legacy_event') or {}
             old=legacy.get('after_data') or {}
             if isinstance(old,str): old=json.loads(old)
