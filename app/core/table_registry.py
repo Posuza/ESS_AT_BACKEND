@@ -15,7 +15,13 @@ def get_table(session, name):
             metadata = MetaData()
             _registry[engine] = metadata
         if name not in metadata.tables:
-            Table(name, metadata, autoload_with=connection, resolve_fks=False)
+            # Reflection failure must not leave a partially initialized table cached.
+            try:
+                Table(name, metadata, autoload_with=connection, resolve_fks=False)
+            except Exception:
+                if name in metadata.tables:
+                    metadata.remove(metadata.tables[name])
+                raise
         return metadata.tables[name]
 
 def clear_table_registry(engine):
