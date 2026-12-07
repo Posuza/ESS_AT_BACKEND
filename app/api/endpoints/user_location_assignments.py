@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 import json
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from app.core.table_registry import get_table
 from sqlalchemy import select, insert, update, delete, Table, MetaData, Date, DateTime, JSON, func
 from sqlalchemy.orm import Session
 from app.api.dependencies import authen
@@ -15,7 +16,7 @@ from app.models.roles import Role
 router = APIRouter(prefix="/hr/user-location-assignments", tags=["user location assignments"])
 def table(db,name):
     cache=db.info.setdefault('location_tables',MetaData())
-    return Table(name,cache,autoload_with=db.connection())
+    return get_table(db,name)
 
 def rows(db,stmt):
     result=[dict(r) for r in db.execute(stmt).mappings()]
