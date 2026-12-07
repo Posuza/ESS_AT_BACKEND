@@ -12,8 +12,19 @@ from app.models.employees import Employees
 from app.models.roles import Role
 
 router = APIRouter(prefix="/hr/user-location-assignments", tags=["user location assignments"])
-def run(db,sql,**p): return db.execute(text(sql),p)
-def rows(db,sql,**p): return [dict(r) for r in run(db,sql,**p).mappings()]
+def run(db,sql,**p):
+    from app.services.attendance_group_gate import group_sql
+    sql = group_sql(db, sql)
+    if db.get_bind().dialect.name == "mysql":
+        sql = sql.replace("ON CONFLICT(group_code,employee_code) DO UPDATE SET", "ON DUPLICATE KEY UPDATE")
+    return db.execute(text(sql),p)
+def rows(db,sql,**p):
+    result = [dict(r) for r in run(db,sql,**p).mappings()]
+    for row in result:
+        for key, value in row.items():
+            if isinstance(value, (date, datetime)):
+                row[key] = value.isoformat()
+    return result
 # ESS_LOCATION_ORG_SCOPE_V3
 from app.api.dependencies.authorization.management_scope import resolve_management_scope
 
