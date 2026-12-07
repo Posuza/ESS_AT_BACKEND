@@ -369,3 +369,36 @@ def save_individual_rules(group_code:str,payload:IndividualRules,db:Session=Depe
         result.append(after)
     db.commit()
     return result
+
+
+class CreateGroupWithRules(IndividualRules):
+    name:str=Field(min_length=1,max_length=150)
+
+@router.post('/groups-with-rules')
+@authen.employee
+def create_group_with_rules(payload:CreateGroupWithRules,db:Session=Depends(get_db),actor:Employees=None):
+    require_hr(db,actor); reason(payload.reason); writer_lock(db)
+    today=datetime.now(ZoneInfo('Asia/Bangkok')).date()
+    if not payload.name.strip(): raise HTTPException(422,'Name required')
+    buckets={}; seen=set()
+    for r in payload.rules:
+        if not r.enabled or r.source_code: raise HTTPException(422,'Only new enabled rules are accepted')
+        if r.start_date<today or r.end_date<r.start_date: raise HTTPException(422,'Invalid effective dates')
+        pair=(r.location_code,r.employee_code)
+        if pair in seen: raise HTTPException(422,'Duplicate employee-location rule')
+        seen.add(pair)
+        buckets.setdefault((r.location_code,r.start_date,r.end_date,r.permission_status),set()).add(r.employee_code)
+    members=sorted({employee for _,employee in seen})
+    check_members(db,actor,members); validate_employees(db,members)
+    validate_locations(db,sorted({location for location,_ in seen}))
+    group_code=allocate(db,'UG')
+    for employee in members:
+        put(db,'at_user_group',dict(group_code=group_code,group_name=payload.name.strip(),employee_code=employee,created_by=actor.employee_code))
+    result=group(db,group_code)
+    audit(db,actor,group_code,'CREATE_GROUP',None,result,payload.reason)
+    for (location,start,end,status),codes in buckets.items():
+        code=allocate(db,'LA')
+        put(db,'at_location_assignment',dict(assignment_code=code,group_code=group_code,location_code=location,start_date=start,end_date=end,status=status,created_by=actor.employee_code,employee_snapshot=json.dumps(sorted(codes))))
+        audit(db,actor,code,'CREATE_ASSIGNMENT',None,assignment(db,code),payload.reason)
+    db.commit()
+    return result
