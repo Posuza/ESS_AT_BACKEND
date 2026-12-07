@@ -269,8 +269,6 @@ def get_checkout_history(
     """Read checkout evidence for own main attendance record only."""
     parent = TimeRecordService.get_time_record_by_id(db, time_record_id)
     _require_owner(parent.employee_code, current_employee)
-    if TimeRecordService._is_time_record_linked_to_checkpoint(db, time_record_id):
-        raise HTTPException(status_code=403, detail="Checkpoint history is separate")
     return list(db.scalars(
         select(TimeCheckout)
         .where(TimeCheckout.time_record_id == time_record_id)
