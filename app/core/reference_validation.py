@@ -8,39 +8,31 @@ from fastapi import HTTPException
 from sqlalchemy import event, text
 
 REFERENCES = (
+    ('at_location_assignment','location_code','at_site_location','location_code'),
+    ('at_time_record_log','time_record_code','at_time_record','time_record_code'),
     ('at_schedule_template_item','schedule_template_code','at_schedule_template','schedule_template_code'),
     ('at_emp_shift','employee_code','employees','employee_code'),
     ('at_time_record','emp_shift_code','at_emp_shift','emp_shift_code'),
     ('at_work_readiness','emp_shift_code','at_emp_shift','emp_shift_code'),
     ('at_work_readiness','emp_shift_log_code','at_emp_shift_log','emp_shift_log_code'),
     ('at_time_checkout','time_record_code','at_time_record','time_record_code'),
-    ('at_assignment','emp_shift_code','at_emp_shift','emp_shift_code'),
-    ('at_assignment','time_record_code','at_time_record','time_record_code'),
-    ('at_assignment','parent_assignment_code','at_assignment','assignment_code'),
-    ('at_assignment_change_log','assignment_code','at_assignment','assignment_code'),
 )
 MATCHES = (
     ('at_time_record','emp_shift_code','at_emp_shift','emp_shift_code',('employee_code','work_date')),
     ('at_work_readiness','emp_shift_code','at_emp_shift','emp_shift_code',('employee_code','work_date')),
     ('at_work_readiness','emp_shift_log_code','at_emp_shift_log','emp_shift_log_code',('emp_shift_code',)),
     ('at_time_checkout','time_record_code','at_time_record','time_record_code',('employee_code','work_date')),
-    ('at_assignment','emp_shift_code','at_emp_shift','emp_shift_code',('work_date',)),
 )
 
 def validate_references(session):
     for child, column, parent, key in REFERENCES:
         bad = session.execute(text(
-            f'SELECT 1 FROM "{child}" c WHERE c."{column}" IS NOT NULL '
-            f'AND NOT EXISTS (SELECT 1 FROM "{parent}" p WHERE p."{key}"=c."{column}") LIMIT 1'
+            f'SELECT 1 FROM `{child}` c WHERE c.`{column}` IS NOT NULL '
+            f'AND NOT EXISTS (SELECT 1 FROM `{parent}` p WHERE p.`{key}`=c.`{column}`) LIMIT 1'
         )).first()
         if bad:
             raise HTTPException(409, f"Invalid reference: {child}.{column} -> {parent}.{key}")
 
-    bad=session.execute(text("""SELECT 1 FROM at_time_record r
-        LEFT JOIN at_attendance_schema_migration_archive a ON a.source_table='at_time_record' AND a.record_code=r.time_record_code
-        LEFT JOIN at_emp_shift_log l ON l.emp_shift_log_code=json_extract(a.original_data,'$.emp_shift_log_code') AND l.emp_shift_code=r.emp_shift_code
-        WHERE r.emp_shift_code IS NOT NULL AND l.emp_shift_log_code IS NULL LIMIT 1""")).first()
-    if bad: raise HTTPException(409,'Invalid archived attendance shift revision')
 
     # History may outlive a current shift only after a recorded deletion.
     bad = session.execute(text("""SELECT 1 FROM at_emp_shift_log l
@@ -51,9 +43,9 @@ def validate_references(session):
         raise HTTPException(409, "Missing shift deletion history")
 
     for child, column, parent, key, fields in MATCHES:
-        mismatch = ' OR '.join(f'c."{f}" IS NOT p."{f}"' for f in fields)
+        mismatch = ' OR '.join((f'NOT (c.`{f}` <=> p.`{f}`)' if session.get_bind().dialect.name == 'mysql' else f'c.`{f}` IS NOT p.`{f}`') for f in fields)
         bad = session.execute(text(
-            f'SELECT 1 FROM "{child}" c JOIN "{parent}" p ON c."{column}"=p."{key}" '
+            f'SELECT 1 FROM `{child}` c JOIN `{parent}` p ON c.`{column}`=p.`{key}` '
             f'WHERE {mismatch} LIMIT 1'
         )).first()
         if bad:
@@ -63,8 +55,9 @@ def validate_references(session):
 def install_reference_validation(session_factory):
     @event.listens_for(session_factory, "before_commit")
     def check_before_commit(session):
-        if session.get_bind().dialect.name != "sqlite":
+        if session.get_bind().dialect.name not in {"sqlite", "mysql"}:
             return
+        # The migration smoke test uses an empty schema; actual writes require the full schema.
         # Flush ORM changes first; raw SQL writes are already in this transaction.
         session.flush()
         validate_references(session)
