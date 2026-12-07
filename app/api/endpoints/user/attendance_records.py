@@ -159,15 +159,16 @@ def get_attendance_context(
     from app.services.attendance_group_gate import permitted_group_sites, policy_group_sites, group_site_payload
     group_sites=permitted_group_sites(db,actor.employee_code,selected_date)
     response['group_locations']=[group_site_payload(site) for site in group_sites]
-    from sqlalchemy import text as group_sql
+    from sqlalchemy import text as group_text
+    from app.services.attendance_group_gate import group_sql
     group_names_by_site = {}
-    for site_id, group_name in db.execute(group_sql("""SELECT DISTINCT s.location_id, g.group_name
+    for site_id, group_name in db.execute(group_text(group_sql(db, """SELECT DISTINCT s.location_id, g.group_name
         FROM at_location_assignment a JOIN at_site_location s ON s.location_code=a.location_code
         JOIN at_user_group g ON g.group_code=a.group_code
         WHERE a.is_active=1 AND a.is_deleted=0 AND a.status='NORMAL'
         AND a.start_date<=:day AND a.end_date>=:day
         AND EXISTS (SELECT 1 FROM json_each(a.employee_snapshot) m WHERE m.value=:employee)
-        ORDER BY g.group_name"""), {'day':str(selected_date),'employee':actor.employee_code}).all():
+        ORDER BY g.group_name""")), {'day':str(selected_date),'employee':actor.employee_code}).all():
         group_names_by_site.setdefault(site_id, []).append(group_name)
 
     from app.services.attendance_group_gate import group_location_statuses
