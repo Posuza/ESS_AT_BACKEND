@@ -748,11 +748,11 @@ class TimeRecordService:
     @staticmethod
     def _validate_plan_location(db, plan, kind, latitude, longitude):
         from types import SimpleNamespace
-        if getattr(plan, kind + '_location_type', None) == 'GROUP_ASSIGNMENT':
-            from app.services.attendance_group_gate import permitted_shift_group_sites
+        if getattr(plan, kind + '_location_type', None) in ('GROUP_ASSIGNMENT','MULTI_GROUP_ASSIGNMENT'):
+            from app.services.attendance_group_gate import policy_group_sites
             actual_lat,actual_lng=TimeRecordService._coerce_current_coordinates(latitude,longitude)
             matches=[]
-            for site in permitted_shift_group_sites(db,plan.employee_code,plan.work_date,(plan.snapshot or {}).get(kind+'_group_code')):
+            for site in policy_group_sites(db,plan.employee_code,plan.work_date,getattr(plan,kind+'_location_type'),(plan.snapshot or {}).get(kind+'_group_code')):
                 lat,lng,radius,grace=(float(site.latitude),float(site.longitude),float(site.radius_meter or 0),float(site.grace_meter or 0))
                 if not all(isfinite(x) for x in (lat,lng,radius,grace)) or min(radius,grace)<0: continue
                 distance=TimeRecordService._distance_meters(lat1=actual_lat,lng1=actual_lng,lat2=lat,lng2=lng)
@@ -986,7 +986,7 @@ class TimeRecordService:
                 if not (payload.checkin_remark or plan.reason) or not (payload.images_checkin_1 or payload.images_checkin_2):
                     raise HTTPException(status_code=400, detail="Unregistered check-in requires a reason and photo")
                 site_location = None
-            elif plan is not None and plan.work_mode == "WFH" and plan.checkin_location_id is None and checkin_location_type != "GROUP_ASSIGNMENT":
+            elif plan is not None and plan.work_mode == "WFH" and plan.checkin_location_id is None and checkin_location_type not in ("GROUP_ASSIGNMENT", "MULTI_GROUP_ASSIGNMENT"):
                 raise HTTPException(status_code=403, detail="WFH check-in location is not configured")
             else:
                 site_location = TimeRecordService._validate_plan_location(db, plan, "checkin", payload.current_latitude, payload.current_longitude)
@@ -1049,7 +1049,7 @@ class TimeRecordService:
         create_data["checkin_location_id"] = site_location.location_id if site_location is not None else None
         create_data["checkin_location_type"] = "SPECIFIED" if assignment_id is not None else checkin_location_type
         # ESS_TEXT_STATUS_V1: only a successful registered location gate proves validation.
-        create_data["checkin_location_status"] = "NORMAL" if checkin_location_type in ("SPECIFIED", "GROUP_ASSIGNMENT") and site_location is not None else "UNKNOWN"
+        create_data["checkin_location_status"] = "NORMAL" if checkin_location_type in ("SPECIFIED", "GROUP_ASSIGNMENT", "MULTI_GROUP_ASSIGNMENT") and site_location is not None else "UNKNOWN"
         # ESS_GROUP_GATE_V1: preserve original shift/GPS gate, then validate group.
         from app.services.attendance_group_gate import validate_group_location
         # Unregistered mode explicitly has no site restriction; keep GPS evidence mandatory.
@@ -1060,7 +1060,7 @@ class TimeRecordService:
             group_code = None
         else:
             group_code = validate_group_location(db, payload.employee_code, payload.work_date, site_location) if assignment_id is None else None
-            if assignment_id is None and checkin_location_type == 'GROUP_ASSIGNMENT':
+            if assignment_id is None and checkin_location_type in ('GROUP_ASSIGNMENT', 'MULTI_GROUP_ASSIGNMENT'):
                 from app.services.attendance_group_gate import validate_selected_shift_location
                 group_code = validate_selected_shift_location(db, plan, 'checkin', site_location)
         create_data["checkin_location_assignment_code"] = group_code

@@ -305,10 +305,10 @@ ShiftTemplateType = Literal["WORK", "OFF", "HOLIDAY", "OTHER"]
 
 class ShiftTemplateBase(ShiftBase):
     # ESS_TEMPLATE_LOCATIONS_V1
-    checkin_location_type: Literal["SPECIFIED", "UNSPECIFIED", "GROUP_ASSIGNMENT"] | None = None
+    checkin_location_type: Literal["SPECIFIED", "UNSPECIFIED", "GROUP_ASSIGNMENT", "MULTI_GROUP_ASSIGNMENT"] | None = None
     checkin_location_id: int | None = Field(default=None, gt=0)
     checkin_group_code: str | None = Field(default=None, min_length=1, max_length=64)
-    checkout_location_type: Literal["SPECIFIED", "UNSPECIFIED", "GROUP_ASSIGNMENT"] | None = None
+    checkout_location_type: Literal["SPECIFIED", "UNSPECIFIED", "GROUP_ASSIGNMENT", "MULTI_GROUP_ASSIGNMENT"] | None = None
     checkout_location_id: int | None = Field(default=None, gt=0)
     checkout_group_code: str | None = Field(default=None, min_length=1, max_length=64)
     shift_type: ShiftTemplateType = "WORK"
@@ -334,10 +334,10 @@ class ShiftTemplateCreate(ShiftTemplateBase):
 
 class ShiftTemplateUpdate(ShiftUpdate):
     # ESS_TEMPLATE_LOCATIONS_V1
-    checkin_location_type: Literal["SPECIFIED", "UNSPECIFIED", "GROUP_ASSIGNMENT"] | None = None
+    checkin_location_type: Literal["SPECIFIED", "UNSPECIFIED", "GROUP_ASSIGNMENT", "MULTI_GROUP_ASSIGNMENT"] | None = None
     checkin_location_id: int | None = Field(default=None, gt=0)
     checkin_group_code: str | None = Field(default=None, min_length=1, max_length=64)
-    checkout_location_type: Literal["SPECIFIED", "UNSPECIFIED", "GROUP_ASSIGNMENT"] | None = None
+    checkout_location_type: Literal["SPECIFIED", "UNSPECIFIED", "GROUP_ASSIGNMENT", "MULTI_GROUP_ASSIGNMENT"] | None = None
     checkout_location_id: int | None = Field(default=None, gt=0)
     checkout_group_code: str | None = Field(default=None, min_length=1, max_length=64)
     shift_type: ShiftTemplateType | None = None

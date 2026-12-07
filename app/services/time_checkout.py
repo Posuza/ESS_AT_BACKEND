@@ -92,7 +92,7 @@ class TimeCheckoutService:
             if not (payload.checkout_remark or plan.reason):
                 raise HTTPException(status_code=400, detail="Unregistered checkout requires a reason")
             site = None
-        elif plan and plan.work_mode == "WFH" and plan.checkout_location_id is None and location_type != "GROUP_ASSIGNMENT":
+        elif plan and plan.work_mode == "WFH" and plan.checkout_location_id is None and location_type not in ("GROUP_ASSIGNMENT", "MULTI_GROUP_ASSIGNMENT"):
             raise HTTPException(status_code=403, detail="WFH checkout location is not configured")
         else:
             site = TimeRecordService._validate_plan_location(db, plan, "checkout", payload.current_latitude, payload.current_longitude)
@@ -107,7 +107,7 @@ class TimeCheckoutService:
             group_code = None
         else:
             group_code = validate_group_location(db, record.employee_code, record.work_date, site)
-            if location_type == 'GROUP_ASSIGNMENT':
+            if location_type in ('GROUP_ASSIGNMENT', 'MULTI_GROUP_ASSIGNMENT'):
                 from app.services.attendance_group_gate import validate_selected_shift_location
                 group_code = validate_selected_shift_location(db, plan, 'checkout', site)
         from app.services.attendance_persistence import attendance_type
@@ -118,7 +118,7 @@ class TimeCheckoutService:
             checkout=new_time.isoformat(sep=" ",timespec="seconds") if record.schedule_session_id is not None else payload.checkout,
             checkout_location_type=attendance_type(location_type,group_code),
             # ESS_TEXT_STATUS_V1
-            checkout_location_status="NORMAL" if location_type in ("SPECIFIED", "GROUP_ASSIGNMENT") and site is not None else "UNKNOWN",
+            checkout_location_status="NORMAL" if location_type in ("SPECIFIED", "GROUP_ASSIGNMENT", "MULTI_GROUP_ASSIGNMENT") and site is not None else "UNKNOWN",
             checkout_location_assignment_code=group_code,
             checkout_location_id=site.location_id if site else None,
             checkout_lat=payload.current_latitude,

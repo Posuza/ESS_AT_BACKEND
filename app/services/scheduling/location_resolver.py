@@ -22,11 +22,11 @@ def resolve_location(db, *, employee_code, work_date, shift_type, location_type,
         rows = db.execute(text("""SELECT location_id, location_name FROM at_site_location
             WHERE location_id=:location_id AND is_active=1"""),
             {'location_id': location_id}).mappings().all()
-    elif kind == 'GROUP_ASSIGNMENT':
-        from app.services.attendance_group_gate import permitted_shift_group_sites
-        if not group:
-            return result('UNRESOLVED', reason='Named group is required')
-        sites = permitted_shift_group_sites(db, employee_code, day, group)
+    elif kind in ('GROUP_ASSIGNMENT', 'MULTI_GROUP_ASSIGNMENT'):
+        from app.services.attendance_group_gate import policy_group_sites
+        if (kind == 'GROUP_ASSIGNMENT' and not group) or location_id is not None or (kind == 'MULTI_GROUP_ASSIGNMENT' and group_code is not None):
+            return result('UNRESOLVED', reason='Invalid group policy configuration')
+        sites = policy_group_sites(db, employee_code, day, kind, group)
         if not sites:
             return result('UNRESOLVED', reason='No eligible active location')
         return result('RESOLVED', [{'location_id': site.location_id,

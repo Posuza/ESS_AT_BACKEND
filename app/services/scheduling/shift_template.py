@@ -70,6 +70,9 @@ class ShiftTemplateService:
                     raise HTTPException(422, 'SPECIFIED requires one location and no group')
                 if db.execute(text('SELECT 1 FROM at_site_location WHERE location_id=:id AND is_active=1'), {'id':site}).first() is None:
                     raise HTTPException(422, 'Location is not active')
+            elif mode == 'MULTI_GROUP_ASSIGNMENT':
+                if site is not None or group is not None:
+                    raise HTTPException(422, 'Automatic group policy cannot specify a site or group')
             elif mode == 'GROUP_ASSIGNMENT':
                 if site is not None or not group:
                     raise HTTPException(422, 'Select one group and no individual location')

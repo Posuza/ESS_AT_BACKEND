@@ -8,6 +8,8 @@ from app.models.time_checkout import TimeCheckout
 
 def attendance_type(legacy, assignment_code=None):
     if assignment_code: return 'GROUP_ASSIGNMENT'
+    if legacy == 'MULTI_GROUP_ASSIGNMENT':
+        raise HTTPException(403, 'Automatic group attendance requires a matched assignment')
     return {'REGISTERED':'SPECIFIED','UNREGISTERED':'UNSPECIFIED','SPECIFIED':'SPECIFIED','UNSPECIFIED':'UNSPECIFIED','GROUP_ASSIGNMENT':'GROUP_ASSIGNMENT','OTHER':'OTHER'}.get(legacy,'OTHER')
 
 def stage_checkin(db, values):

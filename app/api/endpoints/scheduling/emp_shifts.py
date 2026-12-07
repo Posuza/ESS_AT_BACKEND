@@ -152,10 +152,10 @@ class ShiftInput(BaseModel):
     custom:CustomShift|None=None
     work_mode:Literal['ONSITE','WFH']='ONSITE'
     checkin_location_id:int|None=Field(default=None,gt=0)
-    checkin_location_type:Literal['SPECIFIED','UNSPECIFIED','GROUP_ASSIGNMENT']|None=None
+    checkin_location_type:Literal['SPECIFIED','UNSPECIFIED','GROUP_ASSIGNMENT','MULTI_GROUP_ASSIGNMENT']|None=None
     checkin_group_code:str|None=Field(default=None,min_length=1,max_length=64)
     checkout_location_id:int|None=Field(default=None,gt=0)
-    checkout_location_type:Literal['SPECIFIED','UNSPECIFIED','GROUP_ASSIGNMENT']|None=None
+    checkout_location_type:Literal['SPECIFIED','UNSPECIFIED','GROUP_ASSIGNMENT','MULTI_GROUP_ASSIGNMENT']|None=None
     checkout_group_code:str|None=Field(default=None,min_length=1,max_length=64)
     reason:str=Field(min_length=8,max_length=500)
     expected_log_code:str|None=None
@@ -172,10 +172,10 @@ class ScheduleSlotInput(BaseModel):
     custom:CustomShift|None=None
     work_mode:Literal['ONSITE','WFH']='ONSITE'
     checkin_location_id:int|None=Field(default=None,gt=0)
-    checkin_location_type:Literal['SPECIFIED','UNSPECIFIED','GROUP_ASSIGNMENT']|None=None
+    checkin_location_type:Literal['SPECIFIED','UNSPECIFIED','GROUP_ASSIGNMENT','MULTI_GROUP_ASSIGNMENT']|None=None
     checkin_group_code:str|None=Field(default=None,min_length=1,max_length=64)
     checkout_location_id:int|None=Field(default=None,gt=0)
-    checkout_location_type:Literal['SPECIFIED','UNSPECIFIED','GROUP_ASSIGNMENT']|None=None
+    checkout_location_type:Literal['SPECIFIED','UNSPECIFIED','GROUP_ASSIGNMENT','MULTI_GROUP_ASSIGNMENT']|None=None
     checkout_group_code:str|None=Field(default=None,min_length=1,max_length=64)
 
 class ScheduleDayInput(BaseModel):
@@ -399,6 +399,16 @@ def build(db,p):
         data[kind+'_group_code']=None
         if group_code is not None and (data['shift_type']!='WORK' or kind_type!='GROUP_ASSIGNMENT'):
             raise HTTPException(422,'Group code requires a working GROUP_ASSIGNMENT shift')
+        if data['shift_type']=='WORK' and kind_type=='MULTI_GROUP_ASSIGNMENT':
+            if site_id is not None or group_code is not None:
+                raise HTTPException(422,'Automatic group policy cannot specify a site or group')
+            from app.services.attendance_group_gate import policy_group_sites
+            if not policy_group_sites(db,p.employee_code,p.work_date,kind_type):
+                raise HTTPException(422,'No eligible group location for this employee and date')
+            name='สถานที่ตามกลุ่มผู้ใช้'
+            data.update({kind+'_location_type':kind_type,kind+'_location_id':None,kind+'_location_name':name})
+            locations[kind]={'type':kind_type,'id':None,'name':name,'group_code':None}
+            continue
         if data['shift_type']=='WORK' and kind_type=='GROUP_ASSIGNMENT':
             if not str(group_code or '').strip(): raise HTTPException(422,'Select a named location group')
             if site_id is not None: raise HTTPException(422,'Group assignment must not specify a site ID')
