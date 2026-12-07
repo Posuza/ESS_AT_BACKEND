@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 from collections import defaultdict
+from app.core.table_registry import get_table
 from sqlalchemy import event, inspect, select, update, Table, MetaData, func, false, literal
 from fastapi import HTTPException
 
@@ -59,12 +60,12 @@ def writer_lock(db):
     if db.get_bind().dialect.name == "mysql":
         mysql_writer_lock(db)
     else:
-        table=Table('at_emp_shift_log',MetaData(),autoload_with=db.connection())
+        table=get_table(db,'at_emp_shift_log')
         db.execute(update(table).where(false()).values(emp_shift_log_code=table.c.emp_shift_log_code))
 
 def next_number(db,key):
     if legacy_sqlite(db):
-        table=Table('at_schedule_code_sequence',MetaData(),autoload_with=db.connection())
+        table=get_table(db,'at_schedule_code_sequence')
         result=db.execute(update(table).where(table.c.sequence_key==key).values(last_no=table.c.last_no))
         if result.rowcount != 1:
             raise HTTPException(409,"Missing code sequence")
@@ -80,7 +81,7 @@ def next_number(db,key):
         floor=int({str(k):v for k,v in rows}.get("1" if key=="SL" else key,0))
     metadata=MetaData()
     for table,column in sources:
-        field=Table(table,metadata,autoload_with=db.connection()).c[column]
+        field=get_table(db,table).c[column]
         for value in db.scalars(select(field).where(func.substr(field,1,len(prefix))==prefix).distinct()):
             suffix=str(value)[len(prefix):]
             if suffix.isascii() and suffix.isdecimal():
