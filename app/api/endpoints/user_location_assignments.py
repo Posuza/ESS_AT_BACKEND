@@ -162,6 +162,7 @@ class Assignment(BaseModel):
     start_date:date
     end_date:date
     location_codes:list[str]=Field(min_length=1,max_length=500)
+    employee_codes:list[str]|None=Field(default=None,min_length=1,max_length=1000)
     reason:str=Field(min_length=1,max_length=1000)
 class Cancel(BaseModel):
     reason:str=Field(min_length=1,max_length=1000)
@@ -224,14 +225,22 @@ def assignments(db:Session=Depends(get_db),actor:Employees=None):
         if not assignment_visible(db,actor,a): continue
         a['status']='CANCELLED' if a['is_cancelled'] else 'UPCOMING' if today<a['start_date'] else 'EXPIRED' if today>a['end_date'] else 'ACTIVE'; result.append(a)
     return result
+def assignment_employee_codes(db,actor,payload,g,default):
+    codes=sorted(set(default if payload.employee_codes is None else payload.employee_codes))
+    if not g['is_active'] or not codes or not set(codes)<=set(g['employee_codes']):
+        raise HTTPException(422,'Select active members of the assigned group')
+    check_members(db,actor,codes)
+    validate_employees(db,codes)
+    return codes
+
 @router.post('/assignments')
 @authen.employee
 def create_assignment(payload:Assignment,db:Session=Depends(get_db),actor:Employees=None):
     require_hr(db,actor); reason(payload.reason)
     if payload.end_date<payload.start_date: raise HTTPException(422,"Invalid date range")
-    c=allocate(db,'LA'); check_group(db,actor,payload.group_code); g=group(db,payload.group_code); codes=sorted(set(payload.location_codes)); validate_locations(db,codes); validate_employees(db,g['employee_codes'])
+    c=allocate(db,'LA'); check_group(db,actor,payload.group_code); g=group(db,payload.group_code); codes=sorted(set(payload.location_codes)); validate_locations(db,codes); members=assignment_employee_codes(db,actor,payload,g,g['employee_codes'])
     if not g['is_active'] or not g['employee_codes']: raise HTTPException(422,"Inactive or empty group")
-    for code in codes: put(db,'at_location_assignment',dict(assignment_code=c,group_code=payload.group_code,location_code=code,start_date=payload.start_date,end_date=payload.end_date,status=payload.permission_status,created_by=actor.employee_code,employee_snapshot=json.dumps(g['employee_codes'])))
+    for code in codes: put(db,'at_location_assignment',dict(assignment_code=c,group_code=payload.group_code,location_code=code,start_date=payload.start_date,end_date=payload.end_date,status=payload.permission_status,created_by=actor.employee_code,employee_snapshot=json.dumps(members)))
     result=assignment(db,c); audit(db,actor,c,'CREATE_ASSIGNMENT',None,result,payload.reason); db.commit(); return result
 @router.post('/assignments/{code}/cancel')
 @authen.employee
@@ -282,7 +291,8 @@ def update_user_location_assignment(code:str,payload:Assignment,db:Session=Depen
     elif payload.start_date<today: raise HTTPException(422,'Start date cannot be in the past')
     if payload.group_code!=before['group_code']: raise HTTPException(422,'Group cannot be changed; create a new assignment')
     codes=sorted(set(payload.location_codes)); validate_locations(db,codes)
+    members=assignment_employee_codes(db,actor,payload,group(db,before['group_code']),before['employee_codes']) if payload.employee_codes is not None else before['employee_codes']
     t=table(db,'at_location_assignment')
     db.execute(delete(t).where(t.c.assignment_code==code))
-    for location_code in codes: put(db,'at_location_assignment',dict(assignment_code=code,group_code=before['group_code'],location_code=location_code,start_date=payload.start_date,end_date=payload.end_date,status=payload.permission_status,created_by=before['created_by'],created_at=before['created_at'],updated_by=actor.employee_code,updated_at=func.current_timestamp(),employee_snapshot=json.dumps(before['employee_codes'])))
+    for location_code in codes: put(db,'at_location_assignment',dict(assignment_code=code,group_code=before['group_code'],location_code=location_code,start_date=payload.start_date,end_date=payload.end_date,status=payload.permission_status,created_by=before['created_by'],created_at=before['created_at'],updated_by=actor.employee_code,updated_at=func.current_timestamp(),employee_snapshot=json.dumps(members)))
     after=assignment(db,code); audit(db,actor,code,'UPDATE_ASSIGNMENT',before,after,payload.reason); db.commit(); return after
