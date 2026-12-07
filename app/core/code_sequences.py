@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 from collections import defaultdict
-from sqlalchemy import event, inspect, text
+from sqlalchemy import event, inspect, select, update, Table, MetaData, func, false, literal
 from fastapi import HTTPException
 
 ENTITY_CODES = {
@@ -48,7 +48,7 @@ def mysql_writer_lock(db):
     if conn.info.get(LOCK_INFO):
         return
     name = "ess:" + hashlib.sha256(str(conn.engine.url.database).encode()).hexdigest()[:48]
-    if conn.execute(text("SELECT GET_LOCK(:name, 15)"), {"name":name}).scalar() != 1:
+    if conn.execute(select(func.get_lock(name,15))).scalar() != 1:
         raise HTTPException(503, "Attendance writer busy; retry")
     conn.info[LOCK_INFO] = name
 
@@ -59,14 +59,16 @@ def writer_lock(db):
     if db.get_bind().dialect.name == "mysql":
         mysql_writer_lock(db)
     else:
-        db.execute(text("UPDATE at_emp_shift_log SET emp_shift_log_code=emp_shift_log_code WHERE 0"))
+        table=Table('at_emp_shift_log',MetaData(),autoload_with=db.connection())
+        db.execute(update(table).where(false()).values(emp_shift_log_code=table.c.emp_shift_log_code))
 
 def next_number(db,key):
     if legacy_sqlite(db):
-        result=db.execute(text("UPDATE at_schedule_code_sequence SET last_no=last_no WHERE sequence_key=:key"),{"key":key})
+        table=Table('at_schedule_code_sequence',MetaData(),autoload_with=db.connection())
+        result=db.execute(update(table).where(table.c.sequence_key==key).values(last_no=table.c.last_no))
         if result.rowcount != 1:
             raise HTTPException(409,"Missing code sequence")
-        return db.execute(text("SELECT last_no+1 FROM at_schedule_code_sequence WHERE sequence_key=:key"),{"key":key}).scalar_one()
+        return db.execute(select(table.c.last_no+1).where(table.c.sequence_key==key)).scalar_one()
     writer_lock(db)
     prefix=key+"-" if key.startswith("D") else key
     sources=[("at_emp_shift","emp_shift_code"),("at_emp_shift_log","emp_shift_code")] if key.startswith("D") else SOURCES[key]
@@ -76,8 +78,10 @@ def next_number(db,key):
         data=json.loads(Path(baseline).read_text(encoding="utf-8"))
         rows=data["at_site_location_code_sequence"] if key=="SL" else data["at_schedule_code_sequence"]
         floor=int({str(k):v for k,v in rows}.get("1" if key=="SL" else key,0))
+    metadata=MetaData()
     for table,column in sources:
-        for value in db.execute(text(f"SELECT DISTINCT {column} FROM {table} WHERE substr({column},1,:n)=:p"),{"n":len(prefix),"p":prefix}).scalars():
+        field=Table(table,metadata,autoload_with=db.connection()).c[column]
+        for value in db.scalars(select(field).where(func.substr(field,1,len(prefix))==prefix).distinct()):
             suffix=str(value)[len(prefix):]
             if suffix.isascii() and suffix.isdecimal():
                 floor=max(floor,int(suffix))
