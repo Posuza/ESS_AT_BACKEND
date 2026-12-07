@@ -1,4 +1,5 @@
 # ESS_REDUCED_LOCATION_V1
+from app.core.table_registry import get_table
 from sqlalchemy import text, select, Table, MetaData, literal
 import json
 from fastapi import HTTPException
@@ -15,9 +16,9 @@ def group_sql(db, sql):
 
 def _group_rows(db, employee_code, work_date):
     metadata=MetaData()
-    a=Table('at_location_assignment',metadata,autoload_with=db.connection())
-    s=Table('at_site_location',metadata,autoload_with=db.connection())
-    g=Table('at_user_group',metadata,autoload_with=db.connection())
+    a=get_table(db,'at_location_assignment')
+    s=get_table(db,'at_site_location')
+    g=get_table(db,'at_user_group')
     member=select(literal(1)).where(g.c.group_code==a.c.group_code,g.c.employee_code==employee_code,g.c.is_active==1,g.c.is_deleted==0).exists()
     stmt=select(a.c.assignment_code,s.c.location_id,a.c.status,a.c.group_code,a.c.employee_snapshot).select_from(a.join(s,s.c.location_code==a.c.location_code)).where(a.c.is_active==1,a.c.is_deleted==0,a.c.start_date<=work_date,a.c.end_date>=work_date,member).order_by(a.c.assignment_code,s.c.location_id)
     result=[]
@@ -34,7 +35,7 @@ def _group_rows(db, employee_code, work_date):
     return result
 
 def group_name(db,employee_code,group_code):
-    g=Table('at_user_group',MetaData(),autoload_with=db.connection())
+    g=get_table(db,'at_user_group')
     return db.scalar(select(g.c.group_name).where(g.c.group_code==group_code,g.c.employee_code==employee_code,g.c.is_active==1,g.c.is_deleted==0))
 
 def resolve_group_assignment(rows,location_id):
