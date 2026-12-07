@@ -1,5 +1,6 @@
 # ESS_FINAL_SCHEMA_STAGE_V1
-from sqlalchemy import text
+from sqlalchemy import text, inspect
+from uuid import uuid4
 from fastapi import HTTPException
 import json
 from datetime import datetime, timezone
@@ -20,7 +21,9 @@ def stage_checkin(db, values):
     record=TimeRecord(**values)
     db.add(record); db.flush()
     if revision:
-        db.execute(text("INSERT INTO at_attendance_schema_migration_archive(source_table,record_code,original_data,archived_at) VALUES ('at_time_record',:c,:j,:t)"),dict(c=record.time_record_code,j=json.dumps(dict(emp_shift_log_code=revision,emp_shift_code=record.emp_shift_code,source='PUNCH_REVISION')),t=datetime.now(timezone.utc).isoformat()))
+        if not db.execute(text("SELECT 1 FROM at_emp_shift_log WHERE emp_shift_log_code=:r AND emp_shift_code=:s"),dict(r=revision,s=record.emp_shift_code)).first():
+            raise HTTPException(409,"Invalid original shift revision")
+        db.execute(text("INSERT INTO at_time_record_log(time_record_log_code,time_record_code,emp_shift_code,employee_code,action,after_data,change_reason,changed_by,changed_at) VALUES(:id,:c,:s,:e,'CREATE',:j,'Original shift revision',:u,:t)"),dict(id=uuid4().hex,c=record.time_record_code,s=record.emp_shift_code,e=record.employee_code,j=json.dumps(dict(emp_shift_log_code=revision,source='PUNCH_REVISION')),u=record.created_by,t=datetime.now().strftime('%Y-%m-%d %H:%M:%S')))
     return record
 
 def stage_checkout(db,row):
@@ -34,6 +37,14 @@ def apply_final_checkout(record,row,actor):
     record.updated_by=actor
 
 def archived_shift_revision(db,record_code):
-    return db.execute(text("SELECT json_extract(original_data,'$.emp_shift_log_code') FROM at_attendance_schema_migration_archive WHERE source_table='at_time_record' AND record_code=:c"),{'c':record_code}).scalar_one_or_none()
+    for raw in db.execute(text("SELECT after_data FROM at_time_record_log WHERE time_record_code=:c AND action='CREATE' ORDER BY changed_at,time_record_log_code"),{'c':record_code}).scalars():
+        data=json.loads(raw)
+        if data.get('source')=='PUNCH_REVISION':
+            return data.get('emp_shift_log_code')
+    if inspect(db.connection()).has_table('at_attendance_schema_migration_archive'):
+        raw=db.execute(text("SELECT original_data FROM at_attendance_schema_migration_archive WHERE source_table='at_time_record' AND record_code=:c"),{'c':record_code}).scalar_one_or_none()
+        if raw:
+            return json.loads(raw).get('emp_shift_log_code')
+    return None
 
 # ESS_CANONICAL_ATTENDANCE_TYPE_V1
