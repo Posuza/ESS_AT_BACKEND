@@ -8,7 +8,7 @@ claimed role or department from browser-submitted data.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Mapping, Sequence
 
 VALID_SCOPES = {"ORGANIZATION", "FIELD", "DEPARTMENT", "DIVISION", "ROUTE", "POSITION", "ROLE", "EMPLOYEE"}
@@ -136,6 +136,19 @@ def _allows(policy: Policy, resource: str, operation: str, changed_fields: set[s
     return True
 
 
+def policy_date(value):
+    """Normalize legacy textual DATE values and native database dates."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        return date.fromisoformat(value)
+    raise ValueError("Invalid policy date")
+
+
 def decide(*, actor: Identity, target: Identity, resource: str, operation: str,
            day: date, assignments: Sequence[Assignment], authorities: Mapping[str, Authority],
            policies: Mapping[str, Policy], changed_fields: Sequence[str] = (),
@@ -154,8 +167,19 @@ def decide(*, actor: Identity, target: Identity, resource: str, operation: str,
         return Decision("DENY", "Privileged workflow must verify independent approval, grant ceiling, and current transaction state")
     if resource == "employee" and operation == "delete":
         return Decision("DENY", "Employee deletion requires an independently validated approval workflow")
+    try:
+        day = policy_date(day)
+        if day is None:
+            raise ValueError("Missing work date")
+    except (TypeError, ValueError):
+        return Decision("DENY", "Invalid work date")
     for assignment in assignments:
-        if assignment.status != "ACTIVE" or (assignment.effective_from and day < assignment.effective_from) or (assignment.effective_to and day > assignment.effective_to):
+        try:
+            start = policy_date(assignment.effective_from)
+            end = policy_date(assignment.effective_to)
+        except (TypeError, ValueError):
+            continue
+        if assignment.status != "ACTIVE" or (start is not None and day < start) or (end is not None and day > end):
             continue
         if not _subject_matches(actor, assignment):
             continue
