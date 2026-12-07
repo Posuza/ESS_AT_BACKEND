@@ -17,9 +17,6 @@ from .divisions import router as divisions_router
 from .employees import router as employees_router
 from .password import router as password_router
 from .route import router as route_router
-from .route_location_update_setting import router as route_location_update_setting_router
-from .route_site_location import router as route_site_location_router
-from .route_site_location_change import router as route_site_location_change_router
 from .scheduling.shift import router as shift_router
 from .scheduling.shift_template import router as shift_template_router
 from .site_location import router as site_location_router
@@ -68,24 +65,6 @@ api_router.include_router(
     route_router,
     prefix="/routes",
     tags=["routes"],
-)
-
-api_router.include_router(
-    route_location_update_setting_router,
-    prefix="/route-location-update-settings",
-    tags=["route_location_update_settings"],
-)
-
-api_router.include_router(
-    route_site_location_router,
-    prefix="/route-site-locations",
-    tags=["route_site_locations"],
-)
-
-api_router.include_router(
-    route_site_location_change_router,
-    prefix="/route-site-location-changes",
-    tags=["route_site_location_changes"],
 )
 
 api_router.include_router(shift_template_router, prefix="/shift-templates", tags=["shift_templates"])
