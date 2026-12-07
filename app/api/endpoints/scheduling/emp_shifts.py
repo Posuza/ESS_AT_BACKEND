@@ -78,39 +78,67 @@ def calendar_page(mode:Mode, start:date, end:date, page:int=1, size:int=10,
         raise HTTPException(422,'Invalid calendar range or pagination')
     if status not in ('all','unused','in','out','nonwork','invalid','linked','CANCELLED'):
         raise HTTPException(422,'Invalid shift status')
-    args={'start':start.isoformat(),'end':end.isoformat(),'status':status,'search':'%'+search.strip().lower()+'%'}
-    conditions=['(e.is_active=1 OR EXISTS(SELECT 1 FROM at_emp_shift h WHERE h.employee_code=e.employee_code))']
-    if mode=='team':
-        codes=sorted(team_codes(db,actor))
-        if not codes: conditions.append('1=0')
-        else:
-            args.update({f'scope{i}':v for i,v in enumerate(codes)})
-            conditions.append('e.employee_code IN ('+','.join(f':scope{i}' for i in range(len(codes)))+')')
-    org=[('field_id','e.field_id','fields','field_name'),('department_id','e.department_id','departments','department_name'),('division_id','e.division_id','divisions','division_name'),('route_id','e.routes_id','routes','route_name')]
-    options={}
-    for key,col,table,label in org:
-        options[key]=query(db,f'SELECT DISTINCT n.{key} AS id,n.{label} AS name FROM employees e JOIN {table} n ON n.{key}={col} WHERE '+ ' AND '.join(conditions)+' ORDER BY name',args)
-        value=locals()[key]
-        if value is not None:
-            conditions.append(f'{col}=:{key}');args[key]=value
-    conditions.append("LOWER(e.employee_code || ' ' || COALESCE(e.first_name,'') || ' ' || COALESCE(e.last_name,'')) LIKE :search")
-    cte='WITH eligible AS (SELECT e.employee_code AS code, TRIM(COALESCE(e.first_name,\'\') || \' \' || COALESCE(e.last_name,\'\')) AS name,e.is_active FROM employees e WHERE '+' AND '.join(conditions)+')'
-    cte+=f", classified AS (SELECT s.*, {LOCK} AS `locked`, CASE WHEN s.status='CANCELLED' THEN 'CANCELLED' WHEN s.shift_type!='WORK' THEN 'nonwork' WHEN s.checkout_used_at IS NOT NULL AND s.checkin_used_at IS NULL THEN 'invalid' WHEN s.checkout_used_at IS NOT NULL THEN 'out' WHEN s.checkin_used_at IS NOT NULL THEN 'in' WHEN {LOCK} THEN 'linked' ELSE 'unused' END AS usage FROM at_emp_shift s JOIN eligible e ON e.code=s.employee_code)"
-    cte+=", matching AS (SELECT * FROM classified WHERE ((:status='all' AND status='ACTIVE') OR usage=:status)), counts AS (SELECT employee_code,COUNT(*) AS n FROM matching WHERE work_date BETWEEN :start AND :end GROUP BY employee_code), people AS (SELECT e.*,COALESCE(c.n,0) AS n FROM eligible e LEFT JOIN counts c ON c.employee_code=e.code WHERE c.n>0 OR (:status='all' AND e.is_active=1))"
-    totals=query(db,cte+' SELECT COUNT(*) AS total,COALESCE(SUM(n),0) AS shifts,COALESCE(SUM(CASE WHEN n=0 THEN 1 ELSE 0 END),0) AS `empty` FROM people',args)[0]
-    page=min(page,max(1,(totals['total']+size-1)//size));args.update(limit=size,offset=(page-1)*size)
+    from sqlalchemy import MetaData, Table, select, func, case, and_, or_, literal
+    from sqlalchemy.sql import quoted_name
+
+    # Reflect the actual migrated schema; no DDL or implicit foreign keys.
+    metadata = MetaData()
+    def table(name):
+        return Table(name, metadata, autoload_with=db.connection())
+    def result(stmt):
+        records = [dict(r) for r in db.execute(stmt).mappings()]
+        for row in records:
+            for key, value in row.items():
+                if isinstance(value, (date, datetime, time)):
+                    row[key] = value.isoformat()
+                elif isinstance(value, Decimal) and key in ('total','shifts','empty','n'):
+                    row[key] = int(value)
+        return records
+
+    e = Employees.__table__
+    s = table('at_emp_shift')
+    t = table('at_time_record')
+    r = table('at_work_readiness')
+    conditions = [or_(e.c.is_active == 1, select(literal(1)).where(s.c.employee_code == e.c.employee_code).exists())]
     if mode == 'team':
-        args['actor_code'] = actor.employee_code
-        people_order = 'CASE WHEN code=:actor_code THEN 0 ELSE 1 END,code'
-    else:
-        people_order = '(n>0) DESC,code'
-    people=query(db,cte+f' SELECT * FROM people ORDER BY {people_order} LIMIT :limit OFFSET :offset',args)
-    dates=query(db,cte+' SELECT MAX(CASE WHEN work_date<:start THEN work_date END) AS previous_date,MIN(CASE WHEN work_date>:end THEN work_date END) AS next_date FROM matching',args)[0]
-    rows=[]
-    if people:
-        args.update({f'p{i}':r['code'] for i,r in enumerate(people)})
-        rows=query(db,cte+' SELECT * FROM classified WHERE work_date BETWEEN :start AND :end AND employee_code IN ('+','.join(f':p{i}' for i in range(len(people)))+') ORDER BY work_date,employee_code,emp_shift_code',args)
-    return dict(**totals,**dates,page=page,employees=people,rows=rows,options=options)
+        conditions.append(e.c.employee_code.in_(sorted(team_codes(db,actor))))
+    org = [
+        ('field_id','field_id','fields','field_name',field_id),
+        ('department_id','department_id','departments','department_name',department_id),
+        ('division_id','division_id','divisions','division_name',division_id),
+        ('route_id','routes_id','routes','route_name',route_id),
+    ]
+    options = {}
+    for key,col,name,label,value in org:
+        n=table(name)
+        options[key]=result(select(n.c[key].label('id'),n.c[label].label('name')).select_from(e.join(n,n.c[key]==e.c[col])).where(*conditions).distinct().order_by(n.c[label]))
+        if value is not None:
+            conditions.append(e.c[col]==value)
+    full_name=func.trim(func.coalesce(e.c.first_name,'')+literal(' ')+func.coalesce(e.c.last_name,''))
+    search_name=e.c.employee_code+literal(' ')+func.coalesce(e.c.first_name,'')+literal(' ')+func.coalesce(e.c.last_name,'')
+    conditions.append(func.lower(search_name).like('%'+search.strip().lower()+'%'))
+    eligible=select(e.c.employee_code.label('code'),full_name.label('name'),e.c.is_active).where(*conditions).cte('eligible_employees')
+    locked=or_(s.c.checkin_used_at.is_not(None),s.c.checkout_used_at.is_not(None),
+        select(literal(1)).where(t.c.emp_shift_code==s.c.emp_shift_code).exists(),
+        select(literal(1)).where(r.c.emp_shift_code==s.c.emp_shift_code).exists())
+    usage=case(
+        (s.c.status=='CANCELLED','CANCELLED'),(s.c.shift_type!='WORK','nonwork'),
+        (and_(s.c.checkout_used_at.is_not(None),s.c.checkin_used_at.is_(None)),'invalid'),
+        (s.c.checkout_used_at.is_not(None),'out'),(s.c.checkin_used_at.is_not(None),'in'),
+        (locked,'linked'),else_='unused')
+    classified=select(s,locked.label(quoted_name('locked',True)),usage.label(quoted_name('usage',True))).select_from(s.join(eligible,eligible.c.code==s.c.employee_code)).cte('classified_shifts')
+    matching=select(classified).where(classified.c.status=='ACTIVE' if status=='all' else classified.c.usage==status).cte('matching_shifts')
+    counts=select(matching.c.employee_code,func.count().label('n')).where(matching.c.work_date.between(start,end)).group_by(matching.c.employee_code).cte('shift_counts')
+    n=func.coalesce(counts.c.n,0)
+    people=select(eligible,n.label('n')).select_from(eligible.outerjoin(counts,counts.c.employee_code==eligible.c.code)).where(or_(n>0,and_(literal(status=='all'),eligible.c.is_active==1))).cte('calendar_people')
+    totals=result(select(func.count().label('total'),func.coalesce(func.sum(people.c.n),0).label('shifts'),func.coalesce(func.sum(case((people.c.n==0,1),else_=0)),0).label(quoted_name('empty',True))))[0]
+    page=min(page,max(1,(totals['total']+size-1)//size))
+    ordering=case((people.c.code==actor.employee_code,0),else_=1) if mode=='team' else (people.c.n>0).desc()
+    page_people=result(select(people).order_by(ordering,people.c.code).limit(size).offset((page-1)*size))
+    dates=result(select(func.max(case((matching.c.work_date<start,matching.c.work_date))).label('previous_date'),func.min(case((matching.c.work_date>end,matching.c.work_date))).label('next_date')))[0]
+    rows=result(select(classified).where(classified.c.work_date.between(start,end),classified.c.employee_code.in_([p['code'] for p in page_people])).order_by(classified.c.work_date,classified.c.employee_code,classified.c.emp_shift_code)) if page_people else []
+    return dict(**totals,**dates,page=page,employees=page_people,rows=rows,options=options)
+
 
 @router.get('/{mode}/employee-shifts/{code}')
 @authen.employee
