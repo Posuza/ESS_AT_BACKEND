@@ -296,3 +296,76 @@ def update_user_location_assignment(code:str,payload:Assignment,db:Session=Depen
     db.execute(delete(t).where(t.c.assignment_code==code))
     for location_code in codes: put(db,'at_location_assignment',dict(assignment_code=code,group_code=before['group_code'],location_code=location_code,start_date=payload.start_date,end_date=payload.end_date,status=payload.permission_status,created_by=before['created_by'],created_at=before['created_at'],updated_by=actor.employee_code,updated_at=func.current_timestamp(),employee_snapshot=json.dumps(members)))
     after=assignment(db,code); audit(db,actor,code,'UPDATE_ASSIGNMENT',before,after,payload.reason); db.commit(); return after
+
+
+# Individual location rules retain the existing assignment-code audit model.
+class IndividualRule(BaseModel):
+    location_code:str
+    employee_code:str
+    start_date:date
+    end_date:date
+    permission_status:str=Field(pattern="^(NORMAL|ABNORMAL)$")
+    source_code:str|None=None
+    enabled:bool=True
+
+class IndividualRules(BaseModel):
+    rules:list[IndividualRule]=Field(min_length=1,max_length=500)
+    reason:str=Field(min_length=1,max_length=1000)
+
+@router.put('/groups/{group_code}/individual-rules')
+@authen.employee
+def save_individual_rules(group_code:str,payload:IndividualRules,db:Session=Depends(get_db),actor:Employees=None):
+    require_hr(db,actor); reason(payload.reason); writer_lock(db)
+    check_group(db,actor,group_code)
+    g=group(db,group_code)
+    if not g['is_active']: raise HTTPException(409,'Inactive group')
+    today=datetime.now(ZoneInfo('Asia/Bangkok')).date()
+    sources={}
+    changes={}
+    new=[]
+    for rule in payload.rules:
+        key=(rule.source_code,rule.location_code,rule.employee_code)
+        if key in changes: raise HTTPException(422,'Duplicate rule')
+        changes[key]=rule
+        check_members(db,actor,[rule.employee_code])
+        if rule.enabled:
+            if rule.employee_code not in g['employee_codes']: raise HTTPException(422,'Employee not in group')
+            validate_employees(db,[rule.employee_code]); validate_locations(db,[rule.location_code])
+            if rule.end_date<rule.start_date or rule.end_date<today: raise HTTPException(422,'Invalid effective dates')
+        if rule.source_code:
+            if rule.source_code not in sources:
+                old=check_assignment(db,actor,rule.source_code)
+                if old['group_code']!=group_code or old['is_cancelled'] or old['end_date']<str(today): raise HTTPException(409,'Rule is no longer editable')
+                sources[rule.source_code]=old
+            old=sources[rule.source_code]
+            if rule.location_code not in old['location_codes'] or rule.employee_code not in old['employee_codes']: raise HTTPException(409,'Rule changed; reload')
+            if rule.enabled and old['start_date']<=str(today) and str(rule.start_date)!=old['start_date']: raise HTTPException(422,'Active start date cannot change')
+            if rule.enabled and old['start_date']>str(today) and rule.start_date<today: raise HTTPException(422,'Start date cannot be in the past')
+        elif rule.enabled:
+            if rule.start_date<today: raise HTTPException(422,'Start date cannot be in the past')
+            new.append(rule)
+    # Keep old assignment rows for historical references. Replace only the affected
+    # assignment batches, carrying every untouched employee/location pair forward.
+    for code,old in sources.items():
+        put(db,'at_location_assignment',dict(is_active=0,is_deleted=1,updated_by=actor.employee_code,updated_at=func.current_timestamp()),dict(assignment_code=code))
+        audit(db,actor,code,'CANCEL_ASSIGNMENT',old,assignment(db,code),payload.reason)
+        for location in old['location_codes']:
+            for employee in old['employee_codes']:
+                rule=changes.get((code,location,employee))
+                if rule is None:
+                    rule=IndividualRule(location_code=location,employee_code=employee,start_date=old['start_date'],end_date=old['end_date'],permission_status=old['permission_status'])
+                if rule.enabled: new.append(rule)
+    # Group identical rules to avoid generating unnecessary duplicate rows.
+    buckets={}
+    for rule in new:
+        key=(rule.location_code,rule.start_date,rule.end_date,rule.permission_status)
+        buckets.setdefault(key,set()).add(rule.employee_code)
+    result=[]
+    for (location,start,end,status),members in buckets.items():
+        code=allocate(db,'LA')
+        put(db,'at_location_assignment',dict(assignment_code=code,group_code=group_code,location_code=location,start_date=start,end_date=end,status=status,created_by=actor.employee_code,employee_snapshot=json.dumps(sorted(members))))
+        after=assignment(db,code)
+        audit(db,actor,code,'CREATE_ASSIGNMENT',None,after,payload.reason)
+        result.append(after)
+    db.commit()
+    return result
