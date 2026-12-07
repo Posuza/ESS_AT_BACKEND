@@ -5,6 +5,7 @@ scheduling services. No automatic cascade/delete. External database writers
 must perform the same validation. Canonical code relationships are checked before commit.
 """
 from fastapi import HTTPException
+from app.core.table_registry import get_table
 from sqlalchemy import event, select, Table, MetaData, literal, or_
 
 REFERENCES = (
@@ -27,7 +28,7 @@ MATCHES = (
 def validate_references(session):
     metadata=MetaData()
     def table(name):
-        return Table(name,metadata,autoload_with=session.connection())
+        return get_table(session,name)
     for child,column,parent,key in REFERENCES:
         c,p=table(child).alias('c'),table(parent).alias('p')
         exists=select(literal(1)).where(p.c[key]==c.c[column]).exists()
