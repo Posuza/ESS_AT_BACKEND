@@ -13,6 +13,7 @@ from app.core.code_sequences import install_code_allocation
 engine = create_engine(
     settings.database_url,
     pool_pre_ping=True,
+    **({"isolation_level": "READ COMMITTED"} if settings.DB_DRIVER == "mysql" else {}),
 
     # MySQL อาจตัด connection ที่ idle นาน
     # ให้ SQLAlchemy recycle connection ก่อนถึงเวลานั้น
