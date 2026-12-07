@@ -130,3 +130,14 @@ def validate_selected_shift_location(db, plan, kind, site):
 # ESS_NAMED_SHIFT_GROUP_V1
 
 # ESS_AUTO_GROUP_BACKEND_V4
+
+
+def group_names_by_location(db,employee_code,work_date):
+    result={}
+    for row in _group_rows(db,employee_code,work_date):
+        if row.status!='NORMAL':
+            continue
+        name=group_name(db,employee_code,row.group_code)
+        if name is not None:
+            result.setdefault(row.location_id,set()).add(name)
+    return {key:sorted(values) for key,values in result.items()}
