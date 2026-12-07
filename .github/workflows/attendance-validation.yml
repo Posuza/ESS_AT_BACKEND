@@ -1,0 +1,48 @@
+name: Attendance backend validation
+on:
+  push:
+    branches: [mysql-production-compatibility]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only-password
+          MYSQL_DATABASE: attendance_ci
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=10
+    env:
+      APP_ENV: production
+      DB_DRIVER: mysql
+      DB_ENGINE: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_NAME: attendance_ci
+      DB_USER: root
+      DB_PASSWORD: ci-only-password
+      JWT_SECRET_KEY: ci-only-not-a-production-secret
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python -m compileall -q app
+      - name: Import application and connect to disposable MySQL
+        run: |
+          python - <<'PY'
+          from sqlalchemy import text
+          from app.core.database import engine
+          from app.main import app
+          assert engine.dialect.name == 'mysql'
+          with engine.connect() as conn:
+              assert conn.execute(text('SELECT 1')).scalar_one() == 1
+          assert any(r.path == '/api/health' for r in app.routes)
+          print('Application import and MySQL connection passed')
+          PY
