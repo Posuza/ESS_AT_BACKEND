@@ -2,6 +2,7 @@
 import json
 from calendar import monthrange
 from datetime import date, datetime, timedelta, time
+from decimal import Decimal
 from typing import Literal
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException
@@ -30,7 +31,8 @@ def mysql_sql(db, sql):
     sql = sql.replace("date(:day,'-3 days')", "DATE_SUB(CAST(:day AS DATE), INTERVAL 3 DAY)").replace("date(:day,'+3 days')", "DATE_ADD(CAST(:day AS DATE), INTERVAL 3 DAY)")
     for field in ('planned_start_at','planned_end_at','overtime_start_at','overtime_end_at',':start',':end'):
         sql = sql.replace("julianday(" + field + ")", "CAST(" + field + " AS DATETIME)")
-    sql = sql.replace(" END AS usage", " END AS shift_usage").replace(" OR usage=:status", " OR shift_usage=:status")
+    sql = sql.replace(" END AS usage", " END AS `usage`").replace(" OR usage=:status", " OR `usage`=:status")
+    sql = sql.replace(" matching AS (", " matching_shifts AS (").replace("FROM matching", "FROM matching_shifts")
     return sql
 
 def query(db, sql, args=None):
@@ -43,6 +45,8 @@ def query(db, sql, args=None):
             for key, value in row.items():
                 if isinstance(value, (date, datetime)):
                     row[key] = value.isoformat()
+                elif isinstance(value, Decimal) and value == value.to_integral_value() and key in ('total','shifts','empty','n'):
+                    row[key] = int(value)
     return rows
 
 def scope(db, actor, mode, employee):
@@ -50,7 +54,7 @@ def scope(db, actor, mode, employee):
         raise HTTPException(403, 'Employee outside your team')
 
 def read(db, code):
-    rows=query(db, f'SELECT s.*, {LOCK} AS locked FROM at_emp_shift s WHERE s.emp_shift_code=:code', {'code':code})
+    rows=query(db, f'SELECT s.*, {LOCK} AS `locked` FROM at_emp_shift s WHERE s.emp_shift_code=:code', {'code':code})
     if not rows: raise HTTPException(404, 'Employee shift not found')
     return rows[0]
 
