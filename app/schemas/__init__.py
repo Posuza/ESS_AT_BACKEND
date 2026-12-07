@@ -3,32 +3,6 @@ from app.schemas.audit_logs import (
     AuditLogCreate,
     AuditLogResponse,
 )
-from app.schemas.checkpoint_assignment import (
-    CheckpointAssignmentBase,
-    CheckpointAssignmentCreate,
-    CheckpointAssignmentResponse,
-    CheckpointAssignmentUpdate,
-)
-from app.schemas.checkpoint_location import (
-    VerifyCheckpointLocationRequest,
-    VerifyCheckpointLocationResponse,
-)
-from app.schemas.checkpoint_assignment_change import (
-    CheckpointAssignmentChangeBase,
-    CheckpointAssignmentChangeCreate,
-    CheckpointAssignmentChangeResponse,
-)
-from app.schemas.checkpoint_schedule_item import (
-    CheckpointScheduleItemBase,
-    CheckpointScheduleItemCreate,
-    CheckpointScheduleItemResponse,
-    CheckpointScheduleItemUpdate,
-)
-from app.schemas.checkpoint_schedule_item_change import (
-    CheckpointScheduleItemChangeBase,
-    CheckpointScheduleItemChangeCreate,
-    CheckpointScheduleItemChangeResponse,
-)
 from app.schemas.departments import (
     DepartmentBase,
     DepartmentCreate,
@@ -55,22 +29,6 @@ from app.schemas.name_prefixs import (
     NamePrefixResponse,
     NamePrefixUpdate,
 )
-from app.schemas.patrol_area import PatrolAreaSearchResponse
-from app.schemas.patrol_report import (
-    PatrolReportResponse,
-    PatrolStatus,
-)
-from app.schemas.patrol_report_export import (
-    PatrolReportExportAction,
-    PatrolReportExportCreate,
-    PatrolReportExportFilter,
-    PatrolReportExportResponse,
-    PatrolReportPlanMode,
-    PatrolReportShiftType,
-    PatrolReportStatusFilter,
-    ReportExportJobStatus,
-    ReportExportType,
-)
 from app.schemas.positions import (
     PositionBase,
     PositionCreate,
@@ -86,24 +44,6 @@ from app.schemas.roles import (
 from app.schemas.route import (
     RouteBase,
     RouteResponse,
-)
-from app.schemas.route_location_update_setting import (
-    RouteLocationUpdateSettingAction,
-    RouteLocationUpdateSettingBase,
-    RouteLocationUpdateSettingCreate,
-    RouteLocationUpdateSettingResponse,
-    RouteLocationUpdateSettingUpdate,
-)
-from app.schemas.route_site_location import (
-    RouteSiteLocationBase,
-    RouteSiteLocationCreate,
-    RouteSiteLocationResponse,
-    RouteSiteLocationUpdate,
-)
-from app.schemas.route_site_location_change import (
-    RouteSiteLocationChangeBase,
-    RouteSiteLocationChangeCreate,
-    RouteSiteLocationChangeResponse,
 )
 from app.schemas.shift import (
     ShiftBase,
@@ -150,22 +90,6 @@ __all__ = [
     "AuditLogBase",
     "AuditLogCreate",
     "AuditLogResponse",
-    "CheckpointAssignmentBase",
-    "CheckpointAssignmentCreate",
-    "CheckpointAssignmentUpdate",
-    "CheckpointAssignmentResponse",
-    "VerifyCheckpointLocationRequest",
-    "VerifyCheckpointLocationResponse",
-    "CheckpointAssignmentChangeBase",
-    "CheckpointAssignmentChangeCreate",
-    "CheckpointAssignmentChangeResponse",
-    "CheckpointScheduleItemBase",
-    "CheckpointScheduleItemCreate",
-    "CheckpointScheduleItemUpdate",
-    "CheckpointScheduleItemResponse",
-    "CheckpointScheduleItemChangeBase",
-    "CheckpointScheduleItemChangeCreate",
-    "CheckpointScheduleItemChangeResponse",
     "DepartmentBase",
     "DepartmentCreate",
     "DepartmentUpdate",
@@ -184,18 +108,6 @@ __all__ = [
     "NamePrefixCreate",
     "NamePrefixUpdate",
     "NamePrefixResponse",
-    "PatrolAreaSearchResponse",
-    "PatrolReportResponse",
-    "PatrolStatus",
-    "PatrolReportExportAction",
-    "PatrolReportExportCreate",
-    "PatrolReportExportFilter",
-    "PatrolReportExportResponse",
-    "PatrolReportPlanMode",
-    "PatrolReportShiftType",
-    "PatrolReportStatusFilter",
-    "ReportExportJobStatus",
-    "ReportExportType",
     "PositionBase",
     "PositionCreate",
     "PositionUpdate",
@@ -206,18 +118,6 @@ __all__ = [
     "RoleResponse",
     "RouteBase",
     "RouteResponse",
-    "RouteLocationUpdateSettingBase",
-    "RouteLocationUpdateSettingCreate",
-    "RouteLocationUpdateSettingUpdate",
-    "RouteLocationUpdateSettingAction",
-    "RouteLocationUpdateSettingResponse",
-    "RouteSiteLocationBase",
-    "RouteSiteLocationCreate",
-    "RouteSiteLocationUpdate",
-    "RouteSiteLocationResponse",
-    "RouteSiteLocationChangeBase",
-    "RouteSiteLocationChangeCreate",
-    "RouteSiteLocationChangeResponse",
     "ShiftBase",
     "ShiftCreate",
     "ShiftUpdate",
