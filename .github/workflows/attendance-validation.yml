@@ -46,3 +46,30 @@ jobs:
           assert any(r.path == '/api/health' for r in app.routes)
           print('Application import and MySQL connection passed')
           PY
+      - name: Concurrent sequence-free code allocation
+        run: |
+          python - <<'PY'
+          from concurrent.futures import ThreadPoolExecutor
+          from sqlalchemy import text
+          from sqlalchemy.orm import Session
+          from app.core.database import engine
+          from app.core.code_sequences import next_number
+          with engine.begin() as c:
+              c.execute(text("CREATE TABLE at_emp_shift_log (emp_shift_log_code VARCHAR(80) PRIMARY KEY) ENGINE=InnoDB"))
+          def insert(i):
+              with Session(engine) as db:
+                  n=next_number(db,'esl')
+                  db.execute(text("INSERT INTO at_emp_shift_log VALUES (:code)"),dict(code=f'esl{n:06d}'))
+                  db.commit()
+                  return n
+          with ThreadPoolExecutor(max_workers=4) as pool:
+              numbers=list(pool.map(insert,range(16)))
+          assert sorted(numbers)==list(range(1,17)), numbers
+          with Session(engine) as db:
+              assert next_number(db,'esl')==17
+              db.rollback()
+          with Session(engine) as db:
+              assert next_number(db,'esl')==17
+              db.rollback()
+          print('16 concurrent inserts and rollback lock release passed')
+          PY
