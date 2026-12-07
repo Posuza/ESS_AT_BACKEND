@@ -7,6 +7,11 @@ WHERE a.is_active=1 AND a.is_deleted=0 AND a.start_date<=:day AND a.end_date>=:d
 AND EXISTS (SELECT 1 FROM json_each(a.employee_snapshot) m WHERE m.value=:employee)
 AND EXISTS (SELECT 1 FROM at_user_group gm WHERE gm.group_code=a.group_code AND gm.employee_code=:employee AND gm.is_active=1 AND gm.is_deleted=0)
 ORDER BY a.assignment_code,s.location_id"""
+def group_sql(db, sql):
+    if db.get_bind().dialect.name == "mysql":
+        return sql.replace("EXISTS (SELECT 1 FROM json_each(a.employee_snapshot) m WHERE m.value=:employee)", "JSON_CONTAINS(a.employee_snapshot, JSON_QUOTE(CAST(:employee AS CHAR))) = 1")
+    return sql
+
 def resolve_group_assignment(rows,location_id):
     rows=list(rows)
     if not rows: return None
@@ -15,7 +20,7 @@ def resolve_group_assignment(rows,location_id):
     if not matches: raise HTTPException(403,'Location is not permitted by group assignment')
     return matches[0]
 def validate_group_location(db,employee_code,work_date,site):
-    return resolve_group_assignment(db.execute(text(QUERY),{'employee':employee_code,'day':str(work_date)}).all(),getattr(site,'location_id',None))
+    return resolve_group_assignment(db.execute(text(group_sql(db, QUERY)),{'employee':employee_code,'day':str(work_date)}).all(),getattr(site,'location_id',None))
 
 
 def permitted_group_sites(db, employee_code, work_date, selected_group=None):
@@ -54,7 +59,7 @@ def group_site_payload(site):
 def group_location_statuses(db, employee_code, work_date):
     """Display classification only; never grants permission to punch."""
     result = {}
-    for _, site, status in db.execute(text(QUERY), {'employee': employee_code, 'day': str(work_date)}).all():
+    for _, site, status in db.execute(text(group_sql(db, QUERY)), {'employee': employee_code, 'day': str(work_date)}).all():
         if status == 'ABNORMAL':
             result[str(site)] = 'ABNORMAL'
         elif status == 'NORMAL' and str(site) not in result:
@@ -67,15 +72,15 @@ def selected_shift_group(plan, kind):
     return ((getattr(plan, 'snapshot', None) or {}).get(kind + '_group_code'))
 
 def selected_group_rows(db, employee_code, work_date, selected_group=None):
-    rows = db.execute(text(QUERY), {'employee': employee_code, 'day': str(work_date)}).all()
+    rows = db.execute(text(group_sql(db, QUERY)), {'employee': employee_code, 'day': str(work_date)}).all()
     if selected_group is None:
         return rows
-    codes = set(db.execute(text("""SELECT DISTINCT a.assignment_code FROM at_location_assignment a
+    codes = set(db.execute(text(group_sql(db, """SELECT DISTINCT a.assignment_code FROM at_location_assignment a
         WHERE a.group_code=:group_code AND a.is_active=1 AND a.is_deleted=0
         AND a.start_date<=:day AND a.end_date>=:day
         AND EXISTS (SELECT 1 FROM at_user_group g WHERE g.group_code=a.group_code
         AND g.employee_code=:employee AND g.is_active=1 AND g.is_deleted=0)
-        AND EXISTS (SELECT 1 FROM json_each(a.employee_snapshot) m WHERE m.value=:employee)"""),
+        AND EXISTS (SELECT 1 FROM json_each(a.employee_snapshot) m WHERE m.value=:employee)""")),
         {'group_code': selected_group, 'employee': employee_code, 'day': str(work_date)}).scalars().all())
     return [row for row in rows if row[2] == 'ABNORMAL' or row[0] in codes]
 
