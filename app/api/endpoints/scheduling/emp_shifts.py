@@ -1,4 +1,4 @@
-"""Employee shift management on the canonical SQLite schema."""
+"""Employee shift management on the canonical attendance schema."""
 import json
 from calendar import monthrange
 from datetime import date, datetime, timedelta, time
@@ -6,10 +6,11 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import text
+from sqlalchemy import text, bindparam
 from sqlalchemy.orm import Session
 from app.api.dependencies import authen
 from app.core import get_db
+from app.core.code_sequences import next_number
 from app.models.employees import Employees
 from app.api.endpoints.team_schedules import team_codes
 from .common import Mode, access, write_access
@@ -17,8 +18,32 @@ from .common import Mode, access, write_access
 router = APIRouter()
 LOCK = """(s.checkin_used_at IS NOT NULL OR s.checkout_used_at IS NOT NULL OR EXISTS(SELECT 1 FROM at_time_record t WHERE t.emp_shift_code=s.emp_shift_code) OR EXISTS(SELECT 1 FROM at_work_readiness r WHERE r.emp_shift_code=s.emp_shift_code) OR EXISTS(SELECT 1 FROM at_assignment a WHERE a.emp_shift_code=s.emp_shift_code))"""
 
+def mysql_sql(db, sql):
+    if db.get_bind().dialect.name != 'mysql':
+        return sql
+    sql = sql.replace("LOWER(e.employee_code || ' ' || COALESCE(e.first_name,'') || ' ' || COALESCE(e.last_name,''))", "LOWER(CONCAT(e.employee_code,' ',COALESCE(e.first_name,''),' ',COALESCE(e.last_name,'')))")
+    sql = sql.replace("TRIM(COALESCE(e.first_name,'') || ' ' || COALESCE(e.last_name,''))", "TRIM(CONCAT(COALESCE(e.first_name,''),' ',COALESCE(e.last_name,'')))")
+    sql = sql.replace("CAST(substr(emp_shift_log_code,4) AS INTEGER)", "CAST(substr(emp_shift_log_code,4) AS UNSIGNED)")
+    for field in ('employee_code', 'work_date'):
+        expr = "json_extract(before_data,'$." + field + "')"
+        sql = sql.replace(expr, "JSON_UNQUOTE(" + expr + ")")
+    sql = sql.replace("date(:day,'-3 days')", "DATE_SUB(CAST(:day AS DATE), INTERVAL 3 DAY)").replace("date(:day,'+3 days')", "DATE_ADD(CAST(:day AS DATE), INTERVAL 3 DAY)")
+    for field in ('planned_start_at','planned_end_at','overtime_start_at','overtime_end_at',':start',':end'):
+        sql = sql.replace("julianday(" + field + ")", "CAST(" + field + " AS DATETIME)")
+    sql = sql.replace(" END AS usage", " END AS shift_usage").replace(" OR usage=:status", " OR shift_usage=:status")
+    return sql
+
 def query(db, sql, args=None):
-    return [dict(r) for r in db.execute(text(sql), args or {}).mappings()]
+    statement = text(mysql_sql(db, sql))
+    if args and isinstance(args.get('codes'), list):
+        statement = statement.bindparams(bindparam('codes', expanding=True))
+    rows = [dict(r) for r in db.execute(statement, args or {}).mappings()]
+    if db.get_bind().dialect.name == 'mysql':
+        for row in rows:
+            for key, value in row.items():
+                if isinstance(value, (date, datetime)):
+                    row[key] = value.isoformat()
+    return rows
 
 def scope(db, actor, mode, employee):
     if mode == 'team' and employee not in team_codes(db, actor):
@@ -200,12 +225,17 @@ class ScheduleExistingQuery(BaseModel):
     end_date:date
 
 def writer_lock(db):
+    if db.get_bind().dialect.name == 'mysql':
+        locked = db.execute(text("SELECT last_no FROM at_schedule_code_sequence WHERE sequence_key='esl' FOR UPDATE")).scalar_one_or_none()
+        if locked is None:
+            raise HTTPException(409,'Missing employee shift log sequence')
+        return
     if db.get_bind().dialect.name != 'sqlite':
-        raise HTTPException(501,'Employee shift management requires migrated SQLite database')
+        raise HTTPException(501,'Unsupported scheduling database')
     db.execute(text("UPDATE at_schedule_code_sequence SET last_no=last_no WHERE sequence_key='esl'"))
 
 def latest(db,code):
-    return db.execute(text("SELECT emp_shift_log_code FROM at_emp_shift_log WHERE emp_shift_code=:code AND action!='LEGACY_DAY_MIGRATED' ORDER BY changed_at DESC,CAST(substr(emp_shift_log_code,4) AS INTEGER) DESC LIMIT 1"),{'code':code}).scalar_one_or_none()
+    return db.execute(text(mysql_sql(db,"SELECT emp_shift_log_code FROM at_emp_shift_log WHERE emp_shift_code=:code AND action!='LEGACY_DAY_MIGRATED' ORDER BY changed_at DESC,CAST(substr(emp_shift_log_code,4) AS INTEGER) DESC LIMIT 1")),{'code':code}).scalar_one_or_none()
 
 def require_current_or_future(day):
     if isinstance(day, str):
@@ -432,7 +462,7 @@ def build(db,p):
     return data,locations
 
 def log(db,actor,code,action,before,after,reason,locations=None,template=None):
-    n=db.execute(text("SELECT last_no+1 FROM at_schedule_code_sequence WHERE sequence_key='esl'")).scalar_one()
+    n=next_number(db,'esl')
     snapshot={'emp_shift':after,'location_rules_snapshot':locations or {},'shift_template_code':template}
     db.execute(text('INSERT INTO at_emp_shift_log(emp_shift_log_code,emp_shift_code,action,before_data,after_data,change_reason,changed_by) VALUES (:log,:code,:action,:before,:after,:reason,:actor)'),dict(log=f'esl{n:06d}',code=code,action=action,before=json.dumps(before,ensure_ascii=False,default=str) if before else None,after=json.dumps(snapshot,ensure_ascii=False,default=str) if after is not None else None,reason=reason,actor=actor.employee_code))
 
@@ -488,14 +518,14 @@ def existing_employee_schedule(mode:Mode,p:ScheduleExistingQuery,db:Session=Depe
         allowed=team_codes(db,actor)
         if any(code not in allowed for code in codes):
             raise HTTPException(403,'Employee outside your team')
-    args={'start':p.start_date.isoformat(),'end':p.end_date.isoformat(),'codes':json.dumps(codes)}
+    args={'start':p.start_date.isoformat(),'end':p.end_date.isoformat(),'codes':codes}
     rows=query(db,f'''SELECT s.emp_shift_code,s.employee_code,s.work_date,s.shift_name,s.shift_type,s.remark,
         s.planned_start_at,s.planned_end_at,s.status,
         s.break_minutes,s.break_start_at,s.break_end_at,s.overtime_mode,s.overtime_start_at,s.overtime_end_at,
         s.checkin_open_at,s.checkin_close_at,s.checkout_open_at,s.checkout_close_at,
         s.checkin_location_name,s.checkout_location_name,s.grace_in_minutes,s.grace_out_minutes,
         {LOCK} AS locked
-        FROM at_emp_shift s WHERE s.employee_code IN (SELECT value FROM json_each(:codes))
+        FROM at_emp_shift s WHERE s.employee_code IN :codes
         AND s.work_date BETWEEN :start AND :end
         ORDER BY s.work_date,s.employee_code,s.planned_start_at,s.emp_shift_code''',args)
     return {'rows':rows,'count':len(rows)}
@@ -564,7 +594,12 @@ def create_shift(mode:Mode,p:ShiftInput,db:Session=Depends(get_db),actor:Employe
 
 def persist_new_shift(db,actor,p,*,commit=True):
     data,locations=build(db,p);guard_day_conflict(db,data);guard_work_overlap(db,data);key='D'+p.employee_code+p.work_date.strftime('%d%m%Y')
-    n=db.execute(text('SELECT COALESCE((SELECT last_no FROM at_schedule_code_sequence WHERE sequence_key=:key),0)+1'),{'key':key}).scalar_one();code=f'{key}-{n}'
+    if db.get_bind().dialect.name == 'mysql':
+        db.execute(text("INSERT INTO at_schedule_code_sequence(sequence_key,last_no) VALUES (:key,0) ON DUPLICATE KEY UPDATE last_no=last_no"), {'key':key})
+        n=next_number(db,key)
+    else:
+        n=db.execute(text('SELECT COALESCE((SELECT last_no FROM at_schedule_code_sequence WHERE sequence_key=:key),0)+1'),{'key':key}).scalar_one()
+    code=f'{key}-{n}'
     data.update(emp_shift_code=code,created_by=actor.employee_code)
     db.execute(text('INSERT INTO at_emp_shift('+','.join(data)+') VALUES ('+','.join(':'+k for k in data)+')'),data)
     after=read(db,code);log(db,actor,code,'CREATED',None,after,p.reason,locations,p.shift_template_code)
