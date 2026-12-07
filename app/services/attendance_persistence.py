@@ -1,10 +1,10 @@
 # ESS_FINAL_SCHEMA_STAGE_V1
 from app.core.table_registry import get_table
-from sqlalchemy import select, insert, Table, MetaData, inspect, literal
+from sqlalchemy import select, insert, update, case, Table, MetaData, inspect, literal, DateTime
 from uuid import uuid4
 from fastapi import HTTPException
 import json
-from datetime import datetime, timezone
+from datetime import datetime, date, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 from app.models.time_record import TimeRecord
 from app.models.time_checkout import TimeCheckout
@@ -34,6 +34,7 @@ def stage_checkin(db, values):
             payload=json.dumps(payload)
         db.execute(insert(logs).values(time_record_log_code=uuid4().hex,time_record_code=record.time_record_code,emp_shift_code=record.emp_shift_code,employee_code=record.employee_code,action='CREATE',after_data=payload,change_reason='Original shift revision',changed_by=record.created_by,changed_at=datetime.now(ZoneInfo('Asia/Bangkok')).replace(tzinfo=None)))
 
+    sync_attendance_lifecycle(db,record.time_record_code)
     return record
 
 def stage_checkout(db,row):
@@ -62,3 +63,37 @@ def archived_shift_revision(db,record_code):
     return None
 
 # ESS_CANONICAL_ATTENDANCE_TYPE_V1
+
+
+def sync_attendance_lifecycle(db,record_code):
+    """Replace former SQLite punch-usage and parent lifecycle triggers in the write transaction."""
+    db.flush()
+    records=get_table(db,'at_time_record')
+    shifts=get_table(db,'at_emp_shift')
+    events=get_table(db,'at_time_checkout')
+    parent=db.execute(select(records).where(records.c.time_record_code==record_code)).mappings().one()
+    if parent['checkout'] is not None and parent['checkin'] is None:
+        raise HTTPException(409,'Checkout requires check-in')
+    if parent['emp_shift_code'] is not None:
+        shift=db.execute(select(shifts).where(shifts.c.emp_shift_code==parent['emp_shift_code'])).mappings().one_or_none()
+        if not shift or shift['employee_code']!=parent['employee_code'] or str(shift['work_date'])!=str(parent['work_date']) or shift['shift_type']!='WORK' or shift['status']!='ACTIVE':
+            raise HTTPException(409,'Attendance requires an active matching WORK shift')
+        day=date.fromisoformat(str(parent['work_date']))
+        def parse(value):
+            if value is None: return None
+            try:
+                if len(str(value))<=8: return datetime.combine(day,time.fromisoformat(str(value)))
+                return datetime.fromisoformat(str(value))
+            except ValueError as exc:
+                raise HTTPException(409,'Invalid attendance timestamp') from exc
+        ci,co=parse(parent['checkin']),parse(parent['checkout'])
+        if ci and co and co<ci and len(str(parent['checkout']))<=8:
+            co+=timedelta(days=1)
+        if ci and co and co<ci:
+            raise HTTPException(409,'Checkout precedes check-in')
+        values={}
+        for key,value in [('checkin_used_at',ci),('checkout_used_at',co)]:
+            values[key]=value if value is None or isinstance(shifts.c[key].type,DateTime) else value.isoformat(sep=' ')
+        db.execute(update(shifts).where(shifts.c.emp_shift_code==parent['emp_shift_code']).values(**values))
+    if parent['is_deleted'] or not parent['is_active']:
+        db.execute(update(events).where(events.c.time_record_code==record_code).values(is_active=0,is_deleted=1 if parent['is_deleted'] else events.c.is_deleted))
