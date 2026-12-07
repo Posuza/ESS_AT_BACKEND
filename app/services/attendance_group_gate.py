@@ -1,5 +1,6 @@
 # ESS_REDUCED_LOCATION_V1
-from sqlalchemy import text
+from sqlalchemy import text, select, Table, MetaData, literal
+import json
 from fastapi import HTTPException
 QUERY = """SELECT a.assignment_code,s.location_id,a.status FROM at_location_assignment a
 JOIN at_site_location s ON s.location_code=a.location_code
@@ -12,6 +13,30 @@ def group_sql(db, sql):
         return sql.replace("EXISTS (SELECT 1 FROM json_each(a.employee_snapshot) m WHERE m.value=:employee)", "JSON_CONTAINS(a.employee_snapshot, JSON_QUOTE(CAST(:employee AS CHAR))) = 1")
     return sql
 
+def _group_rows(db, employee_code, work_date):
+    metadata=MetaData()
+    a=Table('at_location_assignment',metadata,autoload_with=db.connection())
+    s=Table('at_site_location',metadata,autoload_with=db.connection())
+    g=Table('at_user_group',metadata,autoload_with=db.connection())
+    member=select(literal(1)).where(g.c.group_code==a.c.group_code,g.c.employee_code==employee_code,g.c.is_active==1,g.c.is_deleted==0).exists()
+    stmt=select(a.c.assignment_code,s.c.location_id,a.c.status,a.c.group_code,a.c.employee_snapshot).select_from(a.join(s,s.c.location_code==a.c.location_code)).where(a.c.is_active==1,a.c.is_deleted==0,a.c.start_date<=work_date,a.c.end_date>=work_date,member).order_by(a.c.assignment_code,s.c.location_id)
+    result=[]
+    for row in db.execute(stmt):
+        snapshot=row.employee_snapshot
+        try:
+            snapshot=json.loads(snapshot) if isinstance(snapshot,str) else snapshot
+        except (ValueError,TypeError):
+            raise HTTPException(409,'Invalid location assignment snapshot')
+        if not isinstance(snapshot,list):
+            raise HTTPException(409,'Invalid location assignment snapshot')
+        if employee_code in snapshot:
+            result.append(row)
+    return result
+
+def group_name(db,employee_code,group_code):
+    g=Table('at_user_group',MetaData(),autoload_with=db.connection())
+    return db.scalar(select(g.c.group_name).where(g.c.group_code==group_code,g.c.employee_code==employee_code,g.c.is_active==1,g.c.is_deleted==0))
+
 def resolve_group_assignment(rows,location_id):
     rows=list(rows)
     if not rows: return None
@@ -20,7 +45,7 @@ def resolve_group_assignment(rows,location_id):
     if not matches: raise HTTPException(403,'Location is not permitted by group assignment')
     return matches[0]
 def validate_group_location(db,employee_code,work_date,site):
-    return resolve_group_assignment(db.execute(text(group_sql(db, QUERY)),{'employee':employee_code,'day':str(work_date)}).all(),getattr(site,'location_id',None))
+    return resolve_group_assignment(selected_group_rows(db,employee_code,work_date),getattr(site,'location_id',None))
 
 
 def permitted_group_sites(db, employee_code, work_date, selected_group=None):
@@ -59,7 +84,7 @@ def group_site_payload(site):
 def group_location_statuses(db, employee_code, work_date):
     """Display classification only; never grants permission to punch."""
     result = {}
-    for _, site, status in db.execute(text(group_sql(db, QUERY)), {'employee': employee_code, 'day': str(work_date)}).all():
+    for _, site, status in selected_group_rows(db,employee_code,work_date):
         if status == 'ABNORMAL':
             result[str(site)] = 'ABNORMAL'
         elif status == 'NORMAL' and str(site) not in result:
@@ -72,22 +97,12 @@ def selected_shift_group(plan, kind):
     return ((getattr(plan, 'snapshot', None) or {}).get(kind + '_group_code'))
 
 def selected_group_rows(db, employee_code, work_date, selected_group=None):
-    rows = db.execute(text(group_sql(db, QUERY)), {'employee': employee_code, 'day': str(work_date)}).all()
-    if selected_group is None:
-        return rows
-    codes = set(db.execute(text(group_sql(db, """SELECT DISTINCT a.assignment_code FROM at_location_assignment a
-        WHERE a.group_code=:group_code AND a.is_active=1 AND a.is_deleted=0
-        AND a.start_date<=:day AND a.end_date>=:day
-        AND EXISTS (SELECT 1 FROM at_user_group g WHERE g.group_code=a.group_code
-        AND g.employee_code=:employee AND g.is_active=1 AND g.is_deleted=0)
-        AND EXISTS (SELECT 1 FROM json_each(a.employee_snapshot) m WHERE m.value=:employee)""")),
-        {'group_code': selected_group, 'employee': employee_code, 'day': str(work_date)}).scalars().all())
-    return [row for row in rows if row[2] == 'ABNORMAL' or row[0] in codes]
+    rows=_group_rows(db,employee_code,work_date)
+    codes={row.assignment_code for row in rows if row.group_code==selected_group}
+    return [(row.assignment_code,row.location_id,row.status) for row in rows if selected_group is None or row.status=='ABNORMAL' or row.assignment_code in codes]
 
 def validate_shift_group(db, employee_code, work_date, group_code):
-    name = db.execute(text("""SELECT group_name FROM at_user_group WHERE group_code=:group_code
-        AND employee_code=:employee AND is_active=1 AND is_deleted=0"""),
-        {'group_code':group_code,'employee':employee_code}).scalar()
+    name=group_name(db,employee_code,group_code)
     if name is None:
         raise HTTPException(422, 'Selected group is not available to this employee')
     if not permitted_group_sites(db, employee_code, work_date, group_code):
