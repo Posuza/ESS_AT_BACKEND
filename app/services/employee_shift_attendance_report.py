@@ -6,6 +6,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 from types import SimpleNamespace
 
+from app.core.table_registry import get_table
 from sqlalchemy import select, Table, MetaData
 from sqlalchemy.orm import Session
 
@@ -28,7 +29,7 @@ def _clock(value: object | None) -> str | None:
 
 
 def employee_shift_attendance_report(db: Session, employee: Employees, from_date: date, to_date: date) -> dict:
-    shift_table=Table('at_emp_shift',MetaData(),autoload_with=db.connection())
+    shift_table=get_table(db,'at_emp_shift')
     shifts=[dict(row) for row in db.execute(select(shift_table).where(
         shift_table.c.employee_code==employee.employee_code,
         shift_table.c.work_date.between(from_date,to_date),
