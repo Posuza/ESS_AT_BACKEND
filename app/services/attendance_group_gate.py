@@ -1,11 +1,12 @@
 # ESS_REDUCED_LOCATION_V1
 from sqlalchemy import text
 from fastapi import HTTPException
-QUERY = """SELECT a.assignment_code,a.location_id,a.status FROM at_location_assignment a
+QUERY = """SELECT a.assignment_code,s.location_id,a.status FROM at_location_assignment a
+JOIN at_site_location s ON s.location_code=a.location_code
 WHERE a.is_active=1 AND a.is_deleted=0 AND a.start_date<=:day AND a.end_date>=:day
 AND EXISTS (SELECT 1 FROM json_each(a.employee_snapshot) m WHERE m.value=:employee)
 AND EXISTS (SELECT 1 FROM at_user_group gm WHERE gm.group_code=a.group_code AND gm.employee_code=:employee AND gm.is_active=1 AND gm.is_deleted=0)
-ORDER BY a.assignment_code,a.location_id"""
+ORDER BY a.assignment_code,s.location_id"""
 def resolve_group_assignment(rows,location_id):
     rows=list(rows)
     if not rows: return None
