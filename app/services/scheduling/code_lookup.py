@@ -1,7 +1,7 @@
 """Resolve immutable canonical codes; no integer fallback."""
 import re
 from fastapi import HTTPException
-from sqlalchemy import text
+from sqlalchemy import select, Table, MetaData
 
 ENTITIES = {
     "shift": ("at_shift", "shift_code", "sh"),
@@ -14,7 +14,8 @@ def resolve_code(db, entity, value):
     table, column, prefix = ENTITIES[entity]
     if not isinstance(value, str) or not re.fullmatch(prefix + r"[0-9]{6,}", value):
         raise HTTPException(422, "Invalid scheduling code")
-    result = db.execute(text(f"SELECT {column} FROM {table} WHERE {column}=:key"), {"key": value}).scalar_one_or_none()
+    t=Table(table,MetaData(),autoload_with=db.connection())
+    result=db.execute(select(t.c[column]).where(t.c[column]==value)).scalar_one_or_none()
     if result is None:
         raise HTTPException(404, "Scheduling code not found")
     return result
@@ -25,7 +26,8 @@ def resolve_day_item(db, employee_code, work_date, reference):
         raise HTTPException(422, "Invalid schedule day item code")
     if work_date is None:
         raise HTTPException(422, "work_date is required with a schedule day item")
-    result = db.execute(text("SELECT emp_shift_code FROM at_emp_shift WHERE emp_shift_code=:key AND employee_code=:employee AND work_date=:day AND status='ACTIVE'"), {"key": reference, "employee": employee_code, "day": work_date.isoformat()}).scalar_one_or_none()
+    t=Table('at_emp_shift',MetaData(),autoload_with=db.connection())
+    result=db.execute(select(t.c.emp_shift_code).where(t.c.emp_shift_code==reference,t.c.employee_code==employee_code,t.c.work_date==work_date,t.c.status=='ACTIVE')).scalar_one_or_none()
     if result is None:
         raise HTTPException(409, "Published session is no longer available for this employee/date")
     return result
