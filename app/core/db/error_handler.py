@@ -266,6 +266,9 @@ class DatabaseErrorMiddleware(BaseHTTPMiddleware):
             return _json_error(entry)
 
         except Exception as error:
+            logger.error('Unhandled backend error: route=%s type=%s', request.url.path, type(error).__name__)
+            if __import__('app.core.config', fromlist=['settings']).settings.APP_ENV == 'development':
+                logger.exception('Development request traceback')
             entry = _get_entry(
                 "BACKEND",
                 "ER_BACKEND_3001",
