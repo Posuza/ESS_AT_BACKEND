@@ -5,6 +5,7 @@ import json
 from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from app.core.table_registry import get_table
 from sqlalchemy import select, insert, update, Table, MetaData, Date, DateTime, JSON, func, case, or_
 from sqlalchemy.orm import Session
 from app.api.dependencies import require_hr_or_admin
@@ -16,7 +17,7 @@ router = APIRouter(prefix='/hr/attendance-corrections', tags=['hr_attendance_cor
 
 def table(db,name):
     metadata=db.info.setdefault('hr_tables',MetaData())
-    return Table(name,metadata,autoload_with=db.connection())
+    return get_table(db,name)
 
 def rows(db,stmt):
     result=[]
