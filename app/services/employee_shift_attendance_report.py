@@ -6,7 +6,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 from types import SimpleNamespace
 
-from sqlalchemy import select, text
+from sqlalchemy import select, Table, MetaData
 from sqlalchemy.orm import Session
 
 from app.models.employees import Employees
@@ -28,11 +28,12 @@ def _clock(value: object | None) -> str | None:
 
 
 def employee_shift_attendance_report(db: Session, employee: Employees, from_date: date, to_date: date) -> dict:
-    shifts = [dict(row) for row in db.execute(text("""
-        SELECT * FROM at_emp_shift
-        WHERE employee_code=:employee AND work_date BETWEEN :start AND :end AND status='ACTIVE'
-        ORDER BY work_date, planned_start_at, emp_shift_code
-    """), {"employee": employee.employee_code, "start": from_date.isoformat(), "end": to_date.isoformat()}).mappings()]
+    shift_table=Table('at_emp_shift',MetaData(),autoload_with=db.connection())
+    shifts=[dict(row) for row in db.execute(select(shift_table).where(
+        shift_table.c.employee_code==employee.employee_code,
+        shift_table.c.work_date.between(from_date,to_date),
+        shift_table.c.status=='ACTIVE'
+    ).order_by(shift_table.c.work_date,shift_table.c.planned_start_at,shift_table.c.emp_shift_code)).mappings()]
     punches = list(db.scalars(select(TimeRecord).where(
         TimeRecord.is_active == 1, TimeRecord.is_deleted == 0,
         TimeRecord.employee_code == employee.employee_code,
@@ -40,7 +41,7 @@ def employee_shift_attendance_report(db: Session, employee: Employees, from_date
         TimeRecord.work_date <= to_date,
     )))
     # ESS_HR_CREATE_V1: deleted history reserves its shift; never offer recreation.
-    reserved=set(db.execute(text("SELECT emp_shift_code FROM at_time_record WHERE employee_code=:e AND work_date BETWEEN :a AND :b AND emp_shift_code IS NOT NULL"),dict(e=employee.employee_code,a=from_date.isoformat(),b=to_date.isoformat())).scalars())
+    reserved=set(db.scalars(select(TimeRecord.emp_shift_code).where(TimeRecord.employee_code==employee.employee_code,TimeRecord.work_date.between(from_date,to_date),TimeRecord.emp_shift_code.is_not(None))))
     local_now=datetime.now(ZoneInfo('Asia/Bangkok')).replace(tzinfo=None)
     by_shift = {record.emp_shift_code: record for record in punches if record.emp_shift_code}
     sites: dict[int, str | None] = {}
