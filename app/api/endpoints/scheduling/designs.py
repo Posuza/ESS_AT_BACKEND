@@ -12,7 +12,8 @@ from app.models.employees import Employees
 from app.models.shift_template import ShiftTemplate as Shift
 from app.services.scheduling.design_calendar import resolve_design_rows
 from app.services.scheduling.code_lookup import resolve_code
-from .common import Mode, days, access, write_access
+from .common import Mode, days, access
+from app.api.dependencies.authorization.template_scope import require_template_user, template_owner_codes, can_manage_template, require_template_owner
 from .schemas import DesignInput, GenerateInput
 router=APIRouter()
 
@@ -23,17 +24,21 @@ def design_data(db,d):
 
 def get_design(db, actor, mode, id, *, write=False):
     d=db.get(ScheduleDesign,resolve_code(db,"schedule_template",id))
-    if d is None or (mode=='team' and d.created_by!=actor.employee_code and (write or not d.is_active)): raise HTTPException(404,'Design not found')
+    if d is None: raise HTTPException(404,'Design not found')
+    if write: require_template_owner(db,actor,d.created_by)
+    elif not d.is_active and not can_manage_template(db,actor,d.created_by): raise HTTPException(404,'Design not found')
     return d
 
 
 @router.get('/{mode}/designs')
 @authen.employee
 def list_designs(mode:Mode,reusable:bool=False,db:Session=Depends(get_db),actor:Employees = None):
-    access(db,actor,mode)
+    require_template_user(actor)
     q=select(ScheduleDesign).order_by(ScheduleDesign.design_code)
     if reusable: q=q.where(ScheduleDesign.is_active == True)
-    elif mode=='team': q=q.where((ScheduleDesign.is_active == True) | (ScheduleDesign.created_by==actor.employee_code))
+    else:
+        owners=template_owner_codes(db,actor)
+        if owners is not None: q=q.where((ScheduleDesign.is_active == True) | ScheduleDesign.created_by.in_(owners))
     return [design_data(db,d) for d in db.scalars(q)]
 
 
@@ -41,7 +46,7 @@ def list_designs(mode:Mode,reusable:bool=False,db:Session=Depends(get_db),actor:
 @router.put('/{mode}/designs/{schedule_template_code}')
 @authen.employee
 def save_design(mode:Mode,payload:DesignInput,request:Request,schedule_template_code:str|None=None,db:Session=Depends(get_db),actor:Employees = None):
-    write_access(db,actor,mode)
+    require_template_user(actor)
     d=get_design(db,actor,mode,schedule_template_code,write=True) if schedule_template_code is not None else None
     if d and payload.expected_version!=d.version: raise HTTPException(409,'Design changed; reopen it')
     # Yearly designs also use CUSTOM internally, so distinguish by period type.
@@ -123,7 +128,7 @@ def generate(mode:Mode,payload:GenerateInput,reusable:bool=False,db:Session=Depe
 def delete_design(mode:Mode,schedule_template_code:str,expected_version:int,request:Request,db:Session=Depends(get_db),actor:Employees=None):
     from sqlalchemy import inspect
     from app.models.attendance_schedule import AttendanceSchedule
-    write_access(db,actor,mode)
+    require_template_user(actor)
     d=get_design(db,actor,mode,schedule_template_code,write=True)
     if d.version != expected_version: raise HTTPException(409,'Design changed; reopen it')
     if inspect(db.connection()).has_table('at_schedule') and db.scalar(select(AttendanceSchedule.schedule_code).where(AttendanceSchedule.source_schedule_template_code==d.schedule_template_code).limit(1)) is not None:
@@ -143,11 +148,10 @@ def delete_design(mode:Mode,schedule_template_code:str,expected_version:int,requ
 @authen.employee
 def manage_shift_template(mode:Mode,shift_id:str,action:str,db:Session=Depends(get_db),actor:Employees=None):
     from app.services.scheduling.shift_template import ShiftTemplateService
-    write_access(db,actor,mode)
+    require_template_user(actor)
     code=resolve_code(db,'shift_template',shift_id)
     row=ShiftTemplateService.get_shift_by_id(db,code)
-    if mode=='team' and row.created_by!=actor.employee_code:
-        raise HTTPException(403,'Only your own templates can be modified')
+    require_template_owner(db,actor,row.created_by)
     if action not in ('activate','deactivate','delete'):
         raise HTTPException(400,'Invalid action')
     if action in ('delete','deactivate'):
