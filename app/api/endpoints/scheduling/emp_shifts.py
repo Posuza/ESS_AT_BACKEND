@@ -10,7 +10,7 @@ from sqlalchemy import text, bindparam
 from sqlalchemy.orm import Session
 from app.api.dependencies import authen
 from app.core import get_db
-from app.core.code_sequences import next_number, mysql_writer_lock
+from app.core.code_sequences import next_number, legacy_sqlite, writer_lock as backend_writer_lock
 from app.models.employees import Employees
 from app.api.endpoints.team_schedules import team_codes
 from .common import Mode, access, write_access
@@ -225,12 +225,7 @@ class ScheduleExistingQuery(BaseModel):
     end_date:date
 
 def writer_lock(db):
-    if db.get_bind().dialect.name == 'mysql':
-        mysql_writer_lock(db)
-        return
-    if db.get_bind().dialect.name != 'sqlite':
-        raise HTTPException(501,'Unsupported scheduling database')
-    db.execute(text("UPDATE at_schedule_code_sequence SET last_no=last_no WHERE sequence_key='esl'"))
+    backend_writer_lock(db)
 
 def latest(db,code):
     return db.execute(text(mysql_sql(db,"SELECT emp_shift_log_code FROM at_emp_shift_log WHERE emp_shift_code=:code AND action!='LEGACY_DAY_MIGRATED' ORDER BY changed_at DESC,CAST(substr(emp_shift_log_code,4) AS INTEGER) DESC LIMIT 1")),{'code':code}).scalar_one_or_none()
@@ -592,7 +587,7 @@ def create_shift(mode:Mode,p:ShiftInput,db:Session=Depends(get_db),actor:Employe
 
 def persist_new_shift(db,actor,p,*,commit=True):
     data,locations=build(db,p);guard_day_conflict(db,data);guard_work_overlap(db,data);key='D'+p.employee_code+p.work_date.strftime('%d%m%Y')
-    if db.get_bind().dialect.name == 'mysql':
+    if not legacy_sqlite(db):
         n=next_number(db,key)
     else:
         n=db.execute(text('SELECT COALESCE((SELECT last_no FROM at_schedule_code_sequence WHERE sequence_key=:key),0)+1'),{'key':key}).scalar_one()
