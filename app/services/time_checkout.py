@@ -34,8 +34,8 @@ class TimeCheckoutService:
             raise HTTPException(status_code=409, detail="Attendance record is cancelled; contact HR")
         if not record.checkin:
             raise HTTPException(status_code=409, detail="Check in once before checking out")
-        if TimeRecordService._is_time_record_linked_to_checkpoint(db, record.time_record_id):
-            raise HTTPException(status_code=403, detail="Checkpoint checkout must use checkpoint workflow")
+        if getattr(payload, "assignment_id", None) is not None:
+            raise HTTPException(410, detail="Checkpoint attendance has been retired")
 
         # Multiple legacy rows may exist; never update a stale or unrelated row.
         latest = TimeRecordService._get_latest_attendance_time_record_by_employee_raw(
