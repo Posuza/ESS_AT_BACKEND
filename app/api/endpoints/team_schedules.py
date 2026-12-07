@@ -16,6 +16,7 @@ from app.schemas.shift import ShiftTemplateCreate, ShiftTemplateResponse, ShiftT
 from app.models.shift_template import ShiftTemplate
 from app.services.scheduling.shift_template import ShiftTemplateService
 from app.api.dependencies.authorization.management_scope import visible_management_employee_codes
+from app.api.dependencies.authorization.template_scope import template_owner_codes, can_manage_template, require_template_owner
 router=APIRouter(prefix="/team-schedules", tags=["team_schedules"], dependencies=ROUTE_ACCESS["team_manager"])
 
 require_team_manager = require_team_scope
@@ -44,7 +45,8 @@ def team_workspace(db:Session=Depends(get_db),actor: Employees = None):
 def team_shift_templates(limit: int = Query(100, ge=1, le=100), skip: int = Query(0, ge=0), management: bool = Query(False), is_active: bool | None = Query(None), db: Session = Depends(get_db), actor: Employees = None):
     stmt = select(ShiftTemplate).where(ShiftTemplate.mark_flag.is_(False))
     if management:
-        stmt = stmt.where(or_(ShiftTemplate.is_active.is_(True), ShiftTemplate.created_by == actor.employee_code))
+        owners=template_owner_codes(db,actor)
+        if owners is not None: stmt = stmt.where(or_(ShiftTemplate.is_active.is_(True), ShiftTemplate.created_by.in_(owners)))
     else:
         stmt = stmt.where(ShiftTemplate.is_active.is_(True))
     if is_active is not None:
@@ -55,9 +57,9 @@ def team_shift_templates(limit: int = Query(100, ge=1, le=100), skip: int = Quer
 def _team_template(db, actor, shift_id, *, write=False):
     code = resolve_code(db, "shift_template", shift_id)
     row = ShiftTemplateService.get_shift_by_id(db, code)
-    own = row.created_by == actor.employee_code
-    if (write and not own) or (not write and not own and not row.is_active):
-        raise HTTPException(403, "Only your own shift templates can be modified; inactive templates are private")
+    if write: require_template_owner(db,actor,row.created_by)
+    elif not row.is_active and not can_manage_template(db,actor,row.created_by):
+        raise HTTPException(404, "Shift template not found")
     return row
 
 
