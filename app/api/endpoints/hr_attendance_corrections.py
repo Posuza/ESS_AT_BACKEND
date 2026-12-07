@@ -138,6 +138,7 @@ def lifecycle(shift_code: str, body: LifecycleCorrection, db: Session=Depends(ge
         before=dict(snapshot,final_checkout=final,checkout_events=events)
         result=write(db,'at_time_record',dict(is_active=0,is_deleted=1,updated_by=who,updated_at=t),dict(time_record_code=old['time_record_code'],is_deleted=0))
         if result.rowcount!=1: raise HTTPException(409,'Record changed')
+        sync_attendance_lifecycle(db,old['time_record_code'])
         persisted, persisted_events, persisted_final=full_snapshot(db,shift_code)
         after=dict(persisted,final_checkout=persisted_final,checkout_events=persisted_events)
         audit(db,old['time_record_code'],shift_code,old['employee_code'],body.action,before,after,reason,who,t)
@@ -348,6 +349,7 @@ def full_correct(shift_code: str, body: FullCorrection, db: Session=Depends(get_
                 res=write(db,'at_time_checkout',out,dict(time_checkout_code=final['time_checkout_code'],time_record_code=r['time_record_code']))
                 if res.rowcount!=1: raise HTTPException(409,'Final checkout changed')
                 expected_final=final['time_checkout_code']
+        sync_attendance_lifecycle(db,r['time_record_code'])
         after,after_events,after_final=full_snapshot(db,shift_code)
         if out_changed and (not after_final or after_final['time_checkout_code']!=expected_final): raise HTTPException(409,'Corrected final checkout would be ambiguous')
         audit(db,r['time_record_code'],shift_code,r['employee_code'],'UPDATE',dict(r,final_checkout=final),dict(after,final_checkout=after_final),reason,who,t)
@@ -370,7 +372,7 @@ def full_correct(shift_code: str, body: FullCorrection, db: Session=Depends(get_
 # ESS_HR_FULL_PAGE_PLAN_V1
 
 # ESS_HR_CREATE_V1
-from app.services.attendance_persistence import stage_checkin, stage_checkout, apply_final_checkout
+from app.services.attendance_persistence import stage_checkin, stage_checkout, apply_final_checkout, sync_attendance_lifecycle
 from app.models.time_checkout import TimeCheckout
 from app.services.scheduling.attendance_schedule import resolve_attendance_plan
 
@@ -447,6 +449,7 @@ def hr_create_attendance(shift_code: str, body: HRCreateAttendance, db: Session=
             stage_checkout(db,event)
             if body.checkout.image_action=='replace':event.image_path=full_image(db,identity,'checkout',body.checkout.image_data,saved)
             apply_final_checkout(record,event,who)
+            sync_attendance_lifecycle(db,record.time_record_code)
         db.flush()
         after,events,final=full_snapshot(db,shift_code)
         if out and not final:raise HTTPException(409,'Final checkout synchronization failed')
