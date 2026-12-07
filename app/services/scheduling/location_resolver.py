@@ -1,12 +1,12 @@
 """Read-only location resolution for a specific employee and work date."""
 from datetime import date
-from sqlalchemy import text
+from sqlalchemy import select, Table, MetaData
 
 
 def resolve_location(db, *, employee_code, work_date, shift_type, location_type,
                      location_id=None, group_code=None):
     """Return preview eligibility, not GPS or attendance authorization."""
-    day = date.fromisoformat(str(work_date)[:10]).isoformat()
+    day = date.fromisoformat(str(work_date)[:10])
     kind = str(location_type or '').strip().upper()
     group = str(group_code or '').strip() or None
     def result(state, locations=(), reason=None):
@@ -19,9 +19,8 @@ def resolve_location(db, *, employee_code, work_date, shift_type, location_type,
     if kind == 'UNSPECIFIED':
         return result('UNRESTRICTED')
     if kind == 'SPECIFIED':
-        rows = db.execute(text("""SELECT location_id, location_name FROM at_site_location
-            WHERE location_id=:location_id AND is_active=1"""),
-            {'location_id': location_id}).mappings().all()
+        t=Table('at_site_location',MetaData(),autoload_with=db.connection())
+        rows=db.execute(select(t.c.location_id,t.c.location_name).where(t.c.location_id==location_id,t.c.is_active==1)).mappings().all()
     elif kind in ('GROUP_ASSIGNMENT', 'MULTI_GROUP_ASSIGNMENT'):
         from app.services.attendance_group_gate import policy_group_sites
         if (kind == 'GROUP_ASSIGNMENT' and not group) or location_id is not None or (kind == 'MULTI_GROUP_ASSIGNMENT' and group_code is not None):
