@@ -1,4 +1,5 @@
 # ESS_FINAL_SCHEMA_STAGE_V1
+from app.core.table_registry import get_table
 from sqlalchemy import select, insert, Table, MetaData, inspect, literal
 from uuid import uuid4
 from fastapi import HTTPException
@@ -23,8 +24,8 @@ def stage_checkin(db, values):
     db.add(record); db.flush()
     if revision:
         metadata=MetaData()
-        history=Table('at_emp_shift_log',metadata,autoload_with=db.connection())
-        logs=Table('at_time_record_log',metadata,autoload_with=db.connection())
+        history=get_table(db,'at_emp_shift_log')
+        logs=get_table(db,'at_time_record_log')
         if not db.execute(select(literal(1)).select_from(history).where(history.c.emp_shift_log_code==revision,history.c.emp_shift_code==record.emp_shift_code)).first():
             raise HTTPException(409,"Invalid original shift revision")
         payload=dict(emp_shift_log_code=revision,source='PUNCH_REVISION')
@@ -47,14 +48,14 @@ def apply_final_checkout(record,row,actor):
 
 def archived_shift_revision(db,record_code):
     metadata=MetaData()
-    logs=Table('at_time_record_log',metadata,autoload_with=db.connection())
+    logs=get_table(db,'at_time_record_log')
     stmt=select(logs.c.after_data).where(logs.c.time_record_code==record_code,logs.c.action=='CREATE').order_by(logs.c.changed_at,logs.c.time_record_log_code)
     for raw in db.scalars(stmt):
         data=json.loads(raw) if isinstance(raw,str) else raw
         if isinstance(data,dict) and data.get('source')=='PUNCH_REVISION':
             return data.get('emp_shift_log_code')
     if inspect(db.connection()).has_table('at_attendance_schema_migration_archive'):
-        archive=Table('at_attendance_schema_migration_archive',metadata,autoload_with=db.connection())
+        archive=get_table(db,'at_attendance_schema_migration_archive')
         raw=db.execute(select(archive.c.original_data).where(archive.c.source_table=='at_time_record',archive.c.record_code==record_code)).scalar_one_or_none()
         if raw:
             return (json.loads(raw) if isinstance(raw,str) else raw).get('emp_shift_log_code')
