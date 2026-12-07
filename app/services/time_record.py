@@ -749,10 +749,10 @@ class TimeRecordService:
     def _validate_plan_location(db, plan, kind, latitude, longitude):
         from types import SimpleNamespace
         if getattr(plan, kind + '_location_type', None) == 'GROUP_ASSIGNMENT':
-            from app.services.attendance_group_gate import permitted_group_sites
+            from app.services.attendance_group_gate import permitted_shift_group_sites
             actual_lat,actual_lng=TimeRecordService._coerce_current_coordinates(latitude,longitude)
             matches=[]
-            for site in permitted_group_sites(db,plan.employee_code,plan.work_date,(plan.snapshot or {}).get(kind+'_group_code')):
+            for site in permitted_shift_group_sites(db,plan.employee_code,plan.work_date,(plan.snapshot or {}).get(kind+'_group_code')):
                 lat,lng,radius,grace=(float(site.latitude),float(site.longitude),float(site.radius_meter or 0),float(site.grace_meter or 0))
                 if not all(isfinite(x) for x in (lat,lng,radius,grace)) or min(radius,grace)<0: continue
                 distance=TimeRecordService._distance_meters(lat1=actual_lat,lng1=actual_lng,lat2=lat,lng2=lng)

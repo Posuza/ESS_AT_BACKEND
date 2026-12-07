@@ -23,16 +23,14 @@ def resolve_location(db, *, employee_code, work_date, shift_type, location_type,
             WHERE location_id=:location_id AND is_active=1"""),
             {'location_id': location_id}).mappings().all()
     elif kind == 'GROUP_ASSIGNMENT':
-        rows = db.execute(text("""SELECT DISTINCT l.location_id, l.location_name
-            FROM at_user_group g JOIN at_location_assignment a ON a.group_code=g.group_code
-            JOIN at_site_location l ON l.location_id=a.location_id
-            WHERE g.employee_code=:employee AND g.is_active=1 AND g.is_deleted=0
-              AND (:group_code IS NULL OR g.group_code=:group_code)
-              AND a.is_active=1 AND a.is_deleted=0 AND UPPER(a.status)='NORMAL'
-              AND (a.start_date IS NULL OR a.start_date<=:day)
-              AND (a.end_date IS NULL OR a.end_date>=:day)
-              AND l.is_active=1 ORDER BY l.location_id"""),
-            {'employee': employee_code, 'group_code': group, 'day': day}).mappings().all()
+        from app.services.attendance_group_gate import permitted_shift_group_sites
+        if not group:
+            return result('UNRESOLVED', reason='Named group is required')
+        sites = permitted_shift_group_sites(db, employee_code, day, group)
+        if not sites:
+            return result('UNRESOLVED', reason='No eligible active location')
+        return result('RESOLVED', [{'location_id': site.location_id,
+                                    'location_name': site.location_name} for site in sites])
     else:
         return result('UNRESOLVED', reason='Missing or unknown location type')
     if not rows:

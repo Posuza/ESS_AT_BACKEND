@@ -400,6 +400,7 @@ def build(db,p):
         if group_code is not None and (data['shift_type']!='WORK' or kind_type!='GROUP_ASSIGNMENT'):
             raise HTTPException(422,'Group code requires a working GROUP_ASSIGNMENT shift')
         if data['shift_type']=='WORK' and kind_type=='GROUP_ASSIGNMENT':
+            if not str(group_code or '').strip(): raise HTTPException(422,'Select a named location group')
             if site_id is not None: raise HTTPException(422,'Group assignment must not specify a site ID')
             data.update({kind+'_location_type':'GROUP_ASSIGNMENT',kind+'_location_id':None,kind+'_location_name':'สถานที่ตามกลุ่มผู้ใช้'})
             locations[kind]={'type':'GROUP_ASSIGNMENT','id':None,'name':'สถานที่ตามกลุ่มผู้ใช้'}

@@ -28,6 +28,12 @@ def permitted_group_sites(db, employee_code, work_date, selected_group=None):
             result.append(site)
     return result
 
+def permitted_shift_group_sites(db, employee_code, work_date, selected_group):
+    if not str(selected_group or '').strip():
+        return []
+    return permitted_group_sites(db, employee_code, work_date, selected_group)
+
+
 def group_site_payload(site):
     return dict(location_id=site.location_id,location_type='SPECIFIED',contract_code=getattr(site,'contract_code',None),location_name=site.location_name,latitude=float(site.latitude),longitude=float(site.longitude),radius_meter=site.radius_meter,grace_meter=site.grace_meter,location_detail=site.location_detail,allowed_actions=[])
 
@@ -74,6 +80,8 @@ def validate_shift_group(db, employee_code, work_date, group_code):
 
 def validate_selected_shift_location(db, plan, kind, site):
     group = selected_shift_group(plan, kind)
+    if not str(group or '').strip():
+        raise HTTPException(403, 'Named group is required for this shift')
     rows = selected_group_rows(db, plan.employee_code, plan.work_date, group)
     if not rows:
         raise HTTPException(403, 'No effective group assignment')

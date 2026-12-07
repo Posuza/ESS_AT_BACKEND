@@ -169,7 +169,7 @@ def get_attendance_context(
         "reason": plan.reason if plan else None,
         "allowed_locations": [],
     }
-    from app.services.attendance_group_gate import permitted_group_sites, group_site_payload
+    from app.services.attendance_group_gate import permitted_group_sites, permitted_shift_group_sites, group_site_payload
     group_sites=permitted_group_sites(db,actor.employee_code,selected_date)
     response['group_locations']=[group_site_payload(site) for site in group_sites]
     from sqlalchemy import text as group_sql
@@ -217,7 +217,7 @@ def get_attendance_context(
     ):
         if location_type == 'GROUP_ASSIGNMENT':
             selected_group=(plan.snapshot or {}).get(action.lower()+'_group_code')
-            for site in permitted_group_sites(db,actor.employee_code,selected_date,selected_group):
+            for site in permitted_shift_group_sites(db,actor.employee_code,selected_date,selected_group):
                 key=('SPECIFIED',site.location_id)
                 item=locations.setdefault(key,group_site_payload(site))
                 item['assignment_status']='NORMAL'
