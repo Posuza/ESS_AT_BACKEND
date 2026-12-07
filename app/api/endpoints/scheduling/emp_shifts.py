@@ -10,13 +10,13 @@ from sqlalchemy import text, bindparam
 from sqlalchemy.orm import Session
 from app.api.dependencies import authen
 from app.core import get_db
-from app.core.code_sequences import next_number
+from app.core.code_sequences import next_number, mysql_writer_lock
 from app.models.employees import Employees
 from app.api.endpoints.team_schedules import team_codes
 from .common import Mode, access, write_access
 
 router = APIRouter()
-LOCK = """(s.checkin_used_at IS NOT NULL OR s.checkout_used_at IS NOT NULL OR EXISTS(SELECT 1 FROM at_time_record t WHERE t.emp_shift_code=s.emp_shift_code) OR EXISTS(SELECT 1 FROM at_work_readiness r WHERE r.emp_shift_code=s.emp_shift_code) OR EXISTS(SELECT 1 FROM at_assignment a WHERE a.emp_shift_code=s.emp_shift_code))"""
+LOCK = """(s.checkin_used_at IS NOT NULL OR s.checkout_used_at IS NOT NULL OR EXISTS(SELECT 1 FROM at_time_record t WHERE t.emp_shift_code=s.emp_shift_code) OR EXISTS(SELECT 1 FROM at_work_readiness r WHERE r.emp_shift_code=s.emp_shift_code))"""
 
 def mysql_sql(db, sql):
     if db.get_bind().dialect.name != 'mysql':
@@ -226,9 +226,7 @@ class ScheduleExistingQuery(BaseModel):
 
 def writer_lock(db):
     if db.get_bind().dialect.name == 'mysql':
-        locked = db.execute(text("SELECT last_no FROM at_schedule_code_sequence WHERE sequence_key='esl' FOR UPDATE")).scalar_one_or_none()
-        if locked is None:
-            raise HTTPException(409,'Missing employee shift log sequence')
+        mysql_writer_lock(db)
         return
     if db.get_bind().dialect.name != 'sqlite':
         raise HTTPException(501,'Unsupported scheduling database')
@@ -595,7 +593,6 @@ def create_shift(mode:Mode,p:ShiftInput,db:Session=Depends(get_db),actor:Employe
 def persist_new_shift(db,actor,p,*,commit=True):
     data,locations=build(db,p);guard_day_conflict(db,data);guard_work_overlap(db,data);key='D'+p.employee_code+p.work_date.strftime('%d%m%Y')
     if db.get_bind().dialect.name == 'mysql':
-        db.execute(text("INSERT INTO at_schedule_code_sequence(sequence_key,last_no) VALUES (:key,0) ON DUPLICATE KEY UPDATE last_no=last_no"), {'key':key})
         n=next_number(db,key)
     else:
         n=db.execute(text('SELECT COALESCE((SELECT last_no FROM at_schedule_code_sequence WHERE sequence_key=:key),0)+1'),{'key':key}).scalar_one()
