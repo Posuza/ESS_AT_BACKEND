@@ -34,6 +34,10 @@ jobs:
           python-version: '3.11'
       - run: pip install -r requirements.txt
       - run: python -m compileall -q app
+      - name: SQLAlchemy CRUD portability on SQLite and MySQL
+        env:
+          ESS_TEST_MYSQL_URL: mysql+pymysql://root:ci-only-password@127.0.0.1:3306/attendance_ci
+        run: python -m unittest discover -s tests -p 'test_sqlalchemy_portability.py'
       - name: Import application and connect to disposable MySQL
         run: |
           python - <<'PY'
