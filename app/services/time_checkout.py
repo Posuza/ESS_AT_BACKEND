@@ -133,7 +133,7 @@ class TimeCheckoutService:
         image_path = None
         try:
             # ESS_HR_CREATE_V1
-            from app.services.attendance_persistence import stage_checkout, apply_final_checkout
+            from app.services.attendance_persistence import stage_checkout, apply_final_checkout, sync_attendance_lifecycle
             stage_checkout(db,row)
             image_path = ImageStorageService.save_checkout_log_image(
                 image_base64=photo,
@@ -147,6 +147,7 @@ class TimeCheckoutService:
             )
             row.image_path = image_path
             apply_final_checkout(record,row,payload.updated_by)
+            sync_attendance_lifecycle(db,record.time_record_code)
             db.commit()
             db.refresh(record)
             return record
