@@ -18,10 +18,6 @@ from app.core.error_messages import (
     CHECKIN_LOCATION_NOT_FOUND_DETAIL,
     CHECKOUT_BEFORE_CHECKIN_DETAIL,
     CHECKOUT_LOCATION_NOT_FOUND_DETAIL,
-    CHECKPOINT_ASSIGNMENT_ALREADY_IN_PROGRESS_TEMPLATE,
-    CHECKPOINT_ASSIGNMENT_NOT_AVAILABLE_DETAIL,
-    CHECKPOINT_ASSIGNMENT_SHIFT_NOT_FOUND_DETAIL,
-    CHECKPOINT_OUT_OF_AREA_TEMPLATE,
     CREATED_BY_EMPLOYEE_NOT_FOUND_DETAIL,
     EMPLOYEE_NOT_FOUND_DETAIL,
     INVALID_CHECK_TIME_FORMAT_DETAIL,
@@ -36,10 +32,10 @@ from app.core.error_messages import (
     TIME_RECORD_NOT_FOUND_DETAIL,
     UPDATED_BY_EMPLOYEE_NOT_FOUND_DETAIL,
 )
-from app.models.checkpoint_assignment import CheckpointAssignment
-from app.models.checkpoint_schedule_item import CheckpointScheduleItem
+
+
 from app.models.employees import Employees
-from app.models.route_site_location import RouteSiteLocation
+
 from app.models.site_location import SiteLocation
 from app.models.shift import Shift
 from app.models.time_record import TimeRecord
@@ -198,27 +194,6 @@ class TimeRecordService:
         return db.scalar(stmt)
 
     @staticmethod
-    def _is_time_record_linked_to_checkpoint(
-        db: Session,
-        time_record_id: str,
-    ) -> bool:
-        """
-        ตรวจว่า time_record_id นี้ถูกผูกกับ checkpoint_assignment หรือไม่
-
-        ใช้ตอนออกงาน Attendance ปกติ:
-        - ถ้า time_record นี้ถูกผูกกับ Checkpoint ห้ามออกงานผ่าน Attendance
-        - ถ้าไม่ถูกผูกกับ Checkpoint ให้ออกงาน Attendance ได้ตามปกติ
-        """
-
-        stmt = (
-            select(CheckpointAssignment.assignment_id)
-            .where(CheckpointAssignment.time_record_id == time_record_id)
-            .limit(1)
-        )
-
-        return db.scalar(stmt) is not None
-
-    @staticmethod
     def _get_open_attendance_time_record_by_employee_raw(
         db: Session,
         employee_code: str,
@@ -253,41 +228,14 @@ class TimeRecordService:
         db: Session, employee_code: str, work_date: date, session_id: str | None = None,
     ) -> TimeRecord | None:
         """Current main attendance row, even after checkout; never a checkpoint row."""
-        linked_checkpoint = select(CheckpointAssignment.assignment_id).where(
-            CheckpointAssignment.time_record_id == TimeRecord.time_record_id
-        ).exists()
         return db.scalar(
             select(TimeRecord).where(
                 TimeRecord.employee_code == employee_code,
                 TimeRecord.work_date == work_date,
                 TimeRecord.checkin.is_not(None),
-                ~linked_checkpoint,
                 *((TimeRecord.schedule_session_id == session_id,) if session_id is not None else ()),
             ).order_by(func.length(TimeRecord.time_record_id).desc(), TimeRecord.time_record_id.desc()).limit(1)
         )
-
-    @staticmethod
-    def _get_open_checkpoint_time_record_by_employee_raw(
-        db: Session,
-        employee_code: str,
-        assignment_id: str,
-    ) -> TimeRecord | None:
-        stmt = (
-            select(TimeRecord)
-            .join(
-                CheckpointAssignment,
-                CheckpointAssignment.time_record_id == TimeRecord.time_record_id,
-            )
-            .where(CheckpointAssignment.assignment_id == assignment_id)
-            .where(TimeRecord.employee_code == employee_code)
-            .where(TimeRecord.checkout.is_(None))
-            .order_by(
-                TimeRecord.created_at.desc(),
-                func.length(TimeRecord.time_record_id).desc(), TimeRecord.time_record_id.desc(),
-            )
-        )
-
-        return db.scalar(stmt)
 
     @staticmethod
     def _get_open_time_record_by_employee_raw(
@@ -411,266 +359,6 @@ class TimeRecordService:
             )
 
         return current_lat, current_lng
-
-    @staticmethod
-    def _coerce_checkpoint_shift_id(value: Any) -> str:
-        import re
-        if not isinstance(value, str) or not re.fullmatch(r"sh[0-9]{6,}", value):
-            raise HTTPException(422, detail="Invalid shift code")
-        return value
-
-    @staticmethod
-    def _get_assignment_and_site_location(
-        db: Session,
-        assignment_id: str,
-        detail: str,
-    ) -> tuple[CheckpointAssignment, SiteLocation]:
-        """
-        ดึงข้อมูล Assignment + SiteLocation
-
-        กติกาปัจจุบัน:
-        - Frontend ส่ง shift_id มาเฉพาะกรณี Checkpoint
-        - Backend ใช้ assignment_id เพื่อตรวจจุดงานและพิกัด
-        - Backend ไม่ join at_schedule แล้ว
-        - เพราะ CheckpointScheduleItem ไม่มี schedule_id
-        """
-
-        stmt = (
-            select(
-                CheckpointAssignment,
-                CheckpointScheduleItem,
-                RouteSiteLocation,
-                SiteLocation,
-            )
-            .join(
-                CheckpointScheduleItem,
-                CheckpointAssignment.schedule_item_id
-                == CheckpointScheduleItem.schedule_item_id,
-            )
-            .join(
-                RouteSiteLocation,
-                CheckpointScheduleItem.route_site_location_id
-                == RouteSiteLocation.route_site_location_id,
-            )
-            .join(
-                SiteLocation,
-                RouteSiteLocation.location_id == SiteLocation.location_id,
-            )
-            .where(CheckpointAssignment.assignment_id == assignment_id)
-        )
-
-        row = db.execute(stmt).first()
-
-        if row is None:
-            TimeRecordService._raise_not_found(detail)
-
-        assignment, schedule_item, route_site_location, site_location = row
-
-        if (
-            TimeRecordService._is_deleted_or_inactive(assignment)
-            or TimeRecordService._is_deleted_or_inactive(schedule_item)
-            or TimeRecordService._is_deleted_or_inactive(route_site_location)
-            or TimeRecordService._is_deleted_or_inactive(site_location)
-        ):
-            TimeRecordService._raise_not_found(detail)
-
-        return assignment, site_location
-
-    @staticmethod
-    def _get_checkpoint_assignment_holder_employee(
-        db: Session,
-        assignment: CheckpointAssignment,
-    ) -> Employees | None:
-        """
-        คืนข้อมูลพนักงานที่กำลังถือ Assignment นี้อยู่
-
-        ใช้ TimeRecord.employee_code เป็นข้อมูลหลัก
-        เพราะเป็นผู้ที่ Check-in เข้าตรวจจริง
-        และใช้ assignment.started_by เป็นข้อมูลสำรอง
-        """
-
-        holder_employee_code = assignment.started_by
-
-        if assignment.time_record_id is not None:
-            holder_employee_code = db.scalar(
-                select(TimeRecord.employee_code).where(
-                    TimeRecord.time_record_id == assignment.time_record_id
-                )
-            ) or assignment.started_by
-
-        if not holder_employee_code:
-            return None
-
-        return db.scalar(
-            select(Employees).where(
-                Employees.employee_code == holder_employee_code
-            )
-        )
-
-    @staticmethod
-    def _lock_and_validate_assignment_for_checkin(
-        db: Session,
-        assignment_id: str,
-        detail: str,
-    ) -> CheckpointAssignment:
-        """
-        ล็อก Assignment ด้วย SELECT ... FOR UPDATE ก่อนสร้าง TimeRecord
-
-        หลักการ:
-        - คนที่กดเข้าตรวจคนแรกจะได้ Lock ก่อน
-        - คนที่กดตามมาต้องรอ Transaction ของคนแรก
-        - เมื่อคนแรก Commit แล้ว คนถัดไปจะเห็น assignment_status ล่าสุด
-        - อนุญาตเฉพาะสถานะ pending เท่านั้น
-        """
-
-        stmt = (
-            select(CheckpointAssignment)
-            .where(CheckpointAssignment.assignment_id == assignment_id)
-            .with_for_update()
-        )
-
-        assignment = db.scalar(stmt)
-
-        if assignment is None or TimeRecordService._is_deleted_or_inactive(
-            assignment
-        ):
-            TimeRecordService._raise_not_found(detail)
-
-        if assignment.assignment_status == "in_progress":
-            holder_employee = (
-                TimeRecordService._get_checkpoint_assignment_holder_employee(
-                    db=db,
-                    assignment=assignment,
-                )
-            )
-
-            holder_employee_code = (
-                holder_employee.employee_code
-                if holder_employee is not None
-                else assignment.started_by or "-"
-            )
-            holder_employee_name = (
-                " ".join(
-                    part
-                    for part in [
-                        holder_employee.first_name,
-                        holder_employee.last_name,
-                    ]
-                    if part
-                ).strip()
-                if holder_employee is not None
-                else "-"
-            ) or "-"
-
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=CHECKPOINT_ASSIGNMENT_ALREADY_IN_PROGRESS_TEMPLATE.format(
-                    employee_code=holder_employee_code,
-                    employee_name=holder_employee_name,
-                ),
-            )
-
-        if (
-            assignment.assignment_status != "pending"
-            or assignment.time_record_id is not None
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=CHECKPOINT_ASSIGNMENT_NOT_AVAILABLE_DETAIL,
-            )
-
-        return assignment
-
-    @staticmethod
-    def _lock_assignment_for_checkout(
-        db: Session,
-        assignment_id: str,
-        detail: str,
-    ) -> CheckpointAssignment:
-        """
-        ล็อก Assignment ระหว่าง Check-out
-
-        ช่วยกันการส่งคำขอ Check-out ซ้ำพร้อมกัน
-        และทำให้ตรวจสอบ Assignment กับ TimeRecord ชุดเดียวกันได้แน่นอน
-        """
-
-        stmt = (
-            select(CheckpointAssignment)
-            .where(CheckpointAssignment.assignment_id == assignment_id)
-            .with_for_update()
-        )
-
-        assignment = db.scalar(stmt)
-
-        if assignment is None or TimeRecordService._is_deleted_or_inactive(
-            assignment
-        ):
-            TimeRecordService._raise_not_found(detail)
-
-        return assignment
-
-    @staticmethod
-    def _validate_assignment_location_gate(
-        db: Session,
-        assignment_id: str,
-        current_latitude: Any,
-        current_longitude: Any,
-        detail: str,
-    ) -> tuple[CheckpointAssignment, SiteLocation]:
-        assignment, site_location = TimeRecordService._get_assignment_and_site_location(
-            db=db,
-            assignment_id=assignment_id,
-            detail=detail,
-        )
-
-        if site_location.latitude is None or site_location.longitude is None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=SITE_LOCATION_COORDINATES_NOT_FOUND_DETAIL,
-            )
-
-        current_lat, current_lng = TimeRecordService._coerce_current_coordinates(
-            current_latitude=current_latitude,
-            current_longitude=current_longitude,
-        )
-
-        site_lat = float(site_location.latitude)
-        site_lng = float(site_location.longitude)
-
-        radius_meter = float(site_location.radius_meter or 0)
-        grace_meter = float(getattr(site_location, "grace_meter", 0) or 0)
-        allowed_radius = radius_meter + grace_meter
-
-        if not all(
-            isfinite(value)
-            for value in [
-                site_lat,
-                site_lng,
-                allowed_radius,
-            ]
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=INVALID_COORDINATES_DETAIL,
-            )
-
-        distance_meter = TimeRecordService._distance_meters(
-            lat1=current_lat,
-            lng1=current_lng,
-            lat2=site_lat,
-            lng2=site_lng,
-        )
-
-        if distance_meter > allowed_radius:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=CHECKPOINT_OUT_OF_AREA_TEMPLATE.format(
-                    location_name=site_location.location_name,
-                    distance_meter=round(distance_meter),
-                ),
-            )
-
-        return assignment, site_location
 
     @staticmethod
     def _validate_nearest_attendance_location_gate(
@@ -943,74 +631,45 @@ class TimeRecordService:
             work_date=payload.work_date,
         )
 
-        assignment_id = getattr(payload, "assignment_id", None)
+        if getattr(payload, "assignment_id", None) is not None:
+            raise HTTPException(410, detail="Checkpoint attendance has been retired")
 
-        assignment: CheckpointAssignment | None = None
-        assignment_shift_id: str | None = None
-
-        if assignment_id is not None:
-            assignment_shift_id = TimeRecordService._coerce_checkpoint_shift_id(
-                getattr(payload, "shift_id", None)
-            )
-
-            # สำคัญ: Lock Assignment ก่อนตรวจสถานะและก่อนสร้าง TimeRecord
-            assignment = TimeRecordService._lock_and_validate_assignment_for_checkin(
-                db=db,
-                assignment_id=assignment_id,
-                detail=CHECKIN_LOCATION_NOT_FOUND_DETAIL,
-            )
-
-            # Lock ยังถูกถืออยู่จนกว่าจะ Commit / Rollback
-            # จึงปลอดภัยจากการที่คนอื่นกดเข้าจุดเดียวกันพร้อมกัน
-            _, site_location = TimeRecordService._validate_assignment_location_gate(
-                db=db,
-                assignment_id=assignment_id,
-                current_latitude=payload.current_latitude,
-                current_longitude=payload.current_longitude,
-                detail=CHECKIN_LOCATION_NOT_FOUND_DETAIL,
-            )
-
-            # สิทธิ์ของ Checkpoint ถูกตัดสินด้วย Assignment ที่ล็อกไว้แล้ว
-            open_time_record = None
+        plan = punch_plan(db, payload.employee_code, payload.work_date, payload.schedule_session_id)
+        attendance_shift_id = TimeRecordService._attendance_shift_id(plan)
+        if plan.schedule_session_id is not None:
+            from app.services.work_readiness import is_ready_for_work_date
+            if not is_ready_for_work_date(db, payload.employee_code, payload.work_date, session_id=plan.schedule_session_id):
+                raise HTTPException(409, detail="Readiness is required for this working session")
+        TimeRecordService._validate_attendance_shift_window(
+            db, attendance_shift_id, payload.work_date, payload.checkin, "checkin", plan,
+        )
+        checkin_location_type = plan.checkin_location_type if plan is not None else "SPECIFIED"
+        if checkin_location_type == "UNSPECIFIED":
+            if not (payload.checkin_remark or plan.reason) or not (payload.images_checkin_1 or payload.images_checkin_2):
+                raise HTTPException(status_code=400, detail="Unregistered check-in requires a reason and photo")
+            site_location = None
+        elif plan is not None and plan.work_mode == "WFH" and plan.checkin_location_id is None and checkin_location_type not in ("GROUP_ASSIGNMENT", "MULTI_GROUP_ASSIGNMENT"):
+            raise HTTPException(status_code=403, detail="WFH check-in location is not configured")
         else:
-            plan = punch_plan(db, payload.employee_code, payload.work_date, payload.schedule_session_id)
-            attendance_shift_id = TimeRecordService._attendance_shift_id(plan)
-            if plan.schedule_session_id is not None:
-                from app.services.work_readiness import is_ready_for_work_date
-                if not is_ready_for_work_date(db, payload.employee_code, payload.work_date, session_id=plan.schedule_session_id):
-                    raise HTTPException(409, detail="Readiness is required for this working session")
-            TimeRecordService._validate_attendance_shift_window(
-                db, attendance_shift_id, payload.work_date, payload.checkin, "checkin", plan,
-            )
-            checkin_location_type = plan.checkin_location_type if plan is not None else "SPECIFIED"
-            if checkin_location_type == "UNSPECIFIED":
-                if not (payload.checkin_remark or plan.reason) or not (payload.images_checkin_1 or payload.images_checkin_2):
-                    raise HTTPException(status_code=400, detail="Unregistered check-in requires a reason and photo")
-                site_location = None
-            elif plan is not None and plan.work_mode == "WFH" and plan.checkin_location_id is None and checkin_location_type not in ("GROUP_ASSIGNMENT", "MULTI_GROUP_ASSIGNMENT"):
-                raise HTTPException(status_code=403, detail="WFH check-in location is not configured")
-            else:
-                site_location = TimeRecordService._validate_plan_location(db, plan, "checkin", payload.current_latitude, payload.current_longitude)
+            site_location = TimeRecordService._validate_plan_location(db, plan, "checkin", payload.current_latitude, payload.current_longitude)
 
-            open_time_record = (
-                TimeRecordService._get_open_attendance_time_record_by_employee_raw(
-                    db=db,
-                    employee_code=payload.employee_code,
-                    work_date=payload.work_date,
-                )
+        open_time_record = (
+            TimeRecordService._get_open_attendance_time_record_by_employee_raw(
+                db=db,
+                employee_code=payload.employee_code,
+                work_date=payload.work_date,
             )
+        )
 
         # Regular attendance: exactly one check-in per employee/work date.
         # A completed checkout does not allow creating a second check-in.
-        # Checkpoint assignment locking is unchanged.
-        if assignment_id is None:
-            existing = TimeRecordService._get_latest_attendance_time_record_by_employee_raw(
-                db, payload.employee_code, payload.work_date, plan.schedule_session_id,
-            )
-            if plan.schedule_session_id is not None and db.scalar(select(TimeRecord.time_record_id).where(TimeRecord.employee_code == payload.employee_code, TimeRecord.work_date == payload.work_date, TimeRecord.schedule_session_id.is_(None), TimeRecord.checkin.is_not(None), ~select(CheckpointAssignment.assignment_id).where(CheckpointAssignment.time_record_id == TimeRecord.time_record_id).exists()).limit(1)) is not None:
-                raise HTTPException(409, detail="Legacy attendance exists for this date; reconcile before new check-in")
-            if existing is not None:
-                raise HTTPException(status_code=409, detail="Already checked in for this working session")
+        existing = TimeRecordService._get_latest_attendance_time_record_by_employee_raw(
+            db, payload.employee_code, payload.work_date, plan.schedule_session_id,
+        )
+        if plan.schedule_session_id is not None and db.scalar(select(TimeRecord.time_record_id).where(TimeRecord.employee_code == payload.employee_code, TimeRecord.work_date == payload.work_date, TimeRecord.schedule_session_id.is_(None), TimeRecord.checkin.is_not(None)).limit(1)) is not None:
+            raise HTTPException(409, detail="Legacy attendance exists for this date; reconcile before new check-in")
+        if existing is not None:
+            raise HTTPException(status_code=409, detail="Already checked in for this working session")
 
         checkin_images = [
             payload.images_checkin_1,
@@ -1035,8 +694,6 @@ class TimeRecordService:
         # กติกา:
         # - มาจาก Checkpoint: ใช้ shift_id ที่ Frontend ส่งมา
         # - มาจาก Attendance ปกติ: เก็บกะที่ใช้ตรวจเวลาไว้กับรายการ
-        if assignment_id is not None:
-            raise HTTPException(422, detail="Checkpoint attendance requires the new assignment workflow")
         if plan is not None:
             create_data.update({
                 "emp_shift_code": plan.schedule_session_id,
@@ -1048,20 +705,20 @@ class TimeRecordService:
             })
 
         create_data["checkin_location_id"] = site_location.location_id if site_location is not None else None
-        create_data["checkin_location_type"] = "SPECIFIED" if assignment_id is not None else checkin_location_type
+        create_data["checkin_location_type"] = checkin_location_type
         # ESS_TEXT_STATUS_V1: only a successful registered location gate proves validation.
         create_data["checkin_location_status"] = "NORMAL" if checkin_location_type in ("SPECIFIED", "GROUP_ASSIGNMENT", "MULTI_GROUP_ASSIGNMENT") and site_location is not None else "UNKNOWN"
         # ESS_GROUP_GATE_V1: preserve original shift/GPS gate, then validate group.
         from app.services.attendance_group_gate import validate_group_location
         # Unregistered mode explicitly has no site restriction; keep GPS evidence mandatory.
-        if assignment_id is None and checkin_location_type == "UNSPECIFIED":
+        if checkin_location_type == "UNSPECIFIED":
             lat, lng = TimeRecordService._coerce_current_coordinates(payload.current_latitude, payload.current_longitude)
             if not (-90 <= lat <= 90 and -180 <= lng <= 180):
                 raise HTTPException(400, detail="Invalid GPS coordinates")
             group_code = None
         else:
-            group_code = validate_group_location(db, payload.employee_code, payload.work_date, site_location) if assignment_id is None else None
-            if assignment_id is None and checkin_location_type in ('GROUP_ASSIGNMENT', 'MULTI_GROUP_ASSIGNMENT'):
+            group_code = validate_group_location(db, payload.employee_code, payload.work_date, site_location)
+            if checkin_location_type in ('GROUP_ASSIGNMENT', 'MULTI_GROUP_ASSIGNMENT'):
                 from app.services.attendance_group_gate import validate_selected_shift_location
                 group_code = validate_selected_shift_location(db, plan, 'checkin', site_location)
         create_data["checkin_location_assignment_code"] = group_code
@@ -1072,12 +729,12 @@ class TimeRecordService:
                 value=plan.snapshot.get(source)
                 if value is not None and target.endswith("_at") and isinstance(value,str): value=datetime.fromisoformat(value)
                 create_data[target]=value
-        if assignment_id is None and checkin_location_type == "UNSPECIFIED":
+        if checkin_location_type == "UNSPECIFIED":
             create_data["checkin_remark"] = payload.checkin_remark or plan.reason
         create_data["checkin_lat"] = payload.current_latitude
         create_data["checkin_lng"] = payload.current_longitude
 
-        if assignment_id is None and plan.schedule_session_id is not None:
+        if plan.schedule_session_id is not None:
             window = build_recording_window(db, plan)
             punch = resolve_punch_time(checkin_at, payload.work_date, window.checkin_open, window.checkin_close, TimeRecordService._is_datetime_value(payload.checkin))
             if punch is None: raise HTTPException(400, detail="Invalid session check-in time")
@@ -1106,15 +763,6 @@ class TimeRecordService:
             image_values=checkin_images,
             error_detail=INVALID_TIME_RECORD_REFERENCE_DETAIL,
         )
-
-        if assignment is not None:
-            assignment.time_record_id = time_record.time_record_id
-            assignment.assignment_status = "in_progress"
-            assignment.started_at = checkin_at
-
-            # ต้องใช้ผู้ตรวจจริง ไม่ใช่ created_by
-            assignment.started_by = payload.employee_code
-            assignment.updated_by = payload.employee_code
 
         TimeRecordService._commit(
             db=db,
@@ -1183,34 +831,8 @@ class TimeRecordService:
         return time_record
 
     @staticmethod
-    def get_open_checkpoint_time_record_by_employee(
-        db: Session,
-        employee_code: str,
-        assignment_id: str,
-    ) -> TimeRecord:
-        TimeRecordService._ensure_employee_exists(
-            db=db,
-            employee_code=employee_code,
-            detail=EMPLOYEE_NOT_FOUND_DETAIL,
-        )
-
-        time_record = (
-            TimeRecordService._get_open_checkpoint_time_record_by_employee_raw(
-                db=db,
-                employee_code=employee_code,
-                assignment_id=assignment_id,
-            )
-        )
-
-        if time_record is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=OPEN_TIME_RECORD_NOT_FOUND_DETAIL,
-            )
-
-        if time_record.is_void:
-            raise HTTPException(status_code=404, detail="No active open attendance record")
-        return time_record
+    def get_open_checkpoint_time_record_by_employee(db: Session, employee_code: str, assignment_id: str) -> TimeRecord:
+        raise HTTPException(410, detail="Checkpoint attendance has been retired")
 
     @staticmethod
     def get_open_time_record_by_employee(
@@ -1398,175 +1020,17 @@ class TimeRecordService:
         time_record_id: str,
         payload: TimeRecordCheckOut,
     ) -> TimeRecord:
-        # Lock TimeRecord เพื่อกันกดออกซ้ำพร้อมกัน
+        if getattr(payload, "assignment_id", None) is not None:
+            raise HTTPException(410, detail="Checkpoint attendance has been retired")
         time_record = TimeRecordService._get_time_record_by_id_raw(
-            db=db,
-            time_record_id=time_record_id,
-            for_update=True,
+            db=db, time_record_id=time_record_id, for_update=True,
         )
-
         if time_record is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=TIME_RECORD_NOT_FOUND_DETAIL,
-            )
-
+            raise HTTPException(status_code=404, detail=TIME_RECORD_NOT_FOUND_DETAIL)
         if time_record.is_void:
             raise HTTPException(status_code=409, detail="Attendance record is cancelled; contact HR")
-
-        # Attendance accepts repeated checkouts on the same main record; checkpoint
-        # records retain the original single-checkout flow.
-        if payload.assignment_id is None:
-            from app.services.time_checkout import TimeCheckoutService
-            return TimeCheckoutService.append_checkout(db, time_record, payload)
-
-        if time_record.checkout is not None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=TIME_RECORD_ALREADY_CHECKED_OUT_DETAIL,
-            )
-
-        TimeRecordService._ensure_employee_exists(
-            db=db,
-            employee_code=payload.updated_by,
-            detail=UPDATED_BY_EMPLOYEE_NOT_FOUND_DETAIL,
-        )
-
-        # ห้ามใช้ time_record_id ของพนักงานคนอื่นเพื่อออกงานแทน
-        if time_record.employee_code != payload.updated_by:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=TIME_RECORD_CHECKOUT_FORBIDDEN_DETAIL,
-            )
-
-        TimeRecordService._validate_checkout_after_checkin(
-            time_record=time_record,
-            checkout=payload.checkout,
-        )
-
-        assignment_id = getattr(payload, "assignment_id", None)
-
-        assignment: CheckpointAssignment | None = None
-        assignment_shift_id: str | None = None
-
-        if assignment_id is not None:
-            assignment_shift_id = TimeRecordService._coerce_checkpoint_shift_id(
-                getattr(payload, "shift_id", None)
-            )
-
-            # Lock Assignment ระหว่าง Check-out ด้วย
-            assignment = TimeRecordService._lock_assignment_for_checkout(
-                db=db,
-                assignment_id=assignment_id,
-                detail=CHECKOUT_LOCATION_NOT_FOUND_DETAIL,
-            )
-
-            _, site_location = TimeRecordService._validate_assignment_location_gate(
-                db=db,
-                assignment_id=assignment_id,
-                current_latitude=payload.current_latitude,
-                current_longitude=payload.current_longitude,
-                detail=CHECKOUT_LOCATION_NOT_FOUND_DETAIL,
-            )
-
-            if (
-                assignment.time_record_id != time_record.time_record_id
-                or assignment.assignment_status != "in_progress"
-            ):
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=INVALID_TIME_RECORD_UPDATE_DETAIL,
-                )
-        else:
-            employee = TimeRecordService._ensure_employee_exists(
-                db, time_record.employee_code, EMPLOYEE_NOT_FOUND_DETAIL,
-            )
-            plan = resolve_attendance_plan(db, time_record.employee_code, time_record.work_date, session_id=time_record.schedule_session_id)
-            attendance_shift_id = time_record.shift_id or TimeRecordService._attendance_shift_id(plan)
-            TimeRecordService._validate_attendance_shift_window(
-                db, attendance_shift_id, time_record.work_date, payload.checkout, "checkout",
-            )
-            checkout_location_type = plan.checkout_location_type if plan is not None else "SPECIFIED"
-            if checkout_location_type == "UNSPECIFIED":
-                if not (payload.checkout_remark or plan.reason) or not (payload.images_checkout_1 or payload.images_checkout_2):
-                    raise HTTPException(status_code=400, detail="Unregistered check-out requires a reason and photo")
-                site_location = None
-            elif plan is not None and plan.work_mode == "WFH" and plan.checkout_location_id is None:
-                raise HTTPException(status_code=403, detail="WFH check-out location is not configured")
-            else:
-                site_location = TimeRecordService._validate_nearest_attendance_location_gate(
-                    db=db,
-                    current_latitude=payload.current_latitude,
-                    current_longitude=payload.current_longitude,
-                    detail=CHECKOUT_LOCATION_NOT_FOUND_DETAIL,
-                    location_id=plan.checkout_location_id if plan is not None else None,
-                )
-
-        checkout_images = [
-            payload.images_checkout_1,
-            payload.images_checkout_2,
-        ]
-
-        update_data = payload.model_dump(
-            exclude_unset=True,
-            exclude={
-                "shift_id",
-                "assignment_id",
-                "current_latitude",
-                "current_longitude",
-                "gps_accuracy",
-                # Base64 ใช้สำหรับสร้างไฟล์เท่านั้น
-                # ไม่เก็บลง time_record สำหรับข้อมูลใหม่
-                "images_checkout_1",
-                "images_checkout_2",
-            },
-        )
-
-        # กติกา:
-        # - ออกงานจาก Checkpoint: ใช้ shift_id ที่ Frontend ส่งมา
-        # - ออกงาน Attendance ปกติ: ไม่แตะ shift_id
-        if assignment_id is not None:
-            update_data["shift_id"] = assignment_shift_id
-
-        update_data["checkout_location_id"] = site_location.location_id if site_location is not None else None
-        from app.services.attendance_persistence import attendance_type
-        update_data["checkout_location_type"] = attendance_type("SPECIFIED" if assignment_id is not None else checkout_location_type)
-        if assignment_id is None and checkout_location_type == "UNSPECIFIED":
-            update_data["checkout_remark"] = payload.checkout_remark or plan.reason
-        update_data["checkout_lat"] = payload.current_latitude
-        update_data["checkout_lng"] = payload.current_longitude
-
-        for field, value in update_data.items():
-            setattr(time_record, field, value)
-
-        # Base64 -> file -> time_record image path
-        saved_image_paths = TimeRecordService._save_time_record_images(
-            db=db,
-            time_record=time_record,
-            image_type="checkout",
-            image_values=checkout_images,
-            error_detail=INVALID_TIME_RECORD_UPDATE_DETAIL,
-        )
-
-        if assignment is not None:
-            checkout_at = TimeRecordService._parse_check_time(
-                value=payload.checkout,
-                work_date=time_record.work_date,
-            )
-
-            assignment.assignment_status = "completed"
-            assignment.completed_at = checkout_at
-            assignment.completed_by = payload.updated_by
-            assignment.updated_by = payload.updated_by
-
-        TimeRecordService._commit(
-            db=db,
-            time_record=time_record,
-            error_detail=INVALID_TIME_RECORD_UPDATE_DETAIL,
-            saved_image_paths=saved_image_paths,
-        )
-
-        return time_record
+        from app.services.time_checkout import TimeCheckoutService
+        return TimeCheckoutService.append_checkout(db, time_record, payload)
 
 # ESS_GROUP_SHIFT_MODE_V1
 
