@@ -5,7 +5,7 @@ scheduling services. No automatic cascade/delete. External database writers
 must perform the same validation. Canonical code relationships are checked before commit.
 """
 from fastapi import HTTPException
-from sqlalchemy import event, text
+from sqlalchemy import event, select, Table, MetaData, literal, or_
 
 REFERENCES = (
     ('at_location_assignment','location_code','at_site_location','location_code'),
@@ -25,32 +25,26 @@ MATCHES = (
 )
 
 def validate_references(session):
-    for child, column, parent, key in REFERENCES:
-        bad = session.execute(text(
-            f'SELECT 1 FROM `{child}` c WHERE c.`{column}` IS NOT NULL '
-            f'AND NOT EXISTS (SELECT 1 FROM `{parent}` p WHERE p.`{key}`=c.`{column}`) LIMIT 1'
-        )).first()
-        if bad:
-            raise HTTPException(409, f"Invalid reference: {child}.{column} -> {parent}.{key}")
-
-
-    # History may outlive a current shift only after a recorded deletion.
-    bad = session.execute(text("""SELECT 1 FROM at_emp_shift_log l
-        WHERE NOT EXISTS (SELECT 1 FROM at_emp_shift s WHERE s.emp_shift_code=l.emp_shift_code)
-        AND NOT EXISTS (SELECT 1 FROM at_emp_shift_log d WHERE d.emp_shift_code=l.emp_shift_code
-        AND d.action='DELETED' AND d.before_data IS NOT NULL) LIMIT 1""")).first()
-    if bad:
-        raise HTTPException(409, "Missing shift deletion history")
-
-    for child, column, parent, key, fields in MATCHES:
-        mismatch = ' OR '.join((f'NOT (c.`{f}` <=> p.`{f}`)' if session.get_bind().dialect.name == 'mysql' else f'c.`{f}` IS NOT p.`{f}`') for f in fields)
-        bad = session.execute(text(
-            f'SELECT 1 FROM `{child}` c JOIN `{parent}` p ON c.`{column}`=p.`{key}` '
-            f'WHERE {mismatch} LIMIT 1'
-        )).first()
-        if bad:
-            raise HTTPException(409, f"Parent-child identity mismatch: {child}.{column}")
-
+    metadata=MetaData()
+    def table(name):
+        return Table(name,metadata,autoload_with=session.connection())
+    for child,column,parent,key in REFERENCES:
+        c,p=table(child).alias('c'),table(parent).alias('p')
+        exists=select(literal(1)).where(p.c[key]==c.c[column]).exists()
+        if session.execute(select(literal(1)).select_from(c).where(c.c[column].is_not(None),~exists).limit(1)).first():
+            raise HTTPException(409,f"Invalid reference: {child}.{column} -> {parent}.{key}")
+    l=table('at_emp_shift_log').alias('l')
+    d=table('at_emp_shift_log').alias('d')
+    s=table('at_emp_shift').alias('s')
+    live=select(literal(1)).where(s.c.emp_shift_code==l.c.emp_shift_code).exists()
+    deleted=select(literal(1)).where(d.c.emp_shift_code==l.c.emp_shift_code,d.c.action=='DELETED',d.c.before_data.is_not(None)).exists()
+    if session.execute(select(literal(1)).select_from(l).where(~live,~deleted).limit(1)).first():
+        raise HTTPException(409,"Missing shift deletion history")
+    for child,column,parent,key,fields in MATCHES:
+        c,p=table(child).alias('c'),table(parent).alias('p')
+        mismatch=or_(*(c.c[f].is_distinct_from(p.c[f]) for f in fields))
+        if session.execute(select(literal(1)).select_from(c.join(p,c.c[column]==p.c[key])).where(mismatch).limit(1)).first():
+            raise HTTPException(409,f"Parent-child identity mismatch: {child}.{column}")
 
 def install_reference_validation(session_factory):
     @event.listens_for(session_factory, "before_commit")
