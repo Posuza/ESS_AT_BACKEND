@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import json
 from datetime import date, datetime, timedelta
 
+from app.core.table_registry import get_table
 from sqlalchemy import select, Table, MetaData, func
 from sqlalchemy.orm import Session
 
@@ -74,8 +75,8 @@ def _normalize_location_history(value):
 def published_plans(db, employee_code, work_date, session_id=None, historical=False, log_code=None):
     from fastapi import HTTPException
     metadata=MetaData()
-    shift=Table('at_emp_shift',metadata,autoload_with=db.connection())
-    history=Table('at_emp_shift_log',metadata,autoload_with=db.connection())
+    shift=get_table(db,'at_emp_shift')
+    history=get_table(db,'at_emp_shift_log')
     stmt=select(shift).where(shift.c.employee_code==employee_code,shift.c.work_date==work_date)
     if session_id is not None:
         stmt=stmt.where(shift.c.emp_shift_code==session_id)
