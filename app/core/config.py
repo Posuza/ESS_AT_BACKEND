@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     DB_USER: str = "root"
     DB_PASSWORD: str = ""
 
-    SQLITE_DB_FILE: str = "guts_ess_attendance_dev.db"
+    SQLITE_DB_FILE: str = "database/guts_ess_final.db"
 
     # Compatibility กับระบบ Login ของทีม
     SQLITE_PATH: str | None = None
@@ -108,6 +108,8 @@ class Settings(BaseSettings):
 
         self.DB_DRIVER = driver
         self.DB_ENGINE = driver
+        if self.APP_ENV.lower() == "production" and driver != "mysql":
+            raise ValueError("Production attendance requires MySQL")
 
         # ------------------------------------------------------------
         # Normalize SQLITE_DB_FILE / SQLITE_PATH
@@ -161,12 +163,11 @@ class Settings(BaseSettings):
 
     @property
     def sqlite_file_path(self) -> Path:
-        return (BACKEND_DIR.parent / "database" / "guts_ess_final.db").resolve()
+        path = Path(self.SQLITE_PATH or self.SQLITE_DB_FILE).expanduser()
+        return (path if path.is_absolute() else BACKEND_DIR.parent / path).resolve()
 
     @property
     def database_url(self) -> str:
-        if self.DB_DRIVER != "sqlite":
-            raise RuntimeError("Final attendance staging requires SQLite")
         if self.DB_DRIVER == "sqlite":
             return f"sqlite:///{self.sqlite_file_path}"
 
