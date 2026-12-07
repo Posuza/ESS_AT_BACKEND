@@ -161,8 +161,9 @@ def get_attendance_context(
     response['group_locations']=[group_site_payload(site) for site in group_sites]
     from sqlalchemy import text as group_sql
     group_names_by_site = {}
-    for site_id, group_name in db.execute(group_sql("""SELECT DISTINCT a.location_id, g.group_name
-        FROM at_location_assignment a JOIN at_user_group g ON g.group_code=a.group_code
+    for site_id, group_name in db.execute(group_sql("""SELECT DISTINCT s.location_id, g.group_name
+        FROM at_location_assignment a JOIN at_site_location s ON s.location_code=a.location_code
+        JOIN at_user_group g ON g.group_code=a.group_code
         WHERE a.is_active=1 AND a.is_deleted=0 AND a.status='NORMAL'
         AND a.start_date<=:day AND a.end_date>=:day
         AND EXISTS (SELECT 1 FROM json_each(a.employee_snapshot) m WHERE m.value=:employee)
