@@ -62,7 +62,7 @@ def read(db, code):
 @authen.employee
 def list_shifts(mode:Mode, db:Session=Depends(get_db), actor:Employees=None):
     access(db,actor,mode)
-    rows=query(db, f'SELECT s.*, {LOCK} AS locked FROM at_emp_shift s ORDER BY s.work_date DESC,s.employee_code,s.emp_shift_code')
+    rows=query(db, f'SELECT s.*, {LOCK} AS `locked` FROM at_emp_shift s ORDER BY s.work_date DESC,s.employee_code,s.emp_shift_code')
     if mode=='team':
         allowed=team_codes(db,actor); rows=[r for r in rows if r['employee_code'] in allowed]
     return rows
@@ -95,9 +95,9 @@ def calendar_page(mode:Mode, start:date, end:date, page:int=1, size:int=10,
             conditions.append(f'{col}=:{key}');args[key]=value
     conditions.append("LOWER(e.employee_code || ' ' || COALESCE(e.first_name,'') || ' ' || COALESCE(e.last_name,'')) LIKE :search")
     cte='WITH eligible AS (SELECT e.employee_code AS code, TRIM(COALESCE(e.first_name,\'\') || \' \' || COALESCE(e.last_name,\'\')) AS name,e.is_active FROM employees e WHERE '+' AND '.join(conditions)+')'
-    cte+=f", classified AS (SELECT s.*, {LOCK} AS locked, CASE WHEN s.status='CANCELLED' THEN 'CANCELLED' WHEN s.shift_type!='WORK' THEN 'nonwork' WHEN s.checkout_used_at IS NOT NULL AND s.checkin_used_at IS NULL THEN 'invalid' WHEN s.checkout_used_at IS NOT NULL THEN 'out' WHEN s.checkin_used_at IS NOT NULL THEN 'in' WHEN {LOCK} THEN 'linked' ELSE 'unused' END AS usage FROM at_emp_shift s JOIN eligible e ON e.code=s.employee_code)"
+    cte+=f", classified AS (SELECT s.*, {LOCK} AS `locked`, CASE WHEN s.status='CANCELLED' THEN 'CANCELLED' WHEN s.shift_type!='WORK' THEN 'nonwork' WHEN s.checkout_used_at IS NOT NULL AND s.checkin_used_at IS NULL THEN 'invalid' WHEN s.checkout_used_at IS NOT NULL THEN 'out' WHEN s.checkin_used_at IS NOT NULL THEN 'in' WHEN {LOCK} THEN 'linked' ELSE 'unused' END AS usage FROM at_emp_shift s JOIN eligible e ON e.code=s.employee_code)"
     cte+=", matching AS (SELECT * FROM classified WHERE ((:status='all' AND status='ACTIVE') OR usage=:status)), counts AS (SELECT employee_code,COUNT(*) AS n FROM matching WHERE work_date BETWEEN :start AND :end GROUP BY employee_code), people AS (SELECT e.*,COALESCE(c.n,0) AS n FROM eligible e LEFT JOIN counts c ON c.employee_code=e.code WHERE c.n>0 OR (:status='all' AND e.is_active=1))"
-    totals=query(db,cte+' SELECT COUNT(*) AS total,COALESCE(SUM(n),0) AS shifts,COALESCE(SUM(CASE WHEN n=0 THEN 1 ELSE 0 END),0) AS empty FROM people',args)[0]
+    totals=query(db,cte+' SELECT COUNT(*) AS total,COALESCE(SUM(n),0) AS shifts,COALESCE(SUM(CASE WHEN n=0 THEN 1 ELSE 0 END),0) AS `empty` FROM people',args)[0]
     page=min(page,max(1,(totals['total']+size-1)//size));args.update(limit=size,offset=(page-1)*size)
     if mode == 'team':
         args['actor_code'] = actor.employee_code
@@ -521,7 +521,7 @@ def existing_employee_schedule(mode:Mode,p:ScheduleExistingQuery,db:Session=Depe
         s.break_minutes,s.break_start_at,s.break_end_at,s.overtime_mode,s.overtime_start_at,s.overtime_end_at,
         s.checkin_open_at,s.checkin_close_at,s.checkout_open_at,s.checkout_close_at,
         s.checkin_location_name,s.checkout_location_name,s.grace_in_minutes,s.grace_out_minutes,
-        {LOCK} AS locked
+        {LOCK} AS `locked`
         FROM at_emp_shift s WHERE s.employee_code IN :codes
         AND s.work_date BETWEEN :start AND :end
         ORDER BY s.work_date,s.employee_code,s.planned_start_at,s.emp_shift_code''',args)
