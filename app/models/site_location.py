@@ -29,6 +29,9 @@ class SiteLocation(Base):
         autoincrement=True,
     )
 
+    # Allocated by the SQLite site-code trigger; refreshed after commit.
+    location_code: Mapped[str | None] = mapped_column(String(32), nullable=True, server_default=text("NULL"))
+
     location_name: Mapped[str] = mapped_column(
         String(DBConstants.LOCATION_NAME_LENGTH),
         nullable=False,

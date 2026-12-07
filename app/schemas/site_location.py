@@ -128,6 +128,7 @@ class SiteLocationResponse(SiteLocationBase):
     )
 
     location_id: int
+    location_code: str
     created_at: datetime
     updated_at: datetime
     created_by: str

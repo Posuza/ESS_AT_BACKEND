@@ -99,7 +99,7 @@ def build_hr_workspace(db: Session, actor: Employees, *, include_self: bool = Fa
         "schedules": [],
         "assignments": [],
         "overrides": [],
-        "locations": [{"id": l.location_id, "contract_code": l.contract_code, "name": l.location_name, "latitude": float(l.latitude), "longitude": float(l.longitude), "radius_meter": l.radius_meter, "grace_meter": l.grace_meter, "remark": l.remark, "location_detail": l.location_detail, "is_active": bool(l.is_active),
+        "locations": [{"id": l.location_id, "location_code": l.location_code, "contract_code": l.contract_code, "name": l.location_name, "latitude": float(l.latitude), "longitude": float(l.longitude), "radius_meter": l.radius_meter, "grace_meter": l.grace_meter, "remark": l.remark, "location_detail": l.location_detail, "is_active": bool(l.is_active),
                          "created_by": l.created_by, "updated_by": l.updated_by,
                          "created_at": l.created_at.isoformat() if l.created_at else None,
                          "updated_at": l.updated_at.isoformat() if l.updated_at else None} for l in locations],
