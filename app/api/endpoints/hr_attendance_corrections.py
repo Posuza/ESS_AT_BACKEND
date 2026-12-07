@@ -49,7 +49,7 @@ def list_sessions(employee_code: str, from_date: date, to_date: date, db: Sessio
 
 @router.get('/shifts/{shift_code}/history')
 def history(shift_code: str, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_or_admin)):
-    return rows(db,'SELECT * FROM at_time_record_log WHERE emp_shift_code=:s ORDER BY changed_at DESC, rowid DESC',s=shift_code)
+    return rows(db,'SELECT * FROM at_time_record_log WHERE emp_shift_code=:s ORDER BY changed_at DESC, time_record_log_code DESC',s=shift_code)
 
 @router.post('/shifts/{shift_code}')
 def correct(shift_code: str, body: Correction, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_or_admin)):
