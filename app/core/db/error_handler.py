@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 from typing import Any
+import logging
+
+logger = logging.getLogger(__name__)
 
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -102,8 +105,14 @@ class DatabaseErrorMiddleware(BaseHTTPMiddleware):
             # HTTPException จาก endpoint ให้ FastAPI จัดการเอง
             raise
 
-        except (OperationalError, InterfaceError, DBAPIError, DatabaseError) as error:
+        except (OperationalError, InterfaceError) as error:
             error_msg = str(error).lower()
+            original = getattr(error, "orig", error)
+            args = getattr(original, "args", ())
+            errno = args[0] if args and isinstance(args[0], int) else None
+            logger.error("Database failure: route=%s type=%s errno=%s", request.url.path, type(original).__name__, errno)
+            if errno in {1054, 1064, 1146, 1305, 1052, 1055, 1241, 1242}:
+                return _json_error(dict(http_status=500, error="QUERY_FAIL", message=f"Database query failed (MySQL {errno}).", contacts=[]))
 
             if "timeout" in error_msg or "timed out" in error_msg:
                 entry = _get_entry(
@@ -232,7 +241,13 @@ class DatabaseErrorMiddleware(BaseHTTPMiddleware):
 
             return _json_error(entry)
 
-        except SQLAlchemyError:
+        except SQLAlchemyError as error:
+            original = getattr(error, 'orig', error)
+            args = getattr(original, 'args', ())
+            errno = args[0] if args and isinstance(args[0], int) else None
+            logger.error('Database query failure: route=%s type=%s errno=%s', request.url.path, type(original).__name__, errno)
+            if errno is not None:
+                return _json_error(dict(http_status=500, error='QUERY_FAIL', message=f'Database query failed (MySQL {errno}).', contacts=[]))
             entry = _get_entry(
                 "DB",
                 "ER_DB_6060",
