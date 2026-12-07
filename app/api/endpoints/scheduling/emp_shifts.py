@@ -7,6 +7,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from app.core.table_registry import get_table
 from sqlalchemy import select, Table, MetaData, func, literal, or_, and_, insert, update, delete, JSON, Date, DateTime, Time
 from sqlalchemy.sql import quoted_name
 from sqlalchemy.orm import Session
@@ -19,7 +20,7 @@ from .common import Mode, access, write_access
 
 router = APIRouter()
 def table(db,name):
-    return Table(name,MetaData(),autoload_with=db.connection())
+    return get_table(db,name)
 
 def rows(db,stmt):
     result=[]
@@ -96,7 +97,7 @@ def calendar_page(mode:Mode, start:date, end:date, page:int=1, size:int=10,
     # Reflect the actual migrated schema; no DDL or implicit foreign keys.
     metadata = MetaData()
     def table(name):
-        return Table(name, metadata, autoload_with=db.connection())
+        return get_table(db,name)
     def result(stmt):
         records = [dict(r) for r in db.execute(stmt).mappings()]
         for row in records:
