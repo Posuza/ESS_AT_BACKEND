@@ -81,7 +81,7 @@ def published_plans(db, employee_code, work_date, session_id=None, historical=Fa
     result=[]
     for row in rows:
         live=dict(row)
-        log=db.execute(text("SELECT * FROM at_emp_shift_log WHERE emp_shift_code=:key AND action!='LEGACY_DAY_MIGRATED'" + (" AND emp_shift_log_code=:log" if log_code else "") + " ORDER BY changed_at DESC, CAST(substr(emp_shift_log_code,4) AS INTEGER) DESC LIMIT 1"), {'key':live['emp_shift_code'],'log':log_code}).mappings().first()
+        log=db.execute(text("SELECT * FROM at_emp_shift_log WHERE emp_shift_code=:key AND action!='LEGACY_DAY_MIGRATED'" + (" AND emp_shift_log_code=:log" if log_code else "") + " ORDER BY changed_at DESC, CAST(substr(emp_shift_log_code,4) AS " + ('UNSIGNED' if db.get_bind().dialect.name=='mysql' else 'INTEGER') + ") DESC LIMIT 1"), {'key':live['emp_shift_code'],'log':log_code}).mappings().first()
         if not log or not log['after_data']:
             raise HTTPException(409,'Employee shift history is missing')
         try:
