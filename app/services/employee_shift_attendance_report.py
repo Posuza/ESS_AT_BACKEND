@@ -69,7 +69,7 @@ def employee_shift_attendance_report(db: Session, employee: Employees, from_date
             linked.add(record.time_record_id)
         if shift is None and record is None:
             continue
-        day = date.fromisoformat(shift["work_date"]) if shift else record.work_date
+        day = date.fromisoformat(str(shift["work_date"])) if shift else record.work_date
         # ESS_ACTUAL_SHIFT_REPORT_CLEANUP_V1
         start = _stamp(shift["planned_start_at"]) if shift else (record.planned_start_at if record else None)
         end = _stamp(shift["planned_end_at"]) if shift else (record.planned_end_at if record else None)
