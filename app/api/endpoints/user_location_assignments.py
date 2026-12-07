@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 import json
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import text
+from sqlalchemy import select, insert, update, delete, Table, MetaData, Date, DateTime, JSON, func
 from sqlalchemy.orm import Session
 from app.api.dependencies import authen
 from app.core import get_db
@@ -13,21 +13,39 @@ from app.models.employees import Employees
 from app.models.roles import Role
 
 router = APIRouter(prefix="/hr/user-location-assignments", tags=["user location assignments"])
-def run(db,sql,**p):
-    from app.services.attendance_group_gate import group_sql
-    sql = group_sql(db, sql)
-    if db.get_bind().dialect.name == "mysql":
-        sql = sql.replace("ON CONFLICT(group_code,employee_code) DO UPDATE SET", "ON DUPLICATE KEY UPDATE")
-        import re
-        sql = re.sub(r"excluded\.([a-z_]+)", r"VALUES(\1)", sql)
-    return db.execute(text(sql),p)
-def rows(db,sql,**p):
-    result = [dict(r) for r in run(db,sql,**p).mappings()]
+def table(db,name):
+    cache=db.info.setdefault('location_tables',MetaData())
+    return Table(name,cache,autoload_with=db.connection())
+
+def rows(db,stmt):
+    result=[dict(r) for r in db.execute(stmt).mappings()]
     for row in result:
-        for key, value in row.items():
-            if isinstance(value, (date, datetime)):
-                row[key] = value.isoformat()
+        for key,value in row.items():
+            if isinstance(value,(date,datetime)): row[key]=value.isoformat()
+            elif isinstance(value,(dict,list)): row[key]=json.dumps(value,ensure_ascii=False,default=str)
     return result
+
+def read(db,name,columns=None,filters=None,order=(),distinct=False):
+    t=table(db,name)
+    stmt=select(*(t.c[k] for k in columns.split())) if columns else select(t)
+    if filters: stmt=stmt.where(*(t.c[k]==v for k,v in filters.items()))
+    if distinct: stmt=stmt.distinct()
+    if order: stmt=stmt.order_by(*(t.c[k.lstrip('-')].desc() if k.startswith('-') else t.c[k] for k in order))
+    return rows(db,stmt)
+
+def put(db,name,values,filters=None):
+    t=table(db,name)
+    data={}
+    for key,value in values.items():
+        typ=t.c[key].type
+        if isinstance(value,str):
+            if isinstance(typ,DateTime): value=datetime.fromisoformat(value)
+            elif isinstance(typ,Date): value=date.fromisoformat(value)
+            elif isinstance(typ,JSON): value=json.loads(value)
+        data[key]=value
+    stmt=insert(t) if filters is None else update(t).where(*(t.c[k]==v for k,v in filters.items()))
+    return db.execute(stmt.values(**data))
+
 # ESS_LOCATION_ORG_SCOPE_V3
 from app.api.dependencies.authorization.management_scope import resolve_management_scope
 
@@ -45,7 +63,7 @@ def allowed_team(db, actor):
     params={k:getattr(scope,k,None) for k in keys}
     if any(not isinstance(v,int) or v<=0 for v in params.values()):
         raise HTTPException(403,'Incomplete management scope')
-    return {r['employee_code'] for r in rows(db,'SELECT employee_code FROM employees WHERE '+' AND '.join(k+'=:'+k for k in keys),**params)}
+    return {r['employee_code'] for r in read(db,'employees','employee_code',params)}
 
 def require_hr(db,actor):
     allowed_team(db,actor)
@@ -56,13 +74,13 @@ def check_members(db,actor,codes):
         raise HTTPException(403,'Employee outside your organizational scope')
 
 def group_members_for_scope(db,code):
-    records=rows(db,'SELECT employee_code,is_deleted FROM at_user_group WHERE group_code=:c',c=code)
+    records=read(db,'at_user_group','employee_code is_deleted',dict(group_code=code))
     current={r['employee_code'] for r in records if not r['is_deleted']}
     return current or {r['employee_code'] for r in records}
 
 def assignment_members_for_scope(db,code):
     members=set()
-    for r in rows(db,'SELECT employee_snapshot FROM at_location_assignment WHERE assignment_code=:c',c=code):
+    for r in read(db,'at_location_assignment','employee_snapshot',dict(assignment_code=code)):
         try:
             values=json.loads(r['employee_snapshot'])
             if not isinstance(values,list) or any(not isinstance(v,str) for v in values): raise ValueError()
@@ -99,15 +117,15 @@ def check_history_scope(db,actor,code):
     if allowed is None: return
     if code.startswith('UG'):
         check_group(db,actor,code)
-        members={r['employee_code'] for r in rows(db,'SELECT employee_code FROM at_user_group WHERE group_code=:c',c=code)}
-        for r in rows(db,'SELECT DISTINCT assignment_code FROM at_location_assignment WHERE group_code=:c',c=code):
+        members={r['employee_code'] for r in read(db,'at_user_group','employee_code',dict(group_code=code))}
+        for r in read(db,'at_location_assignment','assignment_code',dict(group_code=code),distinct=True):
             members.update(assignment_members_for_scope(db,r['assignment_code']))
     elif code.startswith('LA'):
         check_assignment(db,actor,code)
         members=assignment_members_for_scope(db,code)
     else: raise HTTPException(403,'History outside your organizational scope')
     # Historical membership edits may contain people no longer in scope.
-    for r in rows(db,'SELECT before_data,after_data FROM at_location_assignment_log WHERE entity_code=:c',c=code):
+    for r in read(db,'at_location_assignment_log','before_data after_data',dict(entity_code=code)):
         for key in ('before_data','after_data'):
             if not r[key]: continue
             try:
@@ -125,13 +143,14 @@ def check_history_scope(db,actor,code):
 def allocate(db,p):
     if not legacy_sqlite(db):
         return f'{p}{next_number(db,p):03d}'
-    run(db,"UPDATE at_schedule_code_sequence SET last_no=last_no+1 WHERE sequence_key=:p",p=p)
-    return f"{p}{run(db,'SELECT last_no FROM at_schedule_code_sequence WHERE sequence_key=:p',p=p).scalar_one():03d}"
+    t=table(db,'at_schedule_code_sequence')
+    db.execute(update(t).where(t.c.sequence_key==p).values(last_no=t.c.last_no+1))
+    return f'{p}{db.execute(select(t.c.last_no).where(t.c.sequence_key==p)).scalar_one():03d}'
 def reason(s):
     if not s.strip(): raise HTTPException(422,"Reason required")
     return s.strip()
 def audit(db,actor,code,action,before,after,why):
-    run(db,"INSERT INTO at_location_assignment_log(log_code,entity_code,action,before_data,after_data,reason,changed_by) VALUES (:id,:c,:a,:b,:n,:r,:u)",id=allocate(db,"LL"),c=code,a=action,b=json.dumps(before,ensure_ascii=False,default=str) if before is not None else None,n=json.dumps(after,ensure_ascii=False,default=str) if after is not None else None,r=reason(why),u=actor.employee_code)
+    put(db,'at_location_assignment_log',dict(log_code=allocate(db,'LL'),entity_code=code,action=action,before_data=json.dumps(before,ensure_ascii=False,default=str) if before is not None else None,after_data=json.dumps(after,ensure_ascii=False,default=str) if after is not None else None,reason=reason(why),changed_by=actor.employee_code))
 class Group(BaseModel):
     name:str=Field(min_length=1,max_length=150)
     employee_codes:list[str]=Field(min_length=1,max_length=1000)
@@ -146,37 +165,37 @@ class Assignment(BaseModel):
 class Cancel(BaseModel):
     reason:str=Field(min_length=1,max_length=1000)
 def group(db,c):
-    r=rows(db,"SELECT * FROM at_user_group WHERE group_code=:c ORDER BY employee_code",c=c)
+    r=read(db,'at_user_group',filters=dict(group_code=c),order=('employee_code',))
     if not r: raise HTTPException(404,"Group not found")
     return dict(r[0],name=r[0]['group_name'],is_active=int(any(x['is_active'] and not x['is_deleted'] for x in r)),employee_codes=[x['employee_code'] for x in r if x['is_active'] and not x['is_deleted']])
 def assignment(db,c):
-    r=rows(db,"SELECT * FROM at_location_assignment WHERE assignment_code=:c ORDER BY location_code",c=c)
+    r=read(db,'at_location_assignment',filters=dict(assignment_code=c),order=('location_code',))
     if not r: raise HTTPException(404,"Assignment not found")
     return dict(r[0],permission_status=r[0]['status'],is_cancelled=r[0]['is_deleted'],location_codes=[x['location_code'] for x in r],employee_codes=json.loads(r[0]['employee_snapshot']))
 def validate_employees(db,codes):
     for c in codes:
-        if not run(db,"SELECT 1 FROM employees WHERE employee_code=:c AND is_active=1",c=c).first(): raise HTTPException(422,"Invalid or inactive employee: "+c)
+        if not read(db,'employees','employee_code',dict(employee_code=c,is_active=1)): raise HTTPException(422,"Invalid or inactive employee: "+c)
 def validate_locations(db,codes):
     for code in codes:
-        if not run(db,"SELECT 1 FROM at_site_location WHERE location_code=:code AND is_active=1",code=code).first(): raise HTTPException(422,"Invalid or inactive location: "+code)
+        if not read(db,'at_site_location','location_code',dict(location_code=code,is_active=1)): raise HTTPException(422,"Invalid or inactive location: "+code)
 @router.get('/groups')
 @authen.employee
 def groups(db:Session=Depends(get_db),actor:Employees=None):
     require_hr(db,actor)
-    return [group(db,r['group_code']) for r in rows(db,"SELECT DISTINCT group_code FROM at_user_group ORDER BY group_code") if group_visible(db,actor,r['group_code'])]
+    return [group(db,r['group_code']) for r in read(db,'at_user_group','group_code',order=('group_code',),distinct=True) if group_visible(db,actor,r['group_code'])]
 @router.get('/employees')
 @authen.employee
 def employees(db:Session=Depends(get_db),actor:Employees=None):
     require_hr(db,actor)
     allowed=allowed_team(db,actor)
-    return [r for r in rows(db,"SELECT employee_code,first_name,last_name FROM employees WHERE is_active=1 ORDER BY employee_code") if allowed is None or r["employee_code"] in allowed]
+    return [r for r in read(db,'employees','employee_code first_name last_name',dict(is_active=1),order=('employee_code',)) if allowed is None or r["employee_code"] in allowed]
 @router.post('/groups')
 @authen.employee
 def create_group(payload:Group,db:Session=Depends(get_db),actor:Employees=None):
-    require_hr(db,actor); reason(payload.reason)
+    require_hr(db,actor); reason(payload.reason); writer_lock(db)
     codes=sorted(set(payload.employee_codes)); check_members(db,actor,codes); validate_employees(db,codes); c=allocate(db,'UG')
     if not payload.name.strip(): raise HTTPException(422,"Name required")
-    for e in codes: run(db,"INSERT INTO at_user_group(group_code,group_name,employee_code,created_by) VALUES (:c,:n,:e,:u)",c=c,n=payload.name.strip(),e=e,u=actor.employee_code)
+    for e in codes: put(db,'at_user_group',dict(group_code=c,group_name=payload.name.strip(),employee_code=e,created_by=actor.employee_code))
     result=group(db,c); audit(db,actor,c,'CREATE_GROUP',None,result,payload.reason); db.commit(); return result
 @router.put('/groups/{code}')
 @authen.employee
@@ -184,18 +203,22 @@ def update_group(code:str,payload:Group,db:Session=Depends(get_db),actor:Employe
     require_hr(db,actor); reason(payload.reason)
     # Acquire SQLite writer lock before reading the before-image.
     writer_lock(db)
-    check_group(db,actor,code); check_members(db,actor,[r["employee_code"] for r in rows(db,"SELECT employee_code FROM at_user_group WHERE group_code=:c",c=code)]); before=group(db,code); codes=sorted(set(payload.employee_codes)); check_members(db,actor,codes); validate_employees(db,codes)
+    check_group(db,actor,code); check_members(db,actor,[r["employee_code"] for r in read(db,'at_user_group','employee_code',dict(group_code=code))]); before=group(db,code); codes=sorted(set(payload.employee_codes)); check_members(db,actor,codes); validate_employees(db,codes)
     if not payload.name.strip(): raise HTTPException(422,"Name required")
     if not before['is_active']: raise HTTPException(409,'Inactive group')
-    run(db,"UPDATE at_user_group SET group_name=:n,is_deleted=1,is_active=0,updated_by=:u,updated_at=CURRENT_TIMESTAMP WHERE group_code=:c",n=payload.name.strip(),u=actor.employee_code,c=code)
-    for e in codes: run(db,"INSERT INTO at_user_group(group_code,group_name,employee_code,created_by) VALUES (:c,:n,:e,:u) ON CONFLICT(group_code,employee_code) DO UPDATE SET is_deleted=0,is_active=1,updated_by=:u,updated_at=CURRENT_TIMESTAMP",c=code,n=payload.name.strip(),e=e,u=actor.employee_code)
+    put(db,'at_user_group',dict(group_name=payload.name.strip(),is_deleted=1,is_active=0,updated_by=actor.employee_code,updated_at=func.current_timestamp()),dict(group_code=code))
+    for e in codes:
+        keys=dict(group_code=code,employee_code=e)
+        if read(db,'at_user_group','employee_code',keys):
+            put(db,'at_user_group',dict(is_deleted=0,is_active=1,updated_by=actor.employee_code,updated_at=func.current_timestamp()),keys)
+        else: put(db,'at_user_group',dict(**keys,group_name=payload.name.strip(),created_by=actor.employee_code))
     after=group(db,code); audit(db,actor,code,'UPDATE_GROUP',before,after,payload.reason); db.commit(); return after
 @router.get('/assignments')
 @authen.employee
 def assignments(db:Session=Depends(get_db),actor:Employees=None):
     require_hr(db,actor); today=datetime.now(ZoneInfo('Asia/Bangkok')).date().isoformat()
     result=[]
-    for r in rows(db,"SELECT DISTINCT assignment_code,start_date FROM at_location_assignment ORDER BY start_date DESC,assignment_code"):
+    for r in read(db,'at_location_assignment','assignment_code start_date',order=('-start_date','assignment_code'),distinct=True):
         a=assignment(db,r['assignment_code']);
         if not assignment_visible(db,actor,a): continue
         a['status']='CANCELLED' if a['is_cancelled'] else 'UPCOMING' if today<a['start_date'] else 'EXPIRED' if today>a['end_date'] else 'ACTIVE'; result.append(a)
@@ -207,7 +230,7 @@ def create_assignment(payload:Assignment,db:Session=Depends(get_db),actor:Employ
     if payload.end_date<payload.start_date: raise HTTPException(422,"Invalid date range")
     c=allocate(db,'LA'); check_group(db,actor,payload.group_code); g=group(db,payload.group_code); codes=sorted(set(payload.location_codes)); validate_locations(db,codes); validate_employees(db,g['employee_codes'])
     if not g['is_active'] or not g['employee_codes']: raise HTTPException(422,"Inactive or empty group")
-    for code in codes: run(db,"INSERT INTO at_location_assignment(assignment_code,group_code,location_code,start_date,end_date,status,created_by,employee_snapshot) VALUES (:c,:g,:l,:s,:e,:st,:u,:m)",c=c,g=payload.group_code,l=code,s=str(payload.start_date),e=str(payload.end_date),st=payload.permission_status,u=actor.employee_code,m=json.dumps(g['employee_codes']))
+    for code in codes: put(db,'at_location_assignment',dict(assignment_code=c,group_code=payload.group_code,location_code=code,start_date=payload.start_date,end_date=payload.end_date,status=payload.permission_status,created_by=actor.employee_code,employee_snapshot=json.dumps(g['employee_codes'])))
     result=assignment(db,c); audit(db,actor,c,'CREATE_ASSIGNMENT',None,result,payload.reason); db.commit(); return result
 @router.post('/assignments/{code}/cancel')
 @authen.employee
@@ -216,31 +239,31 @@ def cancel_assignment(code:str,payload:Cancel,db:Session=Depends(get_db),actor:E
     writer_lock(db)
     before=check_assignment(db,actor,code)
     if before['is_cancelled']: raise HTTPException(409,"Already cancelled")
-    run(db,"UPDATE at_location_assignment SET is_active=0,is_deleted=1,updated_by=:u,updated_at=CURRENT_TIMESTAMP WHERE assignment_code=:c",c=code,u=actor.employee_code)
+    put(db,'at_location_assignment',dict(is_active=0,is_deleted=1,updated_by=actor.employee_code,updated_at=func.current_timestamp()),dict(assignment_code=code))
     after=assignment(db,code); audit(db,actor,code,'CANCEL_ASSIGNMENT',before,after,payload.reason); db.commit(); return after
 @router.get('/history/{code}')
 @authen.employee
 def history(code:str,db:Session=Depends(get_db),actor:Employees=None):
     require_hr(db,actor)
     check_history_scope(db,actor,code)
-    return rows(db,"SELECT * FROM at_location_assignment_log WHERE entity_code=:c ORDER BY changed_at DESC,log_code DESC",c=code)
+    return read(db,'at_location_assignment_log',filters=dict(entity_code=code),order=('-changed_at','-log_code'))
 @router.get('/permissions/{employee_code}')
 @authen.employee
 def permissions(employee_code:str,day:date,db:Session=Depends(get_db),actor:Employees=None):
     require_hr(db,actor); check_members(db,actor,[employee_code]); validate_employees(db,[employee_code])
-    from app.services.attendance_group_gate import QUERY
-    candidates=run(db,QUERY,employee=employee_code,day=str(day)).all()
+    from app.services.attendance_group_gate import selected_group_rows
+    candidates=selected_group_rows(db,employee_code,day)
     ids={site for _,site,st in candidates if st=='NORMAL'}-{site for _,site,st in candidates if st=='ABNORMAL'}
-    return [dict(r,allowed=r['location_id'] in ids) for r in rows(db,"SELECT location_id,location_code,location_name FROM at_site_location WHERE is_active=1 ORDER BY location_name")]
+    return [dict(r,allowed=r['location_id'] in ids) for r in read(db,'at_site_location','location_id location_code location_name',dict(is_active=1),order=('location_name',))]
 
 @router.post('/groups/{code}/deactivate')
 @authen.employee
 def deactivate_user_location_group(code:str,payload:Cancel,db:Session=Depends(get_db),actor:Employees=None):
     require_hr(db,actor); reason(payload.reason)
     writer_lock(db)
-    check_group(db,actor,code); check_members(db,actor,[r["employee_code"] for r in rows(db,"SELECT employee_code FROM at_user_group WHERE group_code=:c",c=code)]); before=group(db,code)
+    check_group(db,actor,code); check_members(db,actor,[r["employee_code"] for r in read(db,'at_user_group','employee_code',dict(group_code=code))]); before=group(db,code)
     if not before['is_active']: raise HTTPException(409,'Already inactive')
-    run(db,"UPDATE at_user_group SET is_active=0,updated_by=:u,updated_at=CURRENT_TIMESTAMP WHERE group_code=:c",c=code,u=actor.employee_code)
+    put(db,'at_user_group',dict(is_active=0,updated_by=actor.employee_code,updated_at=func.current_timestamp()),dict(group_code=code))
     after=group(db,code); audit(db,actor,code,'DEACTIVATE_GROUP',before,after,payload.reason); db.commit(); return after
 
 @router.put('/assignments/{code}')
@@ -258,6 +281,7 @@ def update_user_location_assignment(code:str,payload:Assignment,db:Session=Depen
     elif payload.start_date<today: raise HTTPException(422,'Start date cannot be in the past')
     if payload.group_code!=before['group_code']: raise HTTPException(422,'Group cannot be changed; create a new assignment')
     codes=sorted(set(payload.location_codes)); validate_locations(db,codes)
-    run(db,"DELETE FROM at_location_assignment WHERE assignment_code=:c",c=code)
-    for location_code in codes: run(db,"INSERT INTO at_location_assignment(assignment_code,group_code,location_code,start_date,end_date,status,created_by,created_at,updated_by,updated_at,employee_snapshot) VALUES (:c,:g,:l,:s,:e,:st,:cb,:ca,:u,CURRENT_TIMESTAMP,:m)",c=code,g=before['group_code'],l=location_code,s=str(payload.start_date),e=str(payload.end_date),st=payload.permission_status,cb=before['created_by'],ca=before['created_at'],u=actor.employee_code,m=json.dumps(before['employee_codes']))
+    t=table(db,'at_location_assignment')
+    db.execute(delete(t).where(t.c.assignment_code==code))
+    for location_code in codes: put(db,'at_location_assignment',dict(assignment_code=code,group_code=before['group_code'],location_code=location_code,start_date=payload.start_date,end_date=payload.end_date,status=payload.permission_status,created_by=before['created_by'],created_at=before['created_at'],updated_by=actor.employee_code,updated_at=func.current_timestamp(),employee_snapshot=json.dumps(before['employee_codes'])))
     after=assignment(db,code); audit(db,actor,code,'UPDATE_ASSIGNMENT',before,after,payload.reason); db.commit(); return after
