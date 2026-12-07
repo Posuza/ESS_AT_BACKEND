@@ -1,4 +1,4 @@
-"""Allocate code PKs in the same SQLite write transaction as their inserts."""
+"""Allocate code PKs in the same transaction as their inserts."""
 from collections import defaultdict
 from sqlalchemy import event, inspect, text
 from fastapi import HTTPException
@@ -15,6 +15,12 @@ ENTITY_CODES = {
 }
 
 def next_number(db, key):
+    if db.get_bind().dialect.name == "mysql":
+        # MySQL schema must not have triggers that advance these counters.
+        result = db.execute(text("UPDATE at_schedule_code_sequence SET last_no=last_no+1 WHERE sequence_key=:key"), {"key": key})
+        if result.rowcount != 1:
+            raise HTTPException(409, "Missing code sequence")
+        return db.execute(text("SELECT last_no FROM at_schedule_code_sequence WHERE sequence_key=:key FOR UPDATE"), {"key": key}).scalar_one()
     # The no-op update obtains the writer lock before reading the counter.
     # SQLite serializes writers; the INSERT trigger advances the counter.
     result = db.execute(text("UPDATE at_schedule_code_sequence SET last_no=last_no WHERE sequence_key=:key"), {"key":key})
@@ -34,6 +40,9 @@ def install_code_allocation(factory):
             column, prefix = ENTITY_CODES[table]
             if getattr(instance, column, None) is not None:
                 raise HTTPException(422, "Entity codes are allocated by the server")
+            if session.get_bind().dialect.name == "mysql":
+                setattr(instance, column, f"{prefix}{next_number(session, prefix):06d}")
+                continue
             if not counts[prefix]:
                 counts[prefix] = next_number(session, prefix)
             n = counts[prefix]
