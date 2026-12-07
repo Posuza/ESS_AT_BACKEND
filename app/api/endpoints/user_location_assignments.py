@@ -8,7 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.api.dependencies import authen
 from app.core import get_db
-from app.core.code_sequences import next_number, mysql_writer_lock
+from app.core.code_sequences import next_number, legacy_sqlite, writer_lock
 from app.models.employees import Employees
 from app.models.roles import Role
 
@@ -123,7 +123,7 @@ def check_history_scope(db,actor,code):
     if not members<=allowed: raise HTTPException(403,'Historical members outside your organizational scope')
 
 def allocate(db,p):
-    if db.get_bind().dialect.name == 'mysql':
+    if not legacy_sqlite(db):
         return f'{p}{next_number(db,p):03d}'
     run(db,"UPDATE at_schedule_code_sequence SET last_no=last_no+1 WHERE sequence_key=:p",p=p)
     return f"{p}{run(db,'SELECT last_no FROM at_schedule_code_sequence WHERE sequence_key=:p',p=p).scalar_one():03d}"
@@ -183,8 +183,7 @@ def create_group(payload:Group,db:Session=Depends(get_db),actor:Employees=None):
 def update_group(code:str,payload:Group,db:Session=Depends(get_db),actor:Employees=None):
     require_hr(db,actor); reason(payload.reason)
     # Acquire SQLite writer lock before reading the before-image.
-    if db.get_bind().dialect.name == 'mysql': mysql_writer_lock(db)
-    else: run(db,"UPDATE at_schedule_code_sequence SET last_no=last_no WHERE sequence_key='UG'")
+    writer_lock(db)
     check_group(db,actor,code); check_members(db,actor,[r["employee_code"] for r in rows(db,"SELECT employee_code FROM at_user_group WHERE group_code=:c",c=code)]); before=group(db,code); codes=sorted(set(payload.employee_codes)); check_members(db,actor,codes); validate_employees(db,codes)
     if not payload.name.strip(): raise HTTPException(422,"Name required")
     if not before['is_active']: raise HTTPException(409,'Inactive group')
@@ -214,8 +213,7 @@ def create_assignment(payload:Assignment,db:Session=Depends(get_db),actor:Employ
 @authen.employee
 def cancel_assignment(code:str,payload:Cancel,db:Session=Depends(get_db),actor:Employees=None):
     require_hr(db,actor); reason(payload.reason)
-    if db.get_bind().dialect.name == 'mysql': mysql_writer_lock(db)
-    else: run(db,"UPDATE at_schedule_code_sequence SET last_no=last_no WHERE sequence_key='LA'")
+    writer_lock(db)
     before=check_assignment(db,actor,code)
     if before['is_cancelled']: raise HTTPException(409,"Already cancelled")
     run(db,"UPDATE at_location_assignment SET is_active=0,is_deleted=1,updated_by=:u,updated_at=CURRENT_TIMESTAMP WHERE assignment_code=:c",c=code,u=actor.employee_code)
@@ -239,8 +237,7 @@ def permissions(employee_code:str,day:date,db:Session=Depends(get_db),actor:Empl
 @authen.employee
 def deactivate_user_location_group(code:str,payload:Cancel,db:Session=Depends(get_db),actor:Employees=None):
     require_hr(db,actor); reason(payload.reason)
-    if db.get_bind().dialect.name == 'mysql': mysql_writer_lock(db)
-    else: run(db,"UPDATE at_schedule_code_sequence SET last_no=last_no WHERE sequence_key='UG'")
+    writer_lock(db)
     check_group(db,actor,code); check_members(db,actor,[r["employee_code"] for r in rows(db,"SELECT employee_code FROM at_user_group WHERE group_code=:c",c=code)]); before=group(db,code)
     if not before['is_active']: raise HTTPException(409,'Already inactive')
     run(db,"UPDATE at_user_group SET is_active=0,updated_by=:u,updated_at=CURRENT_TIMESTAMP WHERE group_code=:c",c=code,u=actor.employee_code)
@@ -253,8 +250,7 @@ def update_user_location_assignment(code:str,payload:Assignment,db:Session=Depen
     today=datetime.now(ZoneInfo('Asia/Bangkok')).date()
     # ESS_ACTIVE_ASSIGNMENT_EDIT_V1
     if payload.end_date<payload.start_date or payload.end_date<today: raise HTTPException(422,'Invalid or expired date range')
-    if db.get_bind().dialect.name == 'mysql': mysql_writer_lock(db)
-    else: run(db,"UPDATE at_schedule_code_sequence SET last_no=last_no WHERE sequence_key='LA'")
+    writer_lock(db)
     before=check_assignment(db,actor,code)
     if before['is_cancelled'] or before['end_date']<str(today): raise HTTPException(409,'Cancelled or expired assignments cannot be edited')
     if before['start_date']<=str(today):
