@@ -613,6 +613,8 @@ class TimeRecordService:
         db: Session,
         payload: TimeRecordCheckIn,
     ) -> TimeRecord:
+        from app.core.code_sequences import writer_lock
+        writer_lock(db)
         employee = TimeRecordService._ensure_employee_exists(
             db=db,
             employee_code=payload.employee_code,
@@ -1020,6 +1022,8 @@ class TimeRecordService:
         time_record_id: str,
         payload: TimeRecordCheckOut,
     ) -> TimeRecord:
+        from app.core.code_sequences import writer_lock
+        writer_lock(db)
         if getattr(payload, "assignment_id", None) is not None:
             raise HTTPException(410, detail="Checkpoint attendance has been retired")
         time_record = TimeRecordService._get_time_record_by_id_raw(
