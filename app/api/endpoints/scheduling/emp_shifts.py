@@ -7,7 +7,8 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import text, bindparam
+from sqlalchemy import select, Table, MetaData, func, literal, or_, and_, insert, update, delete, JSON, Date, DateTime, Time
+from sqlalchemy.sql import quoted_name
 from sqlalchemy.orm import Session
 from app.api.dependencies import authen
 from app.core import get_db
@@ -17,55 +18,66 @@ from app.api.endpoints.team_schedules import team_codes
 from .common import Mode, access, write_access
 
 router = APIRouter()
-LOCK = """(s.checkin_used_at IS NOT NULL OR s.checkout_used_at IS NOT NULL OR EXISTS(SELECT 1 FROM at_time_record t WHERE t.emp_shift_code=s.emp_shift_code) OR EXISTS(SELECT 1 FROM at_work_readiness r WHERE r.emp_shift_code=s.emp_shift_code))"""
+def table(db,name):
+    return Table(name,MetaData(),autoload_with=db.connection())
 
-def mysql_sql(db, sql):
-    if db.get_bind().dialect.name != 'mysql':
-        return sql
-    sql = sql.replace("LOWER(e.employee_code || ' ' || COALESCE(e.first_name,'') || ' ' || COALESCE(e.last_name,''))", "LOWER(CONCAT(e.employee_code,' ',COALESCE(e.first_name,''),' ',COALESCE(e.last_name,'')))")
-    sql = sql.replace("TRIM(COALESCE(e.first_name,'') || ' ' || COALESCE(e.last_name,''))", "TRIM(CONCAT(COALESCE(e.first_name,''),' ',COALESCE(e.last_name,'')))")
-    sql = sql.replace("CAST(substr(emp_shift_log_code,4) AS INTEGER)", "CAST(substr(emp_shift_log_code,4) AS UNSIGNED)")
-    for field in ('employee_code', 'work_date'):
-        expr = "json_extract(before_data,'$." + field + "')"
-        sql = sql.replace(expr, "JSON_UNQUOTE(" + expr + ")")
-    sql = sql.replace("date(:day,'-3 days')", "DATE_SUB(CAST(:day AS DATE), INTERVAL 3 DAY)").replace("date(:day,'+3 days')", "DATE_ADD(CAST(:day AS DATE), INTERVAL 3 DAY)")
-    for field in ('planned_start_at','planned_end_at','overtime_start_at','overtime_end_at',':start',':end'):
-        sql = sql.replace("julianday(" + field + ")", "CAST(" + field + " AS DATETIME)")
-    sql = sql.replace(" END AS usage", " END AS `usage`").replace(" OR usage=:status", " OR `usage`=:status")
-    sql = sql.replace(" matching AS (", " matching_shifts AS (").replace("FROM matching", "FROM matching_shifts")
-    return sql
+def rows(db,stmt):
+    result=[]
+    for record in db.execute(stmt).mappings():
+        row=dict(record)
+        for key,value in row.items():
+            if isinstance(value,(date,datetime,time)):
+                row[key]=value.isoformat()
+            elif isinstance(value,Decimal):
+                row[key]=float(value)
+            elif isinstance(value,(dict,list)):
+                row[key]=json.dumps(value,ensure_ascii=False,default=str)
+        result.append(row)
+    return result
 
-def query(db, sql, args=None):
-    statement = text(mysql_sql(db, sql))
-    if args and isinstance(args.get('codes'), list):
-        statement = statement.bindparams(bindparam('codes', expanding=True))
-    rows = [dict(r) for r in db.execute(statement, args or {}).mappings()]
-    if db.get_bind().dialect.name == 'mysql':
-        for row in rows:
-            for key, value in row.items():
-                if isinstance(value, (date, datetime)):
-                    row[key] = value.isoformat()
-                elif isinstance(value, Decimal) and value == value.to_integral_value() and key in ('total','shifts','empty','n'):
-                    row[key] = int(value)
-    return rows
+def lock_expression(db,s):
+    t=table(db,'at_time_record')
+    r=table(db,'at_work_readiness')
+    return or_(s.c.checkin_used_at.is_not(None),s.c.checkout_used_at.is_not(None),
+        select(literal(1)).where(t.c.emp_shift_code==s.c.emp_shift_code).exists(),
+        select(literal(1)).where(r.c.emp_shift_code==s.c.emp_shift_code).exists())
+
+def typed_values(t,data):
+    result={}
+    for key,value in data.items():
+        typ=t.c[key].type
+        if isinstance(value,str):
+            if isinstance(typ,DateTime): value=datetime.fromisoformat(value)
+            elif isinstance(typ,Date): value=date.fromisoformat(value)
+            elif isinstance(typ,Time): value=time.fromisoformat(value)
+        result[key]=value
+    return result
+
+def history_order(h):
+    return (func.length(h.c.emp_shift_log_code).desc(),h.c.emp_shift_log_code.desc())
+
+def json_object(value):
+    return json.loads(value) if isinstance(value,str) else (value or {})
 
 def scope(db, actor, mode, employee):
     if mode == 'team' and employee not in team_codes(db, actor):
         raise HTTPException(403, 'Employee outside your team')
 
 def read(db, code):
-    rows=query(db, f'SELECT s.*, {LOCK} AS `locked` FROM at_emp_shift s WHERE s.emp_shift_code=:code', {'code':code})
-    if not rows: raise HTTPException(404, 'Employee shift not found')
-    return rows[0]
+    t=table(db,'at_emp_shift')
+    found=rows(db,select(t,lock_expression(db,t).label(quoted_name('locked',True))).where(t.c.emp_shift_code==code))
+    if not found: raise HTTPException(404,'Employee shift not found')
+    return found[0]
 
 @router.get('/{mode}/employee-shifts')
 @authen.employee
 def list_shifts(mode:Mode, db:Session=Depends(get_db), actor:Employees=None):
     access(db,actor,mode)
-    rows=query(db, f'SELECT s.*, {LOCK} AS `locked` FROM at_emp_shift s ORDER BY s.work_date DESC,s.employee_code,s.emp_shift_code')
+    t=table(db,'at_emp_shift')
+    stmt=select(t,lock_expression(db,t).label(quoted_name('locked',True)))
     if mode=='team':
-        allowed=team_codes(db,actor); rows=[r for r in rows if r['employee_code'] in allowed]
-    return rows
+        stmt=stmt.where(t.c.employee_code.in_(team_codes(db,actor)))
+    return rows(db,stmt.order_by(t.c.work_date.desc(),t.c.employee_code,t.c.emp_shift_code))
 
 @router.get('/{mode}/employee-shift-calendar')
 @authen.employee
@@ -149,20 +161,23 @@ def get_shift(mode:Mode, code:str, db:Session=Depends(get_db), actor:Employees=N
 @authen.employee
 def history(mode:Mode, code:str, db:Session=Depends(get_db), actor:Employees=None):
     access(db,actor,mode)
-    rows=query(db,'SELECT employee_code FROM at_emp_shift WHERE emp_shift_code=:code',{'code':code})
-    if not rows:
-        rows=query(db,"SELECT json_extract(before_data,'$.employee_code') AS employee_code FROM at_emp_shift_log WHERE emp_shift_code=:code AND action='DELETED' ORDER BY CAST(substr(emp_shift_log_code,4) AS INTEGER) DESC LIMIT 1",{'code':code})
-    if not rows or not rows[0]['employee_code']: raise HTTPException(404,'Employee shift not found')
-    scope(db,actor,mode,rows[0]['employee_code'])
-    return query(db,'SELECT * FROM at_emp_shift_log WHERE emp_shift_code=:code ORDER BY changed_at DESC,CAST(substr(emp_shift_log_code,4) AS INTEGER) DESC',{'code':code})
+    t=table(db,'at_emp_shift')
+    h=table(db,'at_emp_shift_log')
+    owner=db.scalar(select(t.c.employee_code).where(t.c.emp_shift_code==code))
+    if not owner:
+        deleted=db.scalar(select(h.c.before_data).where(h.c.emp_shift_code==code,h.c.action=='DELETED').order_by(*history_order(h)).limit(1))
+        owner=json_object(deleted).get('employee_code')
+    if not owner: raise HTTPException(404,'Employee shift not found')
+    scope(db,actor,mode,owner)
+    return rows(db,select(h).where(h.c.emp_shift_code==code).order_by(h.c.changed_at.desc(),*history_order(h)))
 
 @router.get('/{mode}/employee-shift-deletions')
 @authen.employee
 def deleted_shifts(mode:Mode, employee_code:str, work_date:date, db:Session=Depends(get_db), actor:Employees=None):
     access(db,actor,mode);scope(db,actor,mode,employee_code)
-    return query(db,"""SELECT * FROM at_emp_shift_log WHERE action='DELETED'
-      AND json_extract(before_data,'$.employee_code')=:employee
-      AND json_extract(before_data,'$.work_date')=:day ORDER BY CAST(substr(emp_shift_log_code,4) AS INTEGER) DESC""",{'employee':employee_code,'day':work_date.isoformat()})
+    h=table(db,'at_emp_shift_log')
+    records=rows(db,select(h).where(h.c.action=='DELETED').order_by(*history_order(h)))
+    return [r for r in records if json_object(r['before_data']).get('employee_code')==employee_code and str(json_object(r['before_data']).get('work_date'))==work_date.isoformat()]
 
 class CustomShift(BaseModel):
     shift_name:str|None=Field(default=None,max_length=150)
@@ -260,7 +275,8 @@ def writer_lock(db):
     backend_writer_lock(db)
 
 def latest(db,code):
-    return db.execute(text(mysql_sql(db,"SELECT emp_shift_log_code FROM at_emp_shift_log WHERE emp_shift_code=:code AND action!='LEGACY_DAY_MIGRATED' ORDER BY changed_at DESC,CAST(substr(emp_shift_log_code,4) AS INTEGER) DESC LIMIT 1")),{'code':code}).scalar_one_or_none()
+    h=table(db,'at_emp_shift_log')
+    return db.scalar(select(h.c.emp_shift_log_code).where(h.c.emp_shift_code==code,h.c.action!='LEGACY_DAY_MIGRATED').order_by(h.c.changed_at.desc(),*history_order(h)).limit(1))
 
 def require_current_or_future(day):
     if isinstance(day, str):
@@ -270,7 +286,10 @@ def require_current_or_future(day):
 
 
 def guard_day_conflict(db, data, exclude_code=None):
-    others = query(db, "SELECT shift_type FROM at_emp_shift WHERE employee_code=:employee AND work_date=:day AND status='ACTIVE' AND (:exclude IS NULL OR emp_shift_code<>:exclude)", {'employee':data['employee_code'], 'day':data['work_date'], 'exclude':exclude_code})
+    t=table(db,'at_emp_shift')
+    stmt=select(t.c.shift_type).where(t.c.employee_code==data['employee_code'],t.c.work_date==date.fromisoformat(str(data['work_date'])),t.c.status=='ACTIVE')
+    if exclude_code is not None: stmt=stmt.where(t.c.emp_shift_code!=exclude_code)
+    others=rows(db,stmt)
     nonwork = {'OFF', 'HOLIDAY'}
     if any(r['shift_type'] in nonwork for r in others) or (data['shift_type'] in nonwork and others):
         raise HTTPException(409, 'Day off or holiday cannot coexist with other active shifts')
@@ -302,15 +321,11 @@ def guard_work_overlap(db, data, exclude_code=None):
         return result
     incoming = intervals(data)
     if not incoming: return
-    others = query(db, """SELECT emp_shift_code, shift_type, planned_start_at, planned_end_at,
-        overtime_mode, overtime_start_at, overtime_end_at FROM at_emp_shift
-        WHERE employee_code=:employee AND status='ACTIVE' AND shift_type IN ('WORK','OFF','HOLIDAY')
-        AND (:exclude IS NULL OR emp_shift_code<>:exclude)
-        AND (work_date BETWEEN date(:day,'-3 days') AND date(:day,'+3 days')
-          OR (julianday(planned_start_at)<julianday(:end) AND julianday(planned_end_at)>julianday(:start))
-          OR (overtime_mode='FIXED' AND julianday(overtime_start_at)<julianday(:end) AND julianday(overtime_end_at)>julianday(:start)))""",
-        {'employee': data['employee_code'], 'exclude': exclude_code, 'day': data['work_date'],
-         'start': min(a for a,b in incoming).isoformat(sep=' '), 'end': max(b for a,b in incoming).isoformat(sep=' ')})
+    t=table(db,'at_emp_shift')
+    # Compare actual timestamps in Python to avoid dialect-specific date functions.
+    stmt=select(t).where(t.c.employee_code==data['employee_code'],t.c.status=='ACTIVE',t.c.shift_type.in_(['WORK','OFF','HOLIDAY']))
+    if exclude_code is not None: stmt=stmt.where(t.c.emp_shift_code!=exclude_code)
+    others=rows(db,stmt)
     for other in others:
         if any(a < d and c < b for a,b in incoming for c,d in intervals(other)):
             raise HTTPException(409, f"Shift time overlaps existing shift {other['emp_shift_code']}")
@@ -390,9 +405,10 @@ def build(db,p):
         data=custom_values(p)
     else:
         if not p.shift_template_code: raise HTTPException(422,'Select template or enter shift details')
-        rows=query(db,"SELECT * FROM at_shift_template WHERE shift_template_code=:code AND is_active=1 AND mark_flag=0 AND effective_from<=:day AND (effective_to IS NULL OR effective_to>=:day)",{'code':p.shift_template_code,'day':p.work_date.isoformat()})
-        if not rows: raise HTTPException(422,'Shift template unavailable for date')
-        t=rows[0]; day=p.work_date
+        template=table(db,'at_shift_template')
+        found=rows(db,select(template).where(template.c.shift_template_code==p.shift_template_code,template.c.is_active==1,template.c.mark_flag==0,template.c.effective_from<=p.work_date,or_(template.c.effective_to.is_(None),template.c.effective_to>=p.work_date)))
+        if not found: raise HTTPException(422,'Shift template unavailable for date')
+        t=found[0]; day=p.work_date
         start=datetime.combine(day,time.fromisoformat(t['start_time'])); end=datetime.combine(day,time.fromisoformat(t['end_time']))+timedelta(days=int(t['crosses_midnight']))
         if p.planned_start_time is not None or p.planned_end_time is not None:
             start=datetime.combine(day,p.planned_start_time or time.fromisoformat(t['start_time']))
@@ -479,7 +495,8 @@ def build(db,p):
         if data['shift_type']=='WORK' and kind_type is not None and ((kind_type=='SPECIFIED') != (site_id is not None)):
             raise HTTPException(422,'Invalid location type and ID')
         if site_id is not None:
-            result=query(db,'SELECT * FROM at_site_location WHERE location_id=:id AND is_active=1',{'id':site_id})
+            site_table=table(db,'at_site_location')
+            result=rows(db,select(site_table).where(site_table.c.location_id==site_id,site_table.c.is_active==1))
             if not result:raise HTTPException(422,'Location is not active')
             site=result[0]
         data.update({kind+'_location_type':('SPECIFIED' if site else 'UNSPECIFIED') if data['shift_type']=='WORK' else None,kind+'_location_id':site_id,kind+'_location_name':site['location_name'] if site else None})
@@ -489,7 +506,12 @@ def build(db,p):
 def log(db,actor,code,action,before,after,reason,locations=None,template=None):
     n=next_number(db,'esl')
     snapshot={'emp_shift':after,'location_rules_snapshot':locations or {},'shift_template_code':template}
-    db.execute(text('INSERT INTO at_emp_shift_log(emp_shift_log_code,emp_shift_code,action,before_data,after_data,change_reason,changed_by) VALUES (:log,:code,:action,:before,:after,:reason,:actor)'),dict(log=f'esl{n:06d}',code=code,action=action,before=json.dumps(before,ensure_ascii=False,default=str) if before else None,after=json.dumps(snapshot,ensure_ascii=False,default=str) if after is not None else None,reason=reason,actor=actor.employee_code))
+    h=table(db,'at_emp_shift_log')
+    def payload(value,column):
+        if value is None: return None
+        serialized=json.dumps(value,ensure_ascii=False,default=str)
+        return json.loads(serialized) if isinstance(h.c[column].type,JSON) else serialized
+    db.execute(insert(h).values(emp_shift_log_code=f'esl{n:06d}',emp_shift_code=code,action=action,before_data=payload(before,'before_data'),after_data=payload(snapshot if after is not None else None,'after_data'),change_reason=reason,changed_by=actor.employee_code))
 
 def schedule_intervals(data):
     if data['shift_type'] not in {'WORK','OFF','HOLIDAY'} or not data['planned_start_at']: return []
@@ -543,17 +565,10 @@ def existing_employee_schedule(mode:Mode,p:ScheduleExistingQuery,db:Session=Depe
         allowed=team_codes(db,actor)
         if any(code not in allowed for code in codes):
             raise HTTPException(403,'Employee outside your team')
-    args={'start':p.start_date.isoformat(),'end':p.end_date.isoformat(),'codes':codes}
-    rows=query(db,f'''SELECT s.emp_shift_code,s.employee_code,s.work_date,s.shift_name,s.shift_type,s.remark,
-        s.planned_start_at,s.planned_end_at,s.status,
-        s.break_minutes,s.break_start_at,s.break_end_at,s.overtime_mode,s.overtime_start_at,s.overtime_end_at,
-        s.checkin_open_at,s.checkin_close_at,s.checkout_open_at,s.checkout_close_at,
-        s.checkin_location_name,s.checkout_location_name,s.grace_in_minutes,s.grace_out_minutes,
-        {LOCK} AS `locked`
-        FROM at_emp_shift s WHERE s.employee_code IN :codes
-        AND s.work_date BETWEEN :start AND :end
-        ORDER BY s.work_date,s.employee_code,s.planned_start_at,s.emp_shift_code''',args)
-    return {'rows':rows,'count':len(rows)}
+    t=table(db,'at_emp_shift')
+    keys='emp_shift_code employee_code work_date shift_name shift_type remark planned_start_at planned_end_at status break_minutes break_start_at break_end_at overtime_mode overtime_start_at overtime_end_at checkin_open_at checkin_close_at checkout_open_at checkout_close_at checkin_location_name checkout_location_name grace_in_minutes grace_out_minutes'.split()
+    found=rows(db,select(*(t.c[k] for k in keys),lock_expression(db,t).label(quoted_name('locked',True))).where(t.c.employee_code.in_(codes),t.c.work_date.between(p.start_date,p.end_date)).order_by(t.c.work_date,t.c.employee_code,t.c.planned_start_at,t.c.emp_shift_code))
+    return {'rows':found,'count':len(found)}
 
 def schedule_plan(db,p,codes,days,shared,overrides):
     planned=[];conflicts=[];prior_intervals={code:[] for code in codes};prior_kinds={}
@@ -622,10 +637,12 @@ def persist_new_shift(db,actor,p,*,commit=True):
     if not legacy_sqlite(db):
         n=next_number(db,key)
     else:
-        n=db.execute(text('SELECT COALESCE((SELECT last_no FROM at_schedule_code_sequence WHERE sequence_key=:key),0)+1'),{'key':key}).scalar_one()
+        seq=table(db,'at_schedule_code_sequence')
+        n=(db.scalar(select(seq.c.last_no).where(seq.c.sequence_key==key)) or 0)+1
     code=f'{key}-{n}'
     data.update(emp_shift_code=code,created_by=actor.employee_code)
-    db.execute(text('INSERT INTO at_emp_shift('+','.join(data)+') VALUES ('+','.join(':'+k for k in data)+')'),data)
+    t=table(db,'at_emp_shift')
+    db.execute(insert(t).values(**typed_values(t,data)))
     after=read(db,code);log(db,actor,code,'CREATED',None,after,p.reason,locations,p.shift_template_code)
     if commit: db.commit()
     return after
@@ -658,7 +675,8 @@ def edit_shift(mode:Mode,code:str,p:ShiftInput,db:Session=Depends(get_db),actor:
         if key not in p.model_fields_set and getattr(p,kind+'_location_type',None)=='GROUP_ASSIGNMENT':
             p=p.model_copy(update={key:before.get(key)})
     data,locations=build(db,p);guard_day_conflict(db,data,code);guard_work_overlap(db,data,code);data.pop('employee_code');data.pop('work_date');data.update(updated_by=actor.employee_code)
-    db.execute(text('UPDATE at_emp_shift SET '+','.join(k+'=:'+k for k in data)+',updated_at=CURRENT_TIMESTAMP WHERE emp_shift_code=:code'),{**data,'code':code})
+    t=table(db,'at_emp_shift')
+    db.execute(update(t).where(t.c.emp_shift_code==code).values(**typed_values(t,data),updated_at=func.current_timestamp()))
     after=read(db,code);log(db,actor,code,'UPDATED',before,after,p.reason,locations,p.shift_template_code);db.commit();return after
 
 @router.post('/{mode}/employee-shifts/{code}/delete')
@@ -672,7 +690,8 @@ def delete_shift(mode:Mode,code:str,p:CancelInput,db:Session=Depends(get_db),act
     if not p.reason.strip(): raise HTTPException(422,'Deletion reason required')
     try:
         log(db,actor,code,'DELETED',before,None,p.reason.strip())
-        db.execute(text('DELETE FROM at_emp_shift WHERE emp_shift_code=:code'),{'code':code})
+        t=table(db,'at_emp_shift')
+        db.execute(delete(t).where(t.c.emp_shift_code==code))
         db.commit()
     except Exception:
         db.rollback();raise
