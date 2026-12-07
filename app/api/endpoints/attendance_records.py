@@ -230,7 +230,7 @@ def get_attendance_context(
                 item['assignment_status']='NORMAL'
                 item['group_names']=group_names_by_site.get(site.location_id, [])
                 if selected_group:
-                    selected_name=db.execute(group_sql('SELECT group_name FROM at_user_group WHERE group_code=:code AND employee_code=:employee AND is_active=1 AND is_deleted=0'),{'code':selected_group,'employee':actor.employee_code}).scalar()
+                    selected_name=db.execute(group_text('SELECT group_name FROM at_user_group WHERE group_code=:code AND employee_code=:employee AND is_active=1 AND is_deleted=0'),{'code':selected_group,'employee':actor.employee_code}).scalar()
                     if selected_name: item['group_names']=[selected_name]
                 if action not in item['allowed_actions']: item['allowed_actions'].append(action)
             continue
