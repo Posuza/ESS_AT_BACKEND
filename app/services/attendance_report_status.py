@@ -30,6 +30,7 @@ def attendance_flags(
     checkout: str | None,
     work_mode: str | None = None,
     now: datetime | None = None,
+    recording_closes_at: datetime | None = None,
 ) -> tuple[list[str], int, int]:
     """Classify punches against shift hours, independently of allowed punch windows."""
     flags: list[str] = ["WFH"] if work_mode == "WFH" else []
@@ -60,14 +61,17 @@ def attendance_flags(
     current = now or datetime.now(ZoneInfo("Asia/Bangkok")).replace(tzinfo=None)
     if current.tzinfo is not None:
         current = current.astimezone(ZoneInfo("Asia/Bangkok")).replace(tzinfo=None)
+    cutoff = recording_closes_at or (datetime.combine(end.date() + timedelta(days=1), time.min) - timedelta(microseconds=1))
     if not checkin and checkout:
         flags.append("MISSING_CHECKIN")
-    elif checkin and not checkout and current > end:
+    elif checkin and not checkout and current > cutoff:
         flags.append("MISSING_CHECKOUT")
-    elif not checkin and not checkout and current > end:
+    elif not checkin and not checkout and current > cutoff:
         flags.append("MISSING_PUNCH")
     elif not checkin and not checkout:
         flags.append("UPCOMING")
     elif checkin and checkout and not late_minutes and not early_minutes:
         flags.append("ON_TIME")
     return flags, late_minutes, early_minutes
+
+# ESS_ATTENDANCE_RECORDING_V5

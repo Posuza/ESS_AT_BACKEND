@@ -14,6 +14,7 @@ from app.models.positions import Position
 from app.models.site_location import SiteLocation
 from app.models.time_record import TimeRecord
 from app.services.attendance_report_status import attendance_flags
+from app.services.attendance_window import recording_cutoff
 from app.services.attendance_overtime import calculate_overtime_minutes
 
 
@@ -87,6 +88,7 @@ def employee_shift_attendance_report(db: Session, employee: Employees, from_date
             checkin=record.checkin if record else None,
             checkout=record.checkout if record else None,
             work_mode=work_mode,
+            recording_closes_at=recording_cutoff(end, _stamp(shift.get("checkin_close_at")), _stamp(shift.get("checkout_close_at"))) if shift and end and day_type == "WORK" else None,
         ) if day_type == "WORK" or record else ([], 0, 0)
         if record:
             status = "MISSING_CHECKIN" if not record.checkin else "OPEN" if not record.checkout else "RECORDED"
@@ -161,3 +163,5 @@ def employee_shift_attendance_report(db: Session, employee: Employees, from_date
 # ESS_LOCATION_OT_V2
 
 # ESS_HR_FULL_PAGE_PLAN_V1
+
+# ESS_ATTENDANCE_RECORDING_V5

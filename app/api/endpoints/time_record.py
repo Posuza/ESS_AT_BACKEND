@@ -30,6 +30,7 @@ from app.schemas.time_record import (
 from app.services.time_record import TimeRecordService
 from app.services.attendance_schedule import resolve_attendance_plan
 from app.services.attendance_window import build_attendance_window, build_plan_window
+from app.services.attendance_window import build_recording_window
 from app.services.session_attendance import selected_plan, punch_plan
 from app.services.work_readiness import is_ready_for_work_date
 from app.models.shift import Shift
@@ -126,7 +127,7 @@ def get_attendance_eligibility(
             reasons[kind] = "ไม่มีตารางงานหรือกะงานที่อนุญาตสำหรับวันนี้"
             continue
         try:
-            window = build_plan_window(db, plan)
+            window = build_recording_window(db, plan)
         except HTTPException as error:
             reasons[kind] = str(error.detail)
             continue
@@ -492,3 +493,5 @@ def update_time_record(
             db, decision, current_employee, record.work_date, resource_id, error,
         )
         raise
+
+# ESS_ATTENDANCE_RECORDING_V5

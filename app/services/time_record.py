@@ -53,6 +53,7 @@ from app.services.image_storage import (
     ImageStorageService,
 )
 from app.services.attendance_window import build_attendance_window, resolve_punch_time, build_plan_window
+from app.services.attendance_window import build_recording_window, build_shift_recording_window
 from app.services.session_attendance import punch_plan, now_local
 from app.services.attendance_schedule import AttendancePlan, resolve_attendance_plan
 
@@ -68,7 +69,7 @@ class TimeRecordService:
         plan: AttendancePlan | None = None,
     ) -> None:
         if plan is not None and plan.schedule_session_id is not None:
-            window = build_plan_window(db, plan)
+            window = build_recording_window(db, plan)
             opened, closed = (window.checkin_open, window.checkin_close) if kind == "checkin" else (window.checkout_open, window.checkout_close)
             if not opened <= now_local() <= closed:
                 raise HTTPException(403, detail=f"{kind} is outside the current published window")
@@ -83,7 +84,7 @@ class TimeRecordService:
             or (shift.effective_to is not None and shift.effective_to < work_date)
         ):
             raise HTTPException(status_code=403, detail="No active assigned shift for work date")
-        window = build_attendance_window(shift, work_date)
+        window = build_shift_recording_window(shift, work_date)
         opened, closed = (
             (window.checkin_open, window.checkin_close)
             if kind == "checkin"
@@ -1077,7 +1078,7 @@ class TimeRecordService:
         create_data["checkin_lng"] = payload.current_longitude
 
         if assignment_id is None and plan.schedule_session_id is not None:
-            window = build_plan_window(db, plan)
+            window = build_recording_window(db, plan)
             punch = resolve_punch_time(checkin_at, payload.work_date, window.checkin_open, window.checkin_close, TimeRecordService._is_datetime_value(payload.checkin))
             if punch is None: raise HTTPException(400, detail="Invalid session check-in time")
             server_punch = now_local()
@@ -1574,3 +1575,5 @@ class TimeRecordService:
 # ESS_LOCATION_ACTIONS_V1
 
 # ESS_NAMED_SHIFT_GROUP_V1
+
+# ESS_ATTENDANCE_RECORDING_V5

@@ -75,3 +75,24 @@ def build_plan_window(db, plan):
     if not shift or not shift.is_active or shift.mark_flag or shift.effective_from>plan.work_date or (shift.effective_to and shift.effective_to<plan.work_date):
         raise HTTPException(403,'No active assigned shift for work date')
     return build_attendance_window(shift,plan.work_date)
+
+# ESS_ATTENDANCE_RECORDING_V5
+
+def recording_cutoff(end, *configured_closes):
+    """Bangkok-naive timestamps. Never shorten an explicitly configured close."""
+    midnight = datetime.combine(end.date() + timedelta(days=1), datetime.min.time())
+    return max(midnight - timedelta(microseconds=1), *(x for x in configured_closes if x is not None)) if any(x is not None for x in configured_closes) else midnight - timedelta(microseconds=1)
+
+
+def expand_recording_window(normal):
+    cutoff = recording_cutoff(normal.end, normal.checkin_close, normal.checkout_close)
+    return AttendanceWindow(normal.start, normal.end, normal.checkin_open, cutoff,
+                            min(normal.checkin_open, normal.checkout_open), cutoff)
+
+
+def build_recording_window(db, plan):
+    return expand_recording_window(build_plan_window(db, plan))
+
+
+def build_shift_recording_window(shift, work_date):
+    return expand_recording_window(build_attendance_window(shift, work_date))

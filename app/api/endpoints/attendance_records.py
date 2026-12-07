@@ -30,6 +30,7 @@ from app.services.attendance_overtime import calculate_overtime_minutes
 from app.services.attendance_report_status import attendance_flags
 from app.services.attendance_schedule import resolve_attendance_plan, published_plans
 from app.services.attendance_window import build_attendance_window, build_plan_window
+from app.services.attendance_window import build_recording_window, build_shift_recording_window
 from app.services.session_attendance import selected_plan
 from app.services.time_record import TimeRecordService
 from app.api.dependencies.authorization.management_scope import can_manage_employee, resolve_management_scope, visible_management_employee_codes
@@ -84,7 +85,7 @@ def get_my_sessions(db: Session = Depends(get_db), actor: Employees = None) -> l
     for day in (now.date()-timedelta(days=1), now.date()):
         for plan in published_plans(db, actor.employee_code, day):
             if plan.day_type != "WORK": continue
-            window = build_plan_window(db, plan)
+            window = build_recording_window(db, plan)
             if day != now.date() and window.checkout_close < now: continue
             result.append({"emp_shift_code":plan.schedule_session_id,"emp_shift_log_code":plan.snapshot["emp_shift_log_code"],"session_id":plan.schedule_session_id,"day_code":plan.snapshot.get("day_code"),"day_item_code":plan.snapshot.get("day_item_code"),"day_item_version":plan.snapshot.get("session_version"),"work_date":day.isoformat(),"shift_name":plan.snapshot["shift_name"],"schedule_name":plan.snapshot["schedule_name"],"planned_start_at":window.start.isoformat(),"planned_end_at":window.end.isoformat()})
     return result
@@ -196,7 +197,8 @@ def get_attendance_context(
     if plan.shift_id is not None:
         shift = None if plan.snapshot else db.get(Shift, plan.shift_id)
         if shift is not None or plan.snapshot:
-            window = build_plan_window(db, plan) if plan.snapshot else build_attendance_window(shift, selected_date)
+            window = build_recording_window(db, plan) if plan.snapshot else build_shift_recording_window(shift, selected_date)
+            normal_window = build_plan_window(db, plan) if plan.snapshot else build_attendance_window(shift, selected_date)
             rules = (plan.snapshot or {}).get("shift_rules_snapshot") or {}
             response.update({
                 "shift_name": plan.snapshot["shift_name"] if plan.snapshot else shift.shift_name,
@@ -206,6 +208,9 @@ def get_attendance_context(
                 "grace_out_minutes": rules.get("grace_out_minutes", 0) if plan.snapshot else shift.grace_out_minutes or 0,
                 "checkin_open": window.checkin_open.isoformat(),
                 "checkin_close": window.checkin_close.isoformat(),
+                "normal_checkin_close": normal_window.checkin_close.isoformat(),
+                "normal_checkout_open": normal_window.checkout_open.isoformat(),
+                "normal_checkout_close": normal_window.checkout_close.isoformat(),
                 "checkout_open": window.checkout_open.isoformat(),
                 "checkout_close": window.checkout_close.isoformat(),
             })
@@ -623,3 +628,5 @@ def get_personal_attendance_record_detail(
 # ESS_INNOVATION_SELECTION_V1
 
 # ESS_NAMED_SHIFT_GROUP_V1
+
+# ESS_ATTENDANCE_RECORDING_V5

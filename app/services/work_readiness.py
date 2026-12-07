@@ -13,6 +13,7 @@ from app.models.time_record import TimeRecord
 from app.models.work_readiness import WorkReadiness
 from app.services.attendance_schedule import AttendancePlan, resolve_attendance_plan
 from app.services.attendance_window import build_attendance_window, build_plan_window
+from app.services.attendance_window import build_recording_window
 from app.services.session_attendance import selected_plan
 
 BANGKOK = ZoneInfo("Asia/Bangkok")
@@ -40,10 +41,10 @@ def _active_night_plan(db: Session, employee_code: str, now: datetime) -> Attend
         if plan.day_type != "WORK" or plan.shift_id is None:
             continue
         try:
-            window = build_plan_window(db, plan)
+            window = build_recording_window(db, plan)
         except HTTPException:
             continue
-        if window.start <= now < window.end and window.end.date() > prior_date:
+        if window.start <= now <= window.checkout_close and window.end.date() > prior_date:
             return plan
     return None
 
@@ -77,12 +78,12 @@ def _window_permissions(db, plan, current):
     if not plan or plan.day_type != "WORK" or plan.shift_id is None:
         return result
     try:
-        window = build_plan_window(db, plan)
+        window = build_recording_window(db, plan)
     except HTTPException:
         return result
     result["checkin_window_open"] = window.checkin_open <= current <= window.checkin_close
     result["checkout_window_open"] = window.checkout_open <= current <= window.checkout_close
-    result["readiness_window_open"] = result["checkin_window_open"] and current < window.end
+    result["readiness_window_open"] = result["checkin_window_open"]
     return result
 
 
@@ -146,7 +147,7 @@ def set_readiness(
 
     if plan is None or plan.day_type != "WORK" or plan.shift_id is None:
         raise HTTPException(status_code=409, detail="วันนี้ไม่มีตารางกะทำงานสำหรับยืนยันความพร้อม")
-    window = build_plan_window(db, plan)
+    window = build_recording_window(db, plan)
     if not _window_permissions(db, plan, current)["readiness_window_open"]:
         raise HTTPException(status_code=403, detail=f"แจ้งความพร้อมได้เฉพาะช่วง {window.checkin_open:%d/%m %H:%M} – {window.checkin_close:%d/%m %H:%M} น.")
 
@@ -178,3 +179,5 @@ def mark_ready(db: Session, employee_code: str, *, now: datetime | None = None) 
     return set_readiness(db, employee_code, status="READY", now=now)
 
 # ESS_ATTENDANCE_WINDOW_CONTROLS_V1
+
+# ESS_ATTENDANCE_RECORDING_V5

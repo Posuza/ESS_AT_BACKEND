@@ -7,6 +7,7 @@ from app.models.time_record import TimeRecord
 from .attendance_schedule import published_plans, resolve_attendance_plan
 from .code_lookup import resolve_day_item
 from app.services.attendance_window import build_plan_window
+from app.services.attendance_window import build_recording_window
 
 
 def now_local():
@@ -26,14 +27,16 @@ def selected_plan(db, employee, day=None, session_id=None, now=None):
     candidates=[]
     for p in plans:
         if p.day_type!='WORK': continue
-        w=build_plan_window(db,p)
+        w=build_recording_window(db,p)
         record=db.scalar(select(TimeRecord).where(TimeRecord.schedule_session_id==p.schedule_session_id))
         # Prefer an eligible unstarted session; then an active checkout; then upcoming shift.
-        rank= (0 if not record and w.checkin_open<=now<=w.checkin_close else
+        normal=build_plan_window(db,p)
+        rank= (0 if not record and normal.checkin_open<=now<=normal.checkin_close else
                1 if record and not record.is_void and record.checkin and not record.checkout and w.checkout_open<=now<=w.checkout_close else
-               2 if not record and now<w.checkin_open else
-               3 if w.start<=now<=w.end else 4)
-        if day is None and p.work_date!=now.date() and rank not in (0,1,3): continue
+               2 if not record and w.checkin_open<=now<=w.checkin_close else
+               3 if not record and now<w.checkin_open else
+               4 if w.start<=now<=w.end else 5)
+        if day is None and p.work_date!=now.date() and rank not in (0,1,2,4): continue
         candidates.append((rank,abs((w.start-now).total_seconds()),p.schedule_session_id,p))
     if candidates: return min(candidates,key=lambda x:x[:3])[3]
     target=day or now.date()
@@ -62,3 +65,5 @@ def record_plan(db, record):
     if published_plans(db,record.employee_code,record.work_date):
         raise HTTPException(409,'Legacy record needs reviewed session reconciliation before checkout')
     return resolve_attendance_plan(db,record.employee_code,record.work_date)
+
+# ESS_ATTENDANCE_RECORDING_V5

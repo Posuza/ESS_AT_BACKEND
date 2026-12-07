@@ -15,6 +15,7 @@ from app.models.time_record import TimeRecord
 from app.schemas.time_record import TimeRecordCheckOut
 from app.services.attendance_schedule import resolve_attendance_plan
 from app.services.attendance_window import build_attendance_window, resolve_punch_time, build_plan_window
+from app.services.attendance_window import build_recording_window
 from app.services.session_attendance import record_plan
 from app.services.image_storage import ImageStorageError, ImageStorageService
 from app.services.time_record import TimeRecordService
@@ -62,7 +63,7 @@ class TimeCheckoutService:
         )
         if record.schedule_session_id is None:
             TimeRecordService._validate_checkout_after_checkin(record, payload.checkout)
-        window = build_plan_window(db, plan)
+        window = build_recording_window(db, plan)
         server_now = datetime.now(ZoneInfo("Asia/Bangkok")).replace(tzinfo=None)
         if not window.checkout_open <= server_now <= window.checkout_close:
             raise HTTPException(status_code=403, detail="Checkout is outside the current shift window")
@@ -165,3 +166,5 @@ class TimeCheckoutService:
 # ESS_LOCATION_ACTIONS_V1
 
 # ESS_NAMED_SHIFT_GROUP_V1
+
+# ESS_ATTENDANCE_RECORDING_V5
