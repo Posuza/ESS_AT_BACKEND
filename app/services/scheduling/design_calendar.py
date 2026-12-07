@@ -19,7 +19,8 @@ def resolve_design_rows(settings, rules, dates, assignment_start):
     output = []
     for day in dates:
         selected = []
-        if schedule_period_allows(schedule, day, assignment_start):
+        eligible = schedule_period_allows(schedule, day, assignment_start)
+        if eligible:
             selected = lookup.get(('DATE', day.isoformat(), None, None), [])
             if not selected and schedule.period_type == 'MONTH':
                 selected = lookup.get(('CYCLE_DAY', None, (day.day - 1) // 7 + 1, day.isoweekday()), [])
@@ -30,6 +31,12 @@ def resolve_design_rows(settings, rules, dates, assignment_start):
                     selected = lookup.get(('CYCLE_DAY', None, week, day.isoweekday()), [])
             if not selected:
                 selected = lookup.get(('WEEKDAY', None, None, day.isoweekday()), [])
+        # Recurrence gaps inside a repeating template's validity window are rest days.
+        # Missing rules on eligible days remain unconfigured; dates outside validity stay blank.
+        anchor = schedule.period_start or assignment_start
+        if (not eligible and schedule.repeat_enabled and day >= anchor
+                and (schedule.period_end is None or day <= schedule.period_end)):
+            selected = [{'day_type': 'OFF'}]
         for sequence, rule in enumerate(selected or [{}], 1):
             item = {k: rule.get(k) for k in ('day_type','shift_code','work_mode','reason','planned_start_time','planned_end_time')}
             item['shift_code'] = rule.get('shift_template_code') or rule.get('shift_code')
