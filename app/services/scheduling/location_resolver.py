@@ -1,6 +1,7 @@
 """Read-only location resolution for a specific employee and work date."""
 from datetime import date
-from sqlalchemy import select, Table, MetaData
+from sqlalchemy import select
+from app.core.table_registry import get_table
 
 
 def resolve_location(db, *, employee_code, work_date, shift_type, location_type,
@@ -19,7 +20,7 @@ def resolve_location(db, *, employee_code, work_date, shift_type, location_type,
     if kind == 'UNSPECIFIED':
         return result('UNRESTRICTED')
     if kind == 'SPECIFIED':
-        t=Table('at_site_location',MetaData(),autoload_with=db.connection())
+        t=get_table(db,'at_site_location')
         rows=db.execute(select(t.c.location_id,t.c.location_name).where(t.c.location_id==location_id,t.c.is_active==1)).mappings().all()
     elif kind in ('GROUP_ASSIGNMENT', 'MULTI_GROUP_ASSIGNMENT'):
         from app.services.attendance_group_gate import policy_group_sites
