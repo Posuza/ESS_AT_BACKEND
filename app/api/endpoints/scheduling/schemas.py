@@ -26,7 +26,7 @@ class Locations(BaseModel):
     def location_pair(self):
         for p in ('checkin','checkout'):
             t=getattr(self,p+'_location_type');i=getattr(self,p+'_location_id')
-            if (t=='REGISTERED')!=(i is not None): raise ValueError('Registered locations need a site; inherited/unregistered locations cannot have a site ID')
+            if (t=='SPECIFIED')!=(i is not None): raise ValueError('Registered locations need a site; inherited/unregistered locations cannot have a site ID')
         return self
 
 
@@ -42,6 +42,7 @@ class DayInput(Locations):
     @model_validator(mode='after')
     def work(self):
         if self.day_type == 'WORK' and self.work_mode is None: raise ValueError('A workday needs a work mode')
+        if self.day_type != 'WORK' and self.shift_code is not None: raise ValueError('Operational off/holiday shift references require employee schedule integration')
         design_rules.ScheduleItemInput(match_type='DATE',specific_date=self.work_date,day_type=self.day_type,shift_code=self.shift_code,work_mode=self.work_mode,planned_start_time=self.planned_start_time,planned_end_time=self.planned_end_time,reason=self.reason)
         if self.day_type!='WORK' and (self.checkin_location_type or self.checkout_location_type): raise ValueError('Off days cannot specify locations')
         return self

@@ -64,7 +64,7 @@ class TimeRecordBase(BaseModel):
 
 
 class TimeRecordCheckIn(TimeRecordBase):
-    schedule_session_id: Annotated[str, Field(pattern=r"^D[A-Za-z0-9]+[0-9]{8}-[1-9][0-9]*$")] | None = Field(default=None, validation_alias=AliasChoices("day_item_code", "schedule_session_id"))
+    schedule_session_id: Annotated[str, Field(pattern=r"^D[A-Za-z0-9]+[0-9]{8}-[1-9][0-9]*$")] | None = Field(default=None, validation_alias=AliasChoices("emp_shift_code", "day_item_code", "schedule_session_id"))
     # ใช้เฉพาะกรณีมาจากตารางงานสายตรวจ
     # ถ้าเป็นลงเวลาเข้า-ออกงานปกติ ไม่ต้องส่ง shift_id
     shift_id: str | None = Field(default=None, pattern=r"^sh[0-9]{6,}$")
@@ -185,6 +185,8 @@ class TimeRecordResponse(TimeRecordBase):
 
     time_record_id: str
     time_record_code: str
+    emp_shift_code: str | None = None
+    emp_shift_log_code: str | None = None
     day_item_code: str | None = None
     day_item_version: int | None = None
     shift_code: str | None = None

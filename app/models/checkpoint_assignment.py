@@ -7,13 +7,14 @@ from sqlalchemy import (
     Date,
     DateTime,
     Enum,
+    literal,
     Index,
     Integer,
     String,
     UniqueConstraint,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column, synonym
+from sqlalchemy.orm import Mapped, mapped_column, synonym, column_property
 
 from app.core.constants import DBConstants
 from app.core.orm import Base
@@ -25,7 +26,7 @@ class CheckpointAssignment(Base):
     __table_args__ = (
         UniqueConstraint(
             "work_date",
-            "schedule_item_code",
+            "emp_shift_code",
             "parent_assignment_key",
             "active_unique_key",
             name="uq_cp_assign_work_item_parent",
@@ -48,8 +49,9 @@ class CheckpointAssignment(Base):
         nullable=False,
     )
 
-    schedule_item_code: Mapped[str] = mapped_column(String(80), nullable=False)
-    schedule_item_id = synonym("schedule_item_code")
+    emp_shift_code: Mapped[str] = mapped_column(String(80), nullable=False)
+    schedule_item_code = synonym("emp_shift_code")
+    schedule_item_id = synonym("emp_shift_code")
 
     # ============================================================
     # Schedule Rule Engine
@@ -57,34 +59,19 @@ class CheckpointAssignment(Base):
     # คอลัมน์ชุดนี้ถูกสร้างและจัดการโดยระบบ Schedule Rule ของทีม
     # ESS ใช้สำหรับอ่านที่มาของ Assignment และระบุรอบตรวจ
 
-    schedule_rule_set_id: Mapped[int | None] = mapped_column(
-        Integer,
-        nullable=True,
-    )
+    schedule_rule_set_id = column_property(literal(None))
 
-    schedule_rule_id: Mapped[int | None] = mapped_column(
-        Integer,
-        nullable=True,
-    )
+    schedule_rule_id = column_property(literal(None))
 
     # ใช้ระบุรอบตรวจที่ Assignment ถูกสร้างขึ้นมา
     # Assignment หลายวันในรอบเดียวกันสามารถมี schedule_rule_run_id เดียวกัน
-    schedule_rule_run_id: Mapped[int | None] = mapped_column(
-        Integer,
-        nullable=True,
-    )
+    schedule_rule_run_id = column_property(literal(None))
 
     # Run ที่ Rule Engine ใช้สำหรับปิด Assignment
     # ESS ใช้อ่านข้อมูลเท่านั้น
-    schedule_rule_closed_run_id: Mapped[int | None] = mapped_column(
-        Integer,
-        nullable=True,
-    )
+    schedule_rule_closed_run_id = column_property(literal(None))
 
-    schedule_rule_source: Mapped[str | None] = mapped_column(
-        String(30),
-        nullable=True,
-    )
+    schedule_rule_source = column_property(literal(None))
 
     # ใช้เชื่อมงานสายตรวจกับหลักฐานการลงเวลาใน time_record
     # งานที่ยังไม่ได้เช็คอิน หรือเป็นงานที่ไม่ได้ผูก time_record จะเป็น NULL

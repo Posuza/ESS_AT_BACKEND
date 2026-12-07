@@ -243,6 +243,7 @@ def _outside_plan_rows(
         .outerjoin(Divisions, Divisions.division_id == Employees.division_id)
         .outerjoin(Department, Department.department_id == Employees.department_id)
         .where(
+            TimeRecord.is_void == 0,
             TimeRecord.work_date.between(report_start, report_end),
             or_(TimeRecord.checkin.is_not(None), TimeRecord.checkout.is_not(None)),
             ~matching_assignment,
@@ -394,7 +395,7 @@ def get_filter_options(db: Session) -> PatrolReportFilterOptionsResponse:
     ).join(
         Route,
         and_(Route.route_id == RouteSiteLocation.routes_id, Route.division_id == Employees.division_id),
-    ).where(~select(CheckpointAssignment.assignment_id).where(
+    ).where(TimeRecord.is_void == 0, ~select(CheckpointAssignment.assignment_id).where(
         CheckpointAssignment.time_record_id == TimeRecord.time_record_id,
     ).exists())
     planned_employee_ids = select(CheckpointAssignment.started_by).where(

@@ -25,7 +25,12 @@ from .scheduling.shift_template import router as shift_template_router
 from .site_location import router as site_location_router
 from .time_record import router as time_record_router
 
+from .hr_attendance_corrections import router as hr_attendance_corrections_router
+
+from .user_location_assignments import router as user_location_assignments_router
 api_router = APIRouter()
+api_router.include_router(user_location_assignments_router)
+api_router.include_router(hr_attendance_corrections_router)
 
 api_router.include_router(auth_router)
 api_router.include_router(admin_auth_router)

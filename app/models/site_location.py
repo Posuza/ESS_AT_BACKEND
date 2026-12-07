@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
-import re
 
 from sqlalchemy import Boolean, DateTime, Index, Integer, String, cast, text
 from sqlalchemy.dialects.mysql import DECIMAL, SMALLINT
@@ -64,35 +63,6 @@ class SiteLocation(Base):
         String(DBConstants.LOCATION_DETAIL_LENGTH),
         nullable=True,
     )
-
-    radius_status_value: Mapped[str] = mapped_column(
-        "radius_status",
-        String(DBConstants.LOCATION_DETAIL_LENGTH),
-        nullable=False,
-        default=DBConstants.DEFAULT_RADIUS_STATUS_VALUE,
-        server_default=text("'#16a34a-Green'"),
-    )
-
-    @property
-    def radius_status(self) -> str:
-        value = self.radius_status_value or DBConstants.DEFAULT_RADIUS_STATUS_VALUE
-        match = re.fullmatch(r"#[0-9a-fA-F]{6}-(.+)", value)
-        return match.group(1) if match else value
-
-    @radius_status.setter
-    def radius_status(self, status: str | None) -> None:
-        label = status or DBConstants.DEFAULT_RADIUS_STATUS
-        self.radius_status_value = f"{self.radius_status_color or DBConstants.DEFAULT_RADIUS_STATUS_COLOR}-{label}"
-
-    @property
-    def radius_status_color(self) -> str:
-        value = self.radius_status_value or DBConstants.DEFAULT_RADIUS_STATUS_VALUE
-        match = re.match(r"^(#[0-9a-fA-F]{6})-", value)
-        return match.group(1) if match else DBConstants.DEFAULT_RADIUS_STATUS_COLOR
-
-    @radius_status_color.setter
-    def radius_status_color(self, color: str | None) -> None:
-        self.radius_status_value = f"{color or DBConstants.DEFAULT_RADIUS_STATUS_COLOR}-{self.radius_status}"
 
     # Older attendance and patrol responses still use this name.
     location_detail = synonym("remark")

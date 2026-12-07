@@ -48,17 +48,6 @@ class SiteLocationBase(BaseModel):
         validation_alias=AliasChoices("remark", "location_detail"),
     )
 
-    radius_status: str | None = Field(
-        default=DBConstants.DEFAULT_RADIUS_STATUS,
-        max_length=DBConstants.LOCATION_DETAIL_LENGTH,
-        validation_alias=AliasChoices("radius_status", "remark_status"),
-    )
-
-    radius_status_color: str | None = Field(
-        default=None,
-        pattern=r"^#[0-9a-fA-F]{6}$",
-    )
-
     is_active: bool = True
 
 
@@ -108,17 +97,6 @@ class SiteLocationUpdate(BaseModel):
         default=None,
         max_length=DBConstants.LOCATION_DETAIL_LENGTH,
         validation_alias=AliasChoices("remark", "location_detail"),
-    )
-
-    radius_status: str | None = Field(
-        default=None,
-        max_length=DBConstants.LOCATION_DETAIL_LENGTH,
-        validation_alias=AliasChoices("radius_status", "remark_status"),
-    )
-
-    radius_status_color: str | None = Field(
-        default=None,
-        pattern=r"^#[0-9a-fA-F]{6}$",
     )
 
     is_active: bool | None = None

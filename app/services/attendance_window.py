@@ -53,7 +53,16 @@ def build_plan_window(db, plan):
     if plan is None or plan.day_type != 'WORK' or plan.shift_id is None:
         raise HTTPException(403, 'No scheduled working session')
     if plan.schedule_session_id is not None:
-        rules=(plan.snapshot or {}).get('shift_rules_snapshot') or {}
+        snapshot=plan.snapshot or {}
+        if snapshot.get('emp_shift_code'):
+            try:
+                start,end=plan.planned_start_at,plan.planned_end_at
+                a,b,c,d=(datetime.fromisoformat(str(snapshot[k])) for k in ('checkin_open_at','checkin_close_at','checkout_open_at','checkout_close_at'))
+                if not start or not end or end<=start or b<a or d<c: raise ValueError()
+                return AttendanceWindow(start,end,a,b,c,d)
+            except (KeyError,TypeError,ValueError):
+                raise HTTPException(409,'Employee shift has invalid attendance windows')
+        rules=snapshot.get('shift_rules_snapshot') or {}
         start,end=plan.planned_start_at,plan.planned_end_at
         try:
             values=[int(rules[k]) for k in ('checkin_open_before_minutes','checkin_open_after_minutes','checkout_open_before_minutes','checkout_open_after_minutes')]

@@ -1,21 +1,34 @@
 """Page authorized employees and aggregate attendance without loading punch/photo data."""
-from datetime import date
+from datetime import date, datetime
 from types import SimpleNamespace
 from typing import Literal
 
 from fastapi import HTTPException
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import DateTime, Integer, String, case, column, func, or_, select, table
 from sqlalchemy.orm import aliased
 
 from app.models.employees import Employees
 from app.models.positions import Position
-from app.models.shift import Shift
 from app.models.site_location import SiteLocation
 from app.models.time_record import TimeRecord
 from app.schemas.work_readiness_list import ReadinessListQuery
 from app.services.attendance_report_status import attendance_flags
 from app.api.dependencies.authorization.management_scope import resolve_management_scope, visible_management_employee_codes
 from app.services.work_readiness_list import employee_readiness_query, filter_employee_organization
+
+
+employee_shift = table(
+    "at_emp_shift",
+    column("emp_shift_code", String),
+    column("employee_code", String),
+    column("work_date", String),
+    column("status", String),
+    column("shift_name", String),
+    column("planned_start_at", DateTime),
+    column("planned_end_at", DateTime),
+    column("grace_in_minutes", Integer),
+    column("grace_out_minutes", Integer),
+)
 
 
 class AttendanceSummaryQuery(ReadinessListQuery):
@@ -37,18 +50,18 @@ def attendance_summary(db, actor, params, from_date: date, to_date: date, team_o
     employees, options, effective = filter_employee_organization(db, employees, actor, params)
     allowed_codes = employees.order_by(None).with_only_columns(Employees.employee_code)
     checkin_site, checkout_site = aliased(SiteLocation), aliased(SiteLocation)
-    checkin_name = func.coalesce(checkin_site.location_name, case((TimeRecord.checkin_location_type == "UNREGISTERED", "ไม่ระบุสถานที่")))
-    checkout_name = func.coalesce(checkout_site.location_name, case((TimeRecord.checkout_location_type == "UNREGISTERED", "ไม่ระบุสถานที่")))
+    checkin_name = func.coalesce(checkin_site.location_name, case((TimeRecord.checkin_location_type == "UNSPECIFIED", "ไม่ระบุสถานที่")))
+    checkout_name = func.coalesce(checkout_site.location_name, case((TimeRecord.checkout_location_type == "UNSPECIFIED", "ไม่ระบุสถานที่")))
     punches = (select(TimeRecord.employee_code, TimeRecord.work_date)
-               .outerjoin(Shift, Shift.shift_id == TimeRecord.shift_id)
+               .outerjoin(employee_shift, employee_shift.c.emp_shift_code == TimeRecord.emp_shift_code)
                .outerjoin(checkin_site, checkin_site.location_id == TimeRecord.checkin_location_id)
                .outerjoin(checkout_site, checkout_site.location_id == TimeRecord.checkout_location_id)
-               .where(TimeRecord.employee_code.in_(allowed_codes), TimeRecord.work_date >= from_date, TimeRecord.work_date <= to_date))
-    options["shift"] = sorted(value for value in db.scalars(punches.with_only_columns(Shift.shift_name).distinct()) if value)
+               .where(TimeRecord.is_void == 0, TimeRecord.employee_code.in_(allowed_codes), TimeRecord.work_date >= from_date, TimeRecord.work_date <= to_date))
+    options["shift"] = sorted(value for value in db.scalars(punches.with_only_columns(employee_shift.c.shift_name).distinct()) if value)
     sites = db.execute(punches.with_only_columns(checkin_name, checkout_name).distinct()).all()
     options["location"] = sorted({name for pair in sites for name in pair if name})
     if params.shift:
-        punches = punches.where(Shift.shift_name == params.shift)
+        punches = punches.where(employee_shift.c.shift_name == params.shift)
     if params.location:
         punches = punches.where(or_(checkin_name == params.location, checkout_name == params.location))
     has_checkin = func.nullif(TimeRecord.checkin, "").is_not(None)
@@ -69,11 +82,25 @@ def attendance_summary(db, actor, params, from_date: date, to_date: date, team_o
         streamed_stats = {}
         flag_query = punches.add_columns(
             TimeRecord.checkin, TimeRecord.checkout, TimeRecord.planned_work_mode,
-            Shift.shift_id, Shift.start_time, Shift.end_time, Shift.crosses_midnight,
-            Shift.grace_in_minutes, Shift.grace_out_minutes,
+            TimeRecord.planned_start_at.label("record_start_at"),
+            TimeRecord.planned_end_at.label("record_end_at"),
+            employee_shift.c.planned_start_at.label("shift_start_at"),
+            employee_shift.c.planned_end_at.label("shift_end_at"),
+            employee_shift.c.grace_in_minutes, employee_shift.c.grace_out_minutes,
         )
         for row in db.execute(flag_query.order_by(TimeRecord.employee_code, TimeRecord.work_date).execution_options(yield_per=500)).mappings():
-            shift = SimpleNamespace(**row) if row["shift_id"] is not None else None
+            start = row["record_start_at"] or row["shift_start_at"]
+            end = row["record_end_at"] or row["shift_end_at"]
+            if isinstance(start, str):
+                start = datetime.fromisoformat(start)
+            if isinstance(end, str):
+                end = datetime.fromisoformat(end)
+            shift = SimpleNamespace(
+                start_time=start.time(), end_time=end.time(),
+                crosses_midnight=end.date() > start.date(),
+                grace_in_minutes=row["grace_in_minutes"] or 0,
+                grace_out_minutes=row["grace_out_minutes"] or 0,
+            ) if start and end else None
             flags, _, _ = attendance_flags(work_date=row["work_date"], shift=shift, checkin=row["checkin"], checkout=row["checkout"], work_mode=row["planned_work_mode"])
             if params.status not in flags:
                 continue
@@ -105,6 +132,20 @@ def attendance_summary(db, actor, params, from_date: date, to_date: date, team_o
         from app.models.divisions import Divisions
         order.append(Department.department_name if params.grouping == "department" else Divisions.division_name)
     rows = db.execute(employees.order_by(None).order_by(*order, Employees.employee_code).limit(params.page_size).offset((page - 1) * params.page_size)).mappings()
+    # Count actual assigned shifts for the visible page only, independently of punches.
+    rows = list(rows)
+    page_codes = [row["employee_code"] for row in rows]
+    shift_totals = {}
+    if page_codes:
+        shift_query = select(employee_shift.c.employee_code, func.count()).where(
+            employee_shift.c.employee_code.in_(page_codes),
+            employee_shift.c.work_date >= from_date.isoformat(),
+            employee_shift.c.work_date <= to_date.isoformat(),
+            employee_shift.c.status == "ACTIVE",
+        )
+        if params.shift:
+            shift_query = shift_query.where(employee_shift.c.shift_name == params.shift)
+        shift_totals = dict(db.execute(shift_query.group_by(employee_shift.c.employee_code)).all())
     items = []
     for row in rows:
         employee = dict(row)
@@ -113,5 +154,5 @@ def attendance_summary(db, actor, params, from_date: date, to_date: date, team_o
             count, days, latest = stats["count"], stats["days"], stats["latest"]
         else:
             count, days, latest = employee.pop("count"), employee.pop("days"), employee.pop("latest")
-        items.append({"employee": employee, "count": count, "days": days, "latest": latest.isoformat() if latest else ""})
+        items.append({"employee": employee, "count": count, "shift_count": shift_totals.get(row["employee_code"], 0), "days": days, "latest": latest.isoformat() if latest else ""})
     return {"items": items, "total": total, "page": page, "page_size": params.page_size, "filter_options": options, "effective_filters": effective}

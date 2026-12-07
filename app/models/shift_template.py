@@ -28,6 +28,8 @@ class ShiftTemplate(Base):
     shift_template_name: Mapped[str] = mapped_column(String(100), nullable=False)
     shift_name = synonym("shift_template_name")
 
+    shift_type: Mapped[str] = mapped_column(String(10), nullable=False, default="WORK", server_default=text("'WORK'"))
+
     start_time: Mapped[time] = mapped_column(
         Time,
         nullable=False,
@@ -147,5 +149,13 @@ class ShiftTemplate(Base):
         String(DBConstants.EMPLOYEE_CODE_LENGTH),
         nullable=True,
     )
+
+    # ESS_TEMPLATE_LOCATIONS_V1
+    checkin_location_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    checkin_location_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    checkin_group_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    checkout_location_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    checkout_location_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    checkout_group_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     shift_code = synonym("shift_template_code")

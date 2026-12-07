@@ -79,6 +79,11 @@ def employee_to_response_dict(
         for field in _EMPLOYEE_RESPONSE_FIELDS
     }
 
+    # ESS_PROFILE_EMPTY_AUDIT_FIX
+    for key in ("created_by", "updated_by"):
+        if isinstance(data.get(key), str) and not data[key].strip():
+            data[key] = None
+
     data.update(
         {
             # ในระบบนี้ departments คือ ภาค

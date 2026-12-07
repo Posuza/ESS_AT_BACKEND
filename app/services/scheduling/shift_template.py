@@ -19,10 +19,18 @@ from app.core.error_messages import (
 )
 from app.models.employees import Employees
 from app.models.shift_template import ShiftTemplate as Shift
-from app.schemas.shift import ShiftBase, ShiftTemplateCreate, ShiftUpdate
+from app.schemas.shift import ShiftTemplateBase, ShiftTemplateCreate, ShiftTemplateUpdate
 
 
 SHIFT_BUSINESS_FIELDS: Final[tuple[str, ...]] = (
+    "checkin_location_type",
+    "checkin_location_id",
+    "checkin_group_code",
+    "checkout_location_type",
+    "checkout_location_id",
+    "checkout_group_code",
+
+    "shift_type",
     "shift_code",
     "shift_name",
     "start_time",
@@ -48,6 +56,31 @@ SHIFT_BUSINESS_FIELDS: Final[tuple[str, ...]] = (
 
 
 class ShiftTemplateService:
+
+    # ESS_TEMPLATE_LOCATIONS_V1
+    @staticmethod
+    def _validate_locations(db, data):
+        from sqlalchemy import text
+        for kind in ('checkin', 'checkout'):
+            mode, site, group = (data.get(kind+'_'+key) for key in ('location_type','location_id','group_code'))
+            if data.get('shift_type') in ('OFF','HOLIDAY') and mode not in (None,'UNSPECIFIED'):
+                raise HTTPException(422, 'Rest templates cannot require attendance locations')
+            if mode == 'SPECIFIED':
+                if site is None or group is not None:
+                    raise HTTPException(422, 'SPECIFIED requires one location and no group')
+                if db.execute(text('SELECT 1 FROM at_site_location WHERE location_id=:id AND is_active=1'), {'id':site}).first() is None:
+                    raise HTTPException(422, 'Location is not active')
+            elif mode == 'GROUP_ASSIGNMENT':
+                if site is not None or not group:
+                    raise HTTPException(422, 'Select one group and no individual location')
+                if db.execute(text('SELECT 1 FROM at_user_group WHERE group_code=:code AND is_active=1 AND is_deleted=0'), {'code':group}).first() is None:
+                    raise HTTPException(422, 'Group is not active')
+            elif mode in (None,'UNSPECIFIED'):
+                if site is not None or group is not None:
+                    raise HTTPException(422, 'Unspecified location cannot include a site or group')
+            else:
+                raise HTTPException(422, 'Invalid template location type')
+
     @staticmethod
     def _commit_and_refresh(db: Session, instance: Shift) -> None:
         try:
@@ -130,7 +163,7 @@ class ShiftTemplateService:
     @staticmethod
     def _validate_shift_data(data: dict[str, Any]) -> None:
         try:
-            ShiftBase(**data)
+            ShiftTemplateBase(**data)
         except ValidationError as e:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -236,6 +269,7 @@ class ShiftTemplateService:
             {field: data[field] for field in SHIFT_BUSINESS_FIELDS}
         )
 
+        ShiftTemplateService._validate_locations(db, data)
         data.pop("shift_code", None)
         shift = Shift(**data)
 
@@ -288,7 +322,7 @@ class ShiftTemplateService:
     def update_shift(
         db: Session,
         shift_id: str,
-        payload: ShiftUpdate,
+        payload: ShiftTemplateUpdate,
     ) -> Shift:
         update_data = payload.model_dump(exclude_unset=True)
 
@@ -316,6 +350,8 @@ class ShiftTemplateService:
             update_data=update_data,
         )
         ShiftTemplateService._validate_shift_data(validation_data)
+        if any(k in update_data for k in ('checkin_location_type', 'checkin_location_id', 'checkin_group_code', 'checkout_location_type', 'checkout_location_id', 'checkout_group_code', 'shift_type')):
+            ShiftTemplateService._validate_locations(db, validation_data)
         ShiftTemplateService._ensure_not_duplicate(
             db=db,
             data=validation_data,

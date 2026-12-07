@@ -161,11 +161,12 @@ class Settings(BaseSettings):
 
     @property
     def sqlite_file_path(self) -> Path:
-        path = Path(self.SQLITE_DB_FILE).expanduser()
-        return (path if path.is_absolute() else BACKEND_DIR / path).resolve()
+        return (BACKEND_DIR.parent / "database" / "guts_ess_final.db").resolve()
 
     @property
     def database_url(self) -> str:
+        if self.DB_DRIVER != "sqlite":
+            raise RuntimeError("Final attendance staging requires SQLite")
         if self.DB_DRIVER == "sqlite":
             return f"sqlite:///{self.sqlite_file_path}"
 

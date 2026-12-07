@@ -96,7 +96,7 @@ def get_management_overview(request: Request, work_date: date | None = Query(def
             "field_name": row["field_name"], "route_name": row["route_name"],
             "position_name": row["position_name"],
             "zone_name": row["zone_name"],
-            "shift_name": shift.shift_name if shift else None,
+            "shift_name": (plan.snapshot or {}).get("shift_name") if plan and plan.schedule_session_id is not None else (shift.shift_name if shift else None),
             "assigned_location_names": site_names,
         })
 

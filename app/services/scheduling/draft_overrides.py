@@ -21,7 +21,7 @@ def apply_overrides(db,p):
         for prefix in ('checkin','checkout'):
             t=prefix+'_location_type'; i=prefix+'_location_id'
             if (t in changes)!=(i in changes): fail('Location type and ID must be supplied together')
-            if t in changes and (changes[t] not in ('REGISTERED','UNREGISTERED') or ((changes[t]=='REGISTERED') != (changes[i] is not None))): fail('Invalid override location')
+            if t in changes and (changes[t] not in ('SPECIFIED','UNSPECIFIED') or ((changes[t]=='SPECIFIED') != (changes[i] is not None))): fail('Invalid override location')
         for d in date_range(a,b):
             if not any(m['effective_from']<=d<=m['effective_to'] for m in members.get(e,[])): fail('Override outside employee membership')
             k=(d,e); shared=grouped[d,None]

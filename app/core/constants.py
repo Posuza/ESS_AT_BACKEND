@@ -25,9 +25,6 @@ class DBConstants:
     CONTRACT_CODE_LENGTH: Final[int] = 15
     LOCATION_NAME_LENGTH: Final[int] = 150
     LOCATION_DETAIL_LENGTH: Final[int] = 255
-    DEFAULT_RADIUS_STATUS: Final[str] = "Green"
-    DEFAULT_RADIUS_STATUS_COLOR: Final[str] = "#16a34a"
-    DEFAULT_RADIUS_STATUS_VALUE: Final[str] = "#16a34a-Green"
     SITE_LOCATION_CHANGE_ACTION_LENGTH: Final[int] = 50
 
     PATROL_AREA_SEARCH_KEYWORD_LENGTH: Final[int] = 255

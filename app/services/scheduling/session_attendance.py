@@ -30,7 +30,7 @@ def selected_plan(db, employee, day=None, session_id=None, now=None):
         record=db.scalar(select(TimeRecord).where(TimeRecord.schedule_session_id==p.schedule_session_id))
         # Prefer an eligible unstarted session; then an active checkout; then upcoming shift.
         rank= (0 if not record and w.checkin_open<=now<=w.checkin_close else
-               1 if record and record.checkin and w.checkout_open<=now<=w.checkout_close else
+               1 if record and not record.is_void and record.checkin and not record.checkout and w.checkout_open<=now<=w.checkout_close else
                2 if not record and now<w.checkin_open else
                3 if w.start<=now<=w.end else 4)
         if day is None and p.work_date!=now.date() and rank not in (0,1,3): continue
@@ -44,12 +44,18 @@ def punch_plan(db, employee, day, session_id):
     plans=published_plans(db,employee,day)
     if plans and session_id is None:
         raise HTTPException(409,'Select a published working session before attendance')
-    return selected_plan(db,employee,day,session_id)
+    plan = selected_plan(db,employee,day,session_id)
+    if plan is None or plan.day_type != 'WORK':
+        raise HTTPException(403,'No scheduled working session for attendance')
+    return plan
 
 
 def record_plan(db, record):
     if record.schedule_session_id is not None:
-        plans=published_plans(db,record.employee_code,record.work_date,record.schedule_session_id,historical=True)
+        from app.services.attendance_persistence import archived_shift_revision
+        revision=archived_shift_revision(db,record.time_record_code)
+        if not revision: raise HTTPException(409,'Attendance has no shift history reference')
+        plans=published_plans(db,record.employee_code,record.work_date,record.emp_shift_code,historical=True,log_code=revision)
         if not plans: raise HTTPException(409,'Original published session is missing')
         return plans[0]
     # Never silently attach an old attendance record to a new session.

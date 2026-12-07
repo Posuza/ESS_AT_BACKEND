@@ -99,7 +99,9 @@ def get_attendance_eligibility(
     """Read-only preflight; final POST/PATCH repeats validation."""
     _require_owner(employee_code, current_employee)
     now = datetime.now(ZoneInfo("Asia/Bangkok")).replace(tzinfo=None)
-    plan = resolve_attendance_plan(db, employee_code, work_date)
+    from app.services.session_attendance import selected_plan
+    from app.services.attendance_window import build_plan_window
+    plan = selected_plan(db, employee_code, work_date, now=now)
     window_info = {"checkin": None, "checkout": None}
     allowed = {"checkin": False, "checkout": False}
     reasons = {"checkin": "", "checkout": ""}
@@ -116,11 +118,11 @@ def get_attendance_eligibility(
         if plan is None or plan.shift_id is None or plan.day_type != "WORK":
             reasons[kind] = "ไม่มีตารางงานหรือกะงานที่อนุญาตสำหรับวันนี้"
             continue
-        shift = db.get(Shift, plan.shift_id)
-        if not shift or not shift.is_active or shift.effective_from > work_date or (shift.effective_to and shift.effective_to < work_date):
-            reasons[kind] = "ไม่มีกะงานที่ใช้งานได้สำหรับวันนี้"
+        try:
+            window = build_plan_window(db, plan)
+        except HTTPException as exc:
+            reasons[kind] = str(exc.detail)
             continue
-        window = build_attendance_window(shift, work_date)
         start, end = ((window.checkin_open, window.checkin_close) if kind == "checkin" else (window.checkout_open, window.checkout_close))
         window_info[kind] = {"start": start.isoformat(timespec="minutes"), "end": end.isoformat(timespec="minutes")}
         if not start <= now <= end:
@@ -350,6 +352,8 @@ def get_time_record_by_id(
         time_record_id=time_record_id,
     )
     _require_owner(record.employee_code, current_employee)
+    if record.is_void:
+        raise HTTPException(status_code=404, detail="Active attendance record not found")
     return record
 
 

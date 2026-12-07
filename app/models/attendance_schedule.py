@@ -108,8 +108,7 @@ class ScheduleDesign(Base):
     updated_by: Mapped[str | None] = mapped_column(String(6))
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=text("CURRENT_TIMESTAMP"))
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=text("CURRENT_TIMESTAMP"))
-    source_schedule_code: Mapped[str | None] = mapped_column(String(80), nullable=True, unique=True)
-    legacy_schedule_id = synonym("source_schedule_code")
+
 
     design_code = synonym("schedule_template_code")
 

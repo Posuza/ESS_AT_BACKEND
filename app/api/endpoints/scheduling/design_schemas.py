@@ -10,7 +10,7 @@ class ScheduleItemInput(BaseModel):
     cycle_week: int | None = Field(default=None, gt=0)
     weekday: int | None = Field(default=None, ge=1, le=7)
     day_type: Literal["WORK", "OFF", "HOLIDAY"]
-    shift_code: Annotated[str, Field(pattern=r"^sh[0-9]{6,}$")] | None = None
+    shift_code: Annotated[str, Field(pattern=r"^sht[0-9]{6,}$")] | None = None
     work_mode: Literal["ONSITE", "WFH"] | None = None
     planned_start_time: time | None = None
     planned_end_time: time | None = None
@@ -27,8 +27,8 @@ class ScheduleItemInput(BaseModel):
         if self.day_type == "WORK":
             if self.shift_code is None:
                 raise ValueError("A workday needs a shift")
-        elif any(value is not None for value in (self.shift_code, self.work_mode, self.planned_start_time, self.planned_end_time)):
-            raise ValueError("A day off or holiday cannot have a shift")
+        elif any(value is not None for value in (self.work_mode, self.planned_start_time, self.planned_end_time)):
+            raise ValueError("A day off or holiday cannot have working mode or working-time overrides")
         return self
 
 

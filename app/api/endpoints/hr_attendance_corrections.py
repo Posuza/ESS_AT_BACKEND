@@ -1,0 +1,416 @@
+"""HR corrections for assigned working sessions; Bangkok local timestamps."""
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+import json
+from uuid import uuid4
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+from app.api.dependencies import require_hr_or_admin
+from app.core import get_db
+from app.core.code_sequences import next_number
+from app.models.employees import Employees
+
+router = APIRouter(prefix='/hr/attendance-corrections', tags=['hr_attendance_corrections'])
+
+def rows(db, sql, **params):
+    return [dict(r) for r in db.execute(text(sql), params).mappings()]
+
+def now():
+    return datetime.now(ZoneInfo('Asia/Bangkok')).replace(tzinfo=None)
+
+def stamp(v):
+    if not v: return None
+    try: d = datetime.fromisoformat(v)
+    except ValueError: raise HTTPException(422, 'Invalid date/time')
+    if d.tzinfo is not None: raise HTTPException(422, 'Use Bangkok local time without timezone offset')
+    if d > now(): raise HTTPException(422, 'Attendance cannot be in the future')
+    return d
+
+class Correction(BaseModel):
+    # ESS_HR_RECORD_ONLY_V1
+    expected_updated_at: str | None = None
+    checkin_remark: str | None = Field(default=None, max_length=255)
+    checkout_remark: str | None = Field(default=None, max_length=255)
+    checkin: str | None = None
+    checkout: str | None = None
+    expected_checkin: str | None = None
+    expected_checkout: str | None = None
+    expected_record_code: str | None = None
+    reason: str = Field(min_length=3, max_length=1000)
+
+@router.get('/employees/{employee_code}')
+def list_sessions(employee_code: str, from_date: date, to_date: date, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_or_admin)):
+    if to_date < from_date or (to_date-from_date).days > 92: raise HTTPException(422,'Select at most 93 days')
+    result = rows(db, '''SELECT s.emp_shift_code,s.work_date,s.shift_name,s.shift_type,s.planned_start_at,s.planned_end_at,r.time_record_code,r.checkin,r.checkout,CASE WHEN r.time_record_code IS NULL OR r.is_active=1 THEN 0 ELSE 1 END AS is_void,r.is_active,r.is_deleted,r.updated_at,r.checkin_remark,r.checkout_remark FROM at_emp_shift s LEFT JOIN at_time_record r ON r.emp_shift_code=s.emp_shift_code WHERE s.employee_code=:e AND s.status='ACTIVE' AND s.work_date BETWEEN :a AND :b ORDER BY s.work_date,s.planned_start_at,s.emp_shift_code''',e=employee_code,a=from_date.isoformat(),b=to_date.isoformat())
+    for item in result: item["void_enabled"] = void_enabled()
+    return result
+
+@router.get('/shifts/{shift_code}/history')
+def history(shift_code: str, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_or_admin)):
+    return rows(db,'SELECT * FROM at_time_record_log WHERE emp_shift_code=:s ORDER BY changed_at DESC, rowid DESC',s=shift_code)
+
+@router.post('/shifts/{shift_code}')
+def correct(shift_code: str, body: Correction, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_or_admin)):
+    r,events,final=full_snapshot(db,shift_code)
+    if any(r[k]!=v for k,v in [('time_record_code',body.expected_record_code),('checkin',body.expected_checkin),('checkout',body.expected_checkout),('updated_at',body.expected_updated_at)]): raise HTTPException(409,'Record changed. Reload before editing.')
+    fields=body.model_fields_set if hasattr(body,'model_fields_set') else body.__fields_set__
+    def punch(d,ts):
+        return FullPunch(timestamp=ts,location_type=r[d+'_location_type'],location_id=r[d+'_location_id'],location_assignment_code=r[d+'_location_assignment_code'],location_status=r[d+'_location_status'],lat=r[d+'_lat'],lng=r[d+'_lng'],remark=getattr(body,d+'_remark') if d+'_remark' in fields else r[d+'_remark'])
+    out=punch('checkout',body.checkout) if r['checkout'] or body.checkout else None
+    result=full_correct(shift_code,FullCorrection(expected_version=full_version(r,events),checkin=punch('checkin',body.checkin),checkout=out,reason=body.reason),db,actor)
+    return result['record']
+
+
+# ESS_HR_VOID_LIFECYCLE_V1
+import os
+
+def void_enabled():
+    return os.environ.get('ESS_ATTENDANCE_VOID_ENABLED', '').strip() == '1'
+
+class LifecycleCorrection(BaseModel):
+    action: str
+    expected_record_code: str
+    expected_is_void: int
+    expected_checkin: str | None = None
+    expected_checkout: str | None = None
+    expected_updated_at: str | None = None
+    reason: str = Field(min_length=3, max_length=1000)
+
+@router.post('/shifts/{shift_code}/lifecycle')
+def lifecycle(shift_code: str, body: LifecycleCorrection, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_or_admin)):
+    if not void_enabled():
+        raise HTTPException(503, 'Attendance cancellation is not enabled')
+    reason=body.reason.strip()
+    if len(reason)<3 or body.action != 'VOID' or body.expected_is_void not in (0,1):
+        raise HTTPException(422, 'Invalid action or correction reason')
+    try:
+        # Same writer-lock mechanism as correct(); no sequence is consumed.
+        db.execute(text('UPDATE at_time_record SET time_record_code=time_record_code WHERE 0'))
+        found=rows(db,"SELECT r.time_record_code,r.emp_shift_code,r.employee_code,r.checkin,r.checkout,r.updated_at,r.updated_by,CASE WHEN r.is_active=1 THEN 0 ELSE 1 END AS is_void,r.is_active,r.is_deleted,s.status AS shift_status,s.shift_type,s.employee_code AS shift_employee FROM at_time_record r JOIN at_emp_shift s ON s.emp_shift_code=r.emp_shift_code WHERE r.emp_shift_code=:s",s=shift_code)
+        if len(found)!=1: raise HTTPException(409,'Exactly one linked attendance record required')
+        old=found[0]
+        if old['shift_employee']!=old['employee_code']: raise HTTPException(409,'Employee/shift mismatch')
+        if any(old[k]!=v for k,v in [('time_record_code',body.expected_record_code),('is_void',body.expected_is_void),('checkin',body.expected_checkin),('checkout',body.expected_checkout),('updated_at',body.expected_updated_at)]):
+            raise HTTPException(409,'Record changed. Reload before continuing.')
+        if old['is_deleted']: raise HTTPException(409,'Record already deleted')
+        who=actor.employee_code; t=now().strftime('%Y-%m-%d %H:%M:%S.%f')
+        snapshot,events,final=full_snapshot(db,shift_code)
+        before=dict(snapshot,final_checkout=final,checkout_events=events)
+        result=db.execute(text('UPDATE at_time_record SET is_active=0,is_deleted=1,updated_by=:who,updated_at=:t WHERE time_record_code=:code AND is_deleted=0'),dict(who=who,t=t,code=old['time_record_code']))
+        if result.rowcount!=1: raise HTTPException(409,'Record changed')
+        persisted, persisted_events, persisted_final=full_snapshot(db,shift_code)
+        after=dict(persisted,final_checkout=persisted_final,checkout_events=persisted_events)
+        db.execute(text('INSERT INTO at_time_record_log(time_record_log_code,time_record_code,emp_shift_code,employee_code,action,before_data,after_data,change_reason,changed_by,changed_at) VALUES(:id,:code,:s,:e,:action,:before,:after,:reason,:who,:t)'),dict(id=uuid4().hex,code=old['time_record_code'],s=shift_code,e=old['employee_code'],action=body.action,before=json.dumps(before,default=str),after=json.dumps(after,default=str),reason=reason,who=who,t=t))
+        db.commit()
+        return after
+    except Exception:
+        db.rollback()
+        raise
+
+# ESS_HR_EVIDENCE_OT_V1
+from types import SimpleNamespace
+from app.services.attendance_overtime import calculate_overtime_minutes
+from app.services.attendance_report_status import attendance_flags
+
+
+class HRPlanEdit(BaseModel):
+    planned_work_mode: str
+    planned_start_at: str
+    planned_end_at: str
+    planned_overtime_mode: str
+    planned_overtime_start_at: str | None = None
+    planned_overtime_end_at: str | None = None
+
+
+def hr_plan_values(plan, day):
+    if plan.planned_work_mode not in ('ONSITE','WFH') or plan.planned_overtime_mode not in ('NONE','FIXED','ADDITIONAL'):
+        raise HTTPException(422,'Invalid work or overtime mode')
+    a,b=stamp(plan.planned_start_at),stamp(plan.planned_end_at)
+    if not a or not b or a.date()!=day or b<=a or b-a>timedelta(hours=24):
+        raise HTTPException(422,'Invalid planned work interval')
+    x,y=stamp(plan.planned_overtime_start_at),stamp(plan.planned_overtime_end_at)
+    if plan.planned_overtime_mode=='FIXED':
+        if not x or not y or x<b or y<=x or y-a>timedelta(hours=48) or x.date() not in (day,day+timedelta(days=1)):
+            raise HTTPException(422,'Invalid fixed overtime interval')
+        # Existing OT calculator accepts clock times and derives the day from shift end.
+        expected=datetime.combine(day,x.time())
+        if expected<b: expected+=timedelta(days=1)
+        if expected!=x or y-x>timedelta(hours=24): raise HTTPException(422,'OT interval cannot be represented by attendance engine')
+    elif x or y: raise HTTPException(422,'Only fixed overtime accepts explicit start/end')
+    def fmt(v):return v.strftime('%Y-%m-%d %H:%M:%S') if v else None
+    return dict(planned_work_mode=plan.planned_work_mode,planned_start_at=fmt(a),planned_end_at=fmt(b),planned_overtime_mode=plan.planned_overtime_mode,planned_overtime_start_at=fmt(x),planned_overtime_end_at=fmt(y))
+
+class AttendancePreview(BaseModel):
+    plan: HRPlanEdit | None = None
+    checkin: str | None = None
+    checkout: str | None = None
+    expected_record_code: str
+
+@router.post('/shifts/{shift_code}/preview')
+def preview_attendance(shift_code: str, body: AttendancePreview, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_or_admin)):
+    found=rows(db,"""SELECT s.*,r.time_record_code,r.checkin AS actual_checkin,r.checkout AS actual_checkout,
+        r.planned_start_at AS recorded_plan_start,r.planned_end_at AS recorded_plan_end,
+        r.planned_work_mode AS recorded_work_mode,r.planned_overtime_mode AS recorded_ot_mode,r.planned_overtime_start_at AS recorded_ot_start,r.planned_overtime_end_at AS recorded_ot_end
+        FROM at_emp_shift s JOIN at_time_record r ON r.emp_shift_code=s.emp_shift_code
+        AND r.employee_code=s.employee_code WHERE s.emp_shift_code=:s AND s.status='ACTIVE'
+        AND s.shift_type='WORK' AND r.is_active=1 AND r.is_deleted=0 AND r.time_record_code=:code""",s=shift_code,code=body.expected_record_code)
+    if len(found)!=1: raise HTTPException(409,'Existing active attendance required')
+    row=found[0]; day=date.fromisoformat(str(row['work_date']))
+    ci,co=stamp(body.checkin),stamp(body.checkout)
+    if not ci or (co and (co<ci or co-ci>timedelta(hours=48))): raise HTTPException(422,'Invalid attendance interval')
+    if ci.date()<day-timedelta(days=1) or ci.date()>day+timedelta(days=1) or (co and co.date()>day+timedelta(days=2)):
+        raise HTTPException(422,'Timestamp outside shift date range')
+    def parse(value): return datetime.fromisoformat(str(value)) if value else None
+    original_plan=dict(planned_start_at=row['recorded_plan_start'] or row['planned_start_at'],planned_end_at=row['recorded_plan_end'] or row['planned_end_at'],planned_work_mode=row['recorded_work_mode'] or row['work_mode'],planned_overtime_mode=row['recorded_ot_mode'] if row['recorded_ot_mode'] is not None else row['overtime_mode'],planned_overtime_start_at=row['recorded_ot_start'] if row['recorded_ot_mode'] is not None else row['overtime_start_at'],planned_overtime_end_at=row['recorded_ot_end'] if row['recorded_ot_mode'] is not None else row['overtime_end_at'])
+    proposed_plan=hr_plan_values(body.plan,day) if body.plan is not None else original_plan
+    def calculate(a,b,p):
+        start=parse(p['planned_start_at']);end=parse(p['planned_end_at']);ot_start=parse(p['planned_overtime_start_at']);ot_end=parse(p['planned_overtime_end_at'])
+        rule=SimpleNamespace(start_time=start.time(),end_time=end.time(),crosses_midnight=end.date()>start.date(),grace_in_minutes=row['grace_in_minutes'] or 0,grace_out_minutes=row['grace_out_minutes'] or 0) if start and end else None
+        flags,late,early=attendance_flags(work_date=day,shift=rule,checkin=a,checkout=b,work_mode=p['planned_work_mode'])
+        minutes=calculate_overtime_minutes(work_date=day,checkin=a,checkout=b,shift_start=start.time() if start else None,shift_end=end.time() if end else None,overtime_mode=p['planned_overtime_mode'],overtime_start=ot_start.time() if ot_start else None,overtime_end=ot_end.time() if ot_end else None)
+        return dict(flags=flags,late_minutes=late,early_minutes=early,overtime_minutes=minutes)
+    return dict(overtime_mode=proposed_plan['planned_overtime_mode'],overtime_start_at=proposed_plan['planned_overtime_start_at'],overtime_end_at=proposed_plan['planned_overtime_end_at'],original=calculate(row['actual_checkin'],row['actual_checkout'],original_plan),proposed=calculate(ci.isoformat(sep=' '),co.isoformat(sep=' ') if co else None,proposed_plan))
+
+# ESS_FULL_CORRECTION_V1
+from app.services.image_storage import ImageStorageService, ImageStorageError
+import hashlib
+
+class FullPunch(BaseModel):
+    timestamp: str | None = None
+    location_type: str | None = None
+    location_id: int | None = None
+    lat: float | None = None
+    lng: float | None = None
+    remark: str | None = Field(default=None,max_length=255)
+    location_status: str | None = None
+    location_assignment_code: str | None = None
+    image_action: str = 'keep'
+    image_data: str | None = Field(default=None,max_length=14000000)
+
+# ESS_FINAL_SCHEMA_STAGE_V1
+LOCATION_TYPES={'SPECIFIED','UNSPECIFIED','GROUP_ASSIGNMENT','OTHER'}
+LOCATION_STATES={'NORMAL','WRONG','UNKNOWN'}
+
+def hr_assignment_options(db, employee, day):
+    return rows(db,"""SELECT DISTINCT a.assignment_code,a.group_code,a.start_date,a.end_date
+      FROM at_location_assignment a
+      WHERE EXISTS (SELECT 1 FROM json_each(a.employee_snapshot) m WHERE m.value=:e) AND a.is_active=1 AND a.is_deleted=0 AND a.start_date<=:d AND a.end_date>=:d
+      ORDER BY a.assignment_code""",e=employee,d=str(day))
+
+def hr_location_values(db, employee, day, p, d, previous=None):
+    kind=p.location_type
+    if kind not in LOCATION_TYPES: raise HTTPException(422,'Invalid location type')
+    status=p.location_status or 'UNKNOWN'
+    if status not in LOCATION_STATES: raise HTTPException(422,'Invalid location status')
+    assignment=p.location_assignment_code
+    if kind=='GROUP_ASSIGNMENT':
+        # Preserve a historical association even if its assignment was subsequently cancelled.
+        old_same=previous and previous.get(d+'_location_type')==kind and previous.get(d+'_location_assignment_code')==assignment
+        if not assignment or (not old_same and assignment not in {a['assignment_code'] for a in hr_assignment_options(db,employee,day)}):
+            raise HTTPException(422,'Valid employee location assignment required')
+    elif assignment is not None: raise HTTPException(422,'Assignment requires GROUP_ASSIGNMENT')
+    if p.location_id is not None and not rows(db,'SELECT location_id FROM at_site_location WHERE location_id=:i',i=p.location_id): raise HTTPException(422,'Invalid actual location')
+    if (p.lat is None)!=(p.lng is None) or (p.lat is not None and not (-90<=p.lat<=90 and -180<=p.lng<=180)): raise HTTPException(422,'Invalid coordinate pair')
+    # HR assessment is manual, not a claim of GPS verification.
+    return {d+'_location_type':kind,d+'_location_id':p.location_id,d+'_location_assignment_code':assignment,d+'_location_status':status,d+'_lat':round(p.lat,6) if p.lat is not None else None,d+'_lng':round(p.lng,6) if p.lng is not None else None,d+'_remark':p.remark}
+
+class FullCorrection(BaseModel):
+    plan: HRPlanEdit | None = None
+    expected_version: str
+    hr_remark: str | None = Field(default=None,max_length=1000)
+    checkin: FullPunch
+    checkout: FullPunch | None = None
+    reason: str = Field(min_length=3,max_length=1000)
+
+
+def full_snapshot(db, shift_code):
+    found=rows(db,'SELECT * FROM at_time_record WHERE emp_shift_code=:s',s=shift_code)
+    if len(found)!=1: raise HTTPException(409,'Exactly one linked attendance record required')
+    r=found[0]
+    # Parent effective checkout is authoritative; do not select solely by latest timestamp.
+    events=rows(db,'SELECT * FROM at_time_checkout WHERE time_record_code=:c ORDER BY created_at,time_checkout_code',c=r['time_record_code'])
+    matches=[e for e in events if e['checkout']==r['checkout'] and all(e[k]==r[k] for k in ('checkout_location_type','checkout_location_id','checkout_lat','checkout_lng','checkout_remark')) and e['image_path']==(r['images_checkout_1'] or r['images_checkout_2'])]
+    final=matches[0] if len(matches)==1 else None
+    return r,events,final
+
+def full_version(r,events):
+    return hashlib.sha256(json.dumps([r,events],sort_keys=True,default=str).encode()).hexdigest()
+
+@router.get('/shifts/{shift_code}/full')
+def full_detail(shift_code: str, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_or_admin)):
+    r,events,final=full_snapshot(db,shift_code)
+    return {'record':r,'version':full_version(r,events),'final_checkout_code':final['time_checkout_code'] if final else None,'checkout_editable':bool(final) or (not r['checkout'] and not events),'locations':rows(db,'SELECT location_id,location_name,latitude,longitude,is_active FROM at_site_location ORDER BY location_name'),'assignments':hr_assignment_options(db,r['employee_code'],r['work_date'])}
+
+def full_image(db,r,direction,data,saved):
+    # Existing image validation and public path conventions. Unique new file; no original overwritten.
+    image_bytes,extension=ImageStorageService._decode_base64_image(data)
+    directory=ImageStorageService._build_relative_directory(work_date=date.fromisoformat(str(r['work_date'])),employee_code=ImageStorageService._validate_employee_code(r['employee_code']),time_record_id=ImageStorageService._validate_time_record_id(r['time_record_code']),image_type=direction)
+    relative=directory/('hr_'+uuid4().hex+extension)
+    dest=ImageStorageService.UPLOAD_ROOT/relative
+    dest.parent.mkdir(parents=True,exist_ok=True)
+    with dest.open('xb') as f:
+        saved.append(dest)
+        f.write(image_bytes)
+    return ImageStorageService._build_public_path(relative)
+
+@router.post('/shifts/{shift_code}/full')
+def full_correct(shift_code: str, body: FullCorrection, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_or_admin)):
+    reason=body.reason.strip()
+    if len(reason)<3: raise HTTPException(422,'Correction reason required')
+    saved=[]
+    try:
+        db.execute(text('UPDATE at_time_record SET time_record_code=time_record_code WHERE 0')) # serialize SQLite writers without consuming IDs
+        r,events,final=full_snapshot(db,shift_code)
+        if not r['is_active'] or r['is_deleted'] or full_version(r,events)!=body.expected_version: raise HTTPException(409,'Record changed or cancelled; reload')
+        s=rows(db,"SELECT * FROM at_emp_shift WHERE emp_shift_code=:s AND status='ACTIVE' AND shift_type='WORK'",s=shift_code)
+        if len(s)!=1 or s[0]['employee_code']!=r['employee_code']: raise HTTPException(409,'Active linked WORK shift required')
+        a,b=stamp(body.checkin.timestamp),stamp(body.checkout.timestamp if body.checkout else r['checkout'])
+        if not a or (b and (b<a or b-a>timedelta(hours=48))): raise HTTPException(422,'Invalid attendance interval')
+        day=date.fromisoformat(str(r['work_date']))
+        if a.date()<day-timedelta(days=1) or a.date()>day+timedelta(days=1) or (b and b.date()>day+timedelta(days=2)): raise HTTPException(422,'Timestamp outside shift date range')
+        adding_checkout=not r['checkout'] and bool(b)
+        if r['checkout'] and not b: raise HTTPException(422,'Removing checkout is not supported')
+        if adding_checkout and events: raise HTTPException(409,'Historical checkout events require reconciliation')
+        ci=a.strftime('%Y-%m-%d %H:%M:%S'); co=b.strftime('%Y-%m-%d %H:%M:%S') if b else None
+        if rows(db,"SELECT time_record_code FROM at_time_record WHERE employee_code=:e AND time_record_code<>:c AND is_active=1 AND is_deleted=0 AND checkin IS NOT NULL AND checkin<:end AND COALESCE(checkout,'9999-12-31 23:59:59')>:start",e=r['employee_code'],c=r['time_record_code'],end=co or '9999-12-31 23:59:59',start=ci): raise HTTPException(409,'Attendance overlaps another record')
+        changes=hr_plan_values(body.plan,day) if body.plan is not None else {}
+        fields=body.model_fields_set if hasattr(body,'model_fields_set') else body.__fields_set__
+        if 'hr_remark' in fields: changes['hr_remark']=(body.hr_remark or '').strip() or None
+        for direction,punch,ts in [('checkin',body.checkin,ci),('checkout',body.checkout,co)]:
+            if ts is None or punch is None: continue
+            changes[direction]=ts
+            changes.update(hr_location_values(db,r['employee_code'],r['work_date'],punch,direction,r))
+            if punch.image_action not in ('keep','replace','remove'): raise HTTPException(422,'Invalid image action')
+            if punch.image_action=='replace':
+                if not punch.image_data: raise HTTPException(422,'Replacement image required')
+                changes['images_'+direction+'_1']=full_image(db,r,direction,punch.image_data,saved); changes['images_'+direction+'_2']=None
+            elif punch.image_action=='remove': changes['images_'+direction+'_1']=None;changes['images_'+direction+'_2']=None
+        changes={k:v for k,v in changes.items() if r[k]!=v and not (k.endswith('_remark') and not r[k] and not v)}
+        if not changes: raise HTTPException(422,'No changes')
+        out_changed=any(k=='checkout' or k.startswith(('checkout_','images_checkout_')) for k in changes)
+        if out_changed and not final and not adding_checkout: raise HTTPException(409,'Final checkout cannot be uniquely matched; historical events left unchanged')
+        who=actor.employee_code;t=now().strftime('%Y-%m-%d %H:%M:%S.%f')
+        changes.update(updated_by=who,updated_at=t)
+        db.execute(text('UPDATE at_time_record SET '+','.join(k+'=:'+k for k in changes)+' WHERE time_record_code=:code'),dict(changes,code=r['time_record_code']))
+        if out_changed:
+            effective=dict(r,**changes)
+            out={k:effective[k] for k in ('checkout','checkout_location_type','checkout_location_id','checkout_lat','checkout_lng','checkout_remark')};out['image_path']=effective['images_checkout_1'] or effective['images_checkout_2'];out.update(checkout_location_status=effective['checkout_location_status'],checkout_location_assignment_code=effective['checkout_location_assignment_code'])
+            # Keep GPS accuracy, request identity and original creation metadata.
+            if adding_checkout:
+                event=TimeCheckout(time_record_code=r['time_record_code'],employee_code=r['employee_code'],work_date=day,created_by=who,created_at=now(),**out)
+                stage_checkout(db,event)
+                expected_final=event.time_checkout_code
+            else:
+                res=db.execute(text('UPDATE at_time_checkout SET '+','.join(k+'=:'+k for k in out)+' WHERE time_checkout_code=:code AND time_record_code=:parent'),dict(out,code=final['time_checkout_code'],parent=r['time_record_code']))
+                if res.rowcount!=1: raise HTTPException(409,'Final checkout changed')
+                expected_final=final['time_checkout_code']
+        after,after_events,after_final=full_snapshot(db,shift_code)
+        if out_changed and (not after_final or after_final['time_checkout_code']!=expected_final): raise HTTPException(409,'Corrected final checkout would be ambiguous')
+        db.execute(text('INSERT INTO at_time_record_log(time_record_log_code,time_record_code,emp_shift_code,employee_code,action,before_data,after_data,change_reason,changed_by,changed_at) VALUES(:id,:c,:s,:e,\'UPDATE\',:b,:a,:reason,:who,:t)'),dict(id=uuid4().hex,c=r['time_record_code'],s=shift_code,e=r['employee_code'],b=json.dumps(dict(r,final_checkout=final),default=str),a=json.dumps(dict(after,final_checkout=after_final),default=str),reason=reason,who=who,t=t))
+        db.commit()
+        return {'record':after,'version':full_version(after,after_events)}
+    except Exception as exc:
+        db.rollback()
+        for path in saved:
+            try: path.unlink(missing_ok=True)
+            except OSError: pass
+        if isinstance(exc,ImageStorageError): raise HTTPException(422,str(exc)) from exc
+        raise
+
+# ESS_HR_METADATA_V1
+
+# ESS_LIFECYCLE_FLAGS_V1
+
+# ESS_LOCATION_OT_V2
+
+# ESS_HR_FULL_PAGE_PLAN_V1
+
+# ESS_HR_CREATE_V1
+from app.services.attendance_persistence import stage_checkin, stage_checkout, apply_final_checkout
+from app.models.time_checkout import TimeCheckout
+from app.services.scheduling.attendance_schedule import resolve_attendance_plan
+
+class HRCreateAttendance(BaseModel):
+    checkin: FullPunch
+    checkout: FullPunch | None = None
+    reason: str = Field(min_length=3,max_length=1000)
+    hr_remark: str | None = Field(default=None,max_length=1000)
+    plan: HRPlanEdit | None = None
+    expected_version: str
+
+def hr_create_context(db, shift_code):
+    found=rows(db,"SELECT * FROM at_emp_shift WHERE emp_shift_code=:s AND status='ACTIVE' AND shift_type='WORK'",s=shift_code)
+    if len(found)!=1: raise HTTPException(409,'Active WORK shift required')
+    s=found[0]; day=date.fromisoformat(str(s['work_date']))
+    earliest=s['checkin_open_at'] or s['planned_start_at']
+    if day>now().date() or not earliest or datetime.fromisoformat(str(earliest))>now(): raise HTTPException(422,'Shift is not yet eligible for attendance')
+    if rows(db,'SELECT time_record_code FROM at_time_record WHERE emp_shift_code=:s',s=shift_code): raise HTTPException(409,'Attendance already exists, including deleted history')
+    plan=resolve_attendance_plan(db,s['employee_code'],day,session_id=shift_code)
+    if not plan or not plan.snapshot: raise HTTPException(409,'Active employee and shift history required')
+    r=dict(employee_code=s['employee_code'],work_date=str(day),emp_shift_code=shift_code,emp_shift_log_code=plan.snapshot['emp_shift_log_code'],planned_day_type='WORK',planned_work_mode=s['work_mode'],planned_start_at=s['planned_start_at'],planned_end_at=s['planned_end_at'],planned_overtime_mode=s['overtime_mode'],planned_overtime_start_at=s['overtime_start_at'],planned_overtime_end_at=s['overtime_end_at'])
+    return s,r,full_version(s,[plan.snapshot])
+
+@router.get('/shifts/{shift_code}/create')
+def hr_create_detail(shift_code: str, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_or_admin)):
+    s,r,version=hr_create_context(db,shift_code)
+    return dict(record=r,version=version,checkout_editable=True,final_checkout_code=None,locations=rows(db,'SELECT location_id,location_name,latitude,longitude,is_active FROM at_site_location ORDER BY location_name'),assignments=hr_assignment_options(db,r['employee_code'],r['work_date']))
+
+def hr_create_punch(db,s,p,d,ts):
+    if p.image_action not in ('keep','replace','remove') or (p.image_action=='replace' and not p.image_data): raise HTTPException(422,'Invalid image action')
+    return {d:ts,**hr_location_values(db,s['employee_code'],s['work_date'],p,d)}
+
+@router.post('/shifts/{shift_code}/create')
+def hr_create_attendance(shift_code: str, body: HRCreateAttendance, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_or_admin)):
+    saved=[]
+    try:
+        reason=body.reason.strip()
+        if len(reason)<3: raise HTTPException(422,'Creation reason required')
+        db.execute(text('UPDATE at_time_record SET time_record_code=time_record_code WHERE 0'))
+        s,r,version=hr_create_context(db,shift_code)
+        if version!=body.expected_version: raise HTTPException(409,'Shift changed; reload')
+        day=date.fromisoformat(r['work_date']);a=stamp(body.checkin.timestamp);b=stamp(body.checkout.timestamp) if body.checkout else None
+        if not a or (b and (b<a or b-a>timedelta(hours=48))): raise HTTPException(422,'Invalid attendance interval')
+        if not day-timedelta(days=1)<=a.date()<=day+timedelta(days=1) or (b and b.date()>day+timedelta(days=2)): raise HTTPException(422,'Timestamp outside shift date range')
+        ci=a.strftime('%Y-%m-%d %H:%M:%S');co=b.strftime('%Y-%m-%d %H:%M:%S') if b else None
+        if rows(db,'SELECT time_record_code FROM at_time_record WHERE employee_code=:e AND work_date=:d AND emp_shift_code IS NULL AND is_active=1 AND is_deleted=0',e=r['employee_code'],d=str(day)): raise HTTPException(409,'Unlinked historical attendance requires reconciliation')
+        # Parse existing timestamps rather than comparing mixed legacy clock and datetime strings.
+        for old in rows(db,'SELECT work_date,checkin,checkout FROM at_time_record WHERE employee_code=:e AND is_active=1 AND is_deleted=0 AND checkin IS NOT NULL',e=r['employee_code']):
+            def parse_old(v):
+                if not v:return None
+                v=str(v);return datetime.fromisoformat(str(old['work_date'])+' '+v if len(v)<=8 else v)
+            try:
+                start,end=parse_old(old['checkin']),parse_old(old['checkout'])
+                if end and end<start: end+=timedelta(days=1)
+            except (ValueError,TypeError): raise HTTPException(409,'Existing attendance time requires reconciliation')
+            if start<(b or datetime.max) and (end or datetime.max)>a: raise HTTPException(409,'Attendance overlaps another record')
+        if body.plan:r.update(hr_plan_values(body.plan,day))
+        r.update(hr_create_punch(db,s,body.checkin,'checkin',ci))
+        out=hr_create_punch(db,s,body.checkout,'checkout',co) if b else None
+        if body.checkout and not b: raise HTTPException(422,'Checkout timestamp required')
+        who=actor.employee_code
+        r.update(work_date=day,created_by=who,updated_by=who,hr_remark=body.hr_remark,created_at=now(),updated_at=now())
+        for k in ('planned_start_at','planned_end_at','planned_overtime_start_at','planned_overtime_end_at'):
+            if r[k]:r[k]=datetime.fromisoformat(str(r[k]))
+        record=stage_checkin(db,r)
+        identity=dict(work_date=str(day),employee_code=r['employee_code'],time_record_code=record.time_record_code)
+        if body.checkin.image_action=='replace':record.images_checkin_1=full_image(db,identity,'checkin',body.checkin.image_data,saved)
+        if out:
+            event=TimeCheckout(time_record_code=record.time_record_code,employee_code=r['employee_code'],work_date=day,created_by=who,created_at=now(),**out)
+            stage_checkout(db,event)
+            if body.checkout.image_action=='replace':event.image_path=full_image(db,identity,'checkout',body.checkout.image_data,saved)
+            apply_final_checkout(record,event,who)
+        db.flush()
+        after,events,final=full_snapshot(db,shift_code)
+        if out and not final:raise HTTPException(409,'Final checkout synchronization failed')
+        db.execute(text("INSERT INTO at_time_record_log(time_record_log_code,time_record_code,emp_shift_code,employee_code,action,before_data,after_data,change_reason,changed_by,changed_at) VALUES(:id,:c,:s,:e,'CREATE',NULL,:a,:reason,:who,:t)"),dict(id=uuid4().hex,c=record.time_record_code,s=shift_code,e=r['employee_code'],a=json.dumps(dict(after,final_checkout=final,source='HR_MANUAL'),default=str),reason=reason,who=who,t=now().isoformat(sep=' ')))
+        db.commit()
+        return dict(record=after,version=full_version(after,events))
+    except Exception as exc:
+        db.rollback()
+        for path in saved:
+            try:path.unlink(missing_ok=True)
+            except OSError:pass
+        if isinstance(exc,ImageStorageError):raise HTTPException(422,str(exc)) from exc
+        raise

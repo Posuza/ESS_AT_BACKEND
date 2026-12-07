@@ -17,7 +17,6 @@ from app.api.dependencies import (
     require_hr_scope,
 )
 from app.core import get_db
-from app.core.constants import DBConstants
 from app.models.employees import Employees
 from app.models.audit_logs import AuditLog
 from app.models.roles import Role
@@ -211,14 +210,8 @@ def update_hr_location(
     if location is None:
         raise HTTPException(status_code=404, detail="Location not found")
     changes = payload.model_dump(exclude_unset=True, exclude={"updated_by"})
-    if "radius_status" in changes:
-        changes["radius_status"] = changes["radius_status"] or DBConstants.DEFAULT_RADIUS_STATUS
-        if changes["radius_status"] == DBConstants.DEFAULT_RADIUS_STATUS and not changes.get("radius_status_color"):
-            changes["radius_status_color"] = DBConstants.DEFAULT_RADIUS_STATUS_COLOR
-    elif "radius_status_color" in changes and changes["radius_status_color"] is None and location.radius_status == DBConstants.DEFAULT_RADIUS_STATUS:
-        changes["radius_status_color"] = DBConstants.DEFAULT_RADIUS_STATUS_COLOR
     for name, value in changes.items():
-        if value is not None or name in {"remark", "radius_status_color"}:
+        if value is not None or name in {"remark"}:
             setattr(location, name, value)
     location.updated_by = actor.employee_code
     location.updated_at = datetime.now()

@@ -25,7 +25,7 @@ router = APIRouter(prefix="/attendance", tags=["attendance"])
 class ReadinessSubmission(BaseModel):
     status: Literal["READY", "NOT_READY"] = "READY"
     work_date: date | None = None
-    schedule_session_id: Annotated[str,Field(pattern=r"^D[A-Za-z0-9]+[0-9]{8}-[1-9][0-9]*$")] | None = Field(default=None, validation_alias=AliasChoices("day_item_code", "schedule_session_id"))
+    schedule_session_id: Annotated[str,Field(pattern=r"^D[A-Za-z0-9]+[0-9]{8}-[1-9][0-9]*$")] | None = Field(default=None, validation_alias=AliasChoices("emp_shift_code", "day_item_code", "schedule_session_id"))
     remark: str | None = Field(default=None, max_length=500)
 
 
@@ -35,10 +35,13 @@ class ReadinessSubmission(BaseModel):
 def get_my_readiness(
     work_date: date | None = None,
     schedule_session_id: str | None = None,
+    emp_shift_code: str | None = None,
     db: Session = Depends(get_db),
     actor: Employees = None,
 ) -> dict:
-    return readiness_status(db, actor.employee_code, work_date=work_date, session_id=schedule_session_id)
+    if emp_shift_code and schedule_session_id and emp_shift_code != schedule_session_id:
+        raise HTTPException(422, "Conflicting employee shift codes")
+    return readiness_status(db, actor.employee_code, work_date=work_date, session_id=emp_shift_code or schedule_session_id)
 
 
 @router.get("/readiness-list", response_model=ReadyEmployeeList)

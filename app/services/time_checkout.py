@@ -29,6 +29,8 @@ class TimeCheckoutService:
         """
         if record.employee_code != payload.updated_by:
             raise HTTPException(status_code=403, detail="Attendance belongs to another employee")
+        if record.is_void:
+            raise HTTPException(status_code=409, detail="Attendance record is cancelled; contact HR")
         if not record.checkin:
             raise HTTPException(status_code=409, detail="Check in once before checking out")
         if TimeRecordService._is_time_record_linked_to_checkpoint(db, record.time_record_id):
@@ -60,8 +62,7 @@ class TimeCheckoutService:
         )
         if record.schedule_session_id is None:
             TimeRecordService._validate_checkout_after_checkin(record, payload.checkout)
-        shift = db.get(Shift, shift_id)
-        window = build_plan_window(db, plan) if record.schedule_session_id is not None else build_attendance_window(shift, record.work_date)
+        window = build_plan_window(db, plan)
         server_now = datetime.now(ZoneInfo("Asia/Bangkok")).replace(tzinfo=None)
         if not window.checkout_open <= server_now <= window.checkout_close:
             raise HTTPException(status_code=403, detail="Checkout is outside the current shift window")
@@ -86,23 +87,39 @@ class TimeCheckoutService:
             if old_time is not None and new_time < old_time:
                 raise HTTPException(status_code=409, detail="Checkout time cannot be earlier than the last checkout")
 
-        location_type = plan.checkout_location_type if plan else "REGISTERED"
-        if location_type == "UNREGISTERED":
+        location_type = plan.checkout_location_type if plan else "SPECIFIED"
+        if location_type == "UNSPECIFIED":
             if not (payload.checkout_remark or plan.reason):
                 raise HTTPException(status_code=400, detail="Unregistered checkout requires a reason")
             site = None
-        elif plan and plan.work_mode == "WFH" and plan.checkout_location_id is None:
+        elif plan and plan.work_mode == "WFH" and plan.checkout_location_id is None and location_type != "GROUP_ASSIGNMENT":
             raise HTTPException(status_code=403, detail="WFH checkout location is not configured")
         else:
             site = TimeRecordService._validate_plan_location(db, plan, "checkout", payload.current_latitude, payload.current_longitude)
 
-        remark = (payload.checkout_remark or plan.reason) if location_type == "UNREGISTERED" else payload.checkout_remark
+        remark = (payload.checkout_remark or plan.reason) if location_type == "UNSPECIFIED" else payload.checkout_remark
+        # ESS_GROUP_GATE_V1: existing photo/time/GPS checks remain mandatory.
+        from app.services.attendance_group_gate import validate_group_location
+        if location_type == "UNSPECIFIED":
+            lat, lng = TimeRecordService._coerce_current_coordinates(payload.current_latitude, payload.current_longitude)
+            if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+                raise HTTPException(400, detail="Invalid GPS coordinates")
+            group_code = None
+        else:
+            group_code = validate_group_location(db, record.employee_code, record.work_date, site)
+            if location_type == 'GROUP_ASSIGNMENT':
+                from app.services.attendance_group_gate import validate_selected_shift_location
+                group_code = validate_selected_shift_location(db, plan, 'checkout', site)
+        from app.services.attendance_persistence import attendance_type
         row = TimeCheckout(
             time_record_id=record.time_record_id,
             employee_code=record.employee_code,
             work_date=record.work_date,
             checkout=new_time.isoformat(sep=" ",timespec="seconds") if record.schedule_session_id is not None else payload.checkout,
-            checkout_location_type=location_type,
+            checkout_location_type=attendance_type(location_type,group_code),
+            # ESS_TEXT_STATUS_V1
+            checkout_location_status="NORMAL" if location_type in ("SPECIFIED", "GROUP_ASSIGNMENT") and site is not None else "UNKNOWN",
+            checkout_location_assignment_code=group_code,
             checkout_location_id=site.location_id if site else None,
             checkout_lat=payload.current_latitude,
             checkout_lng=payload.current_longitude,
@@ -114,8 +131,9 @@ class TimeCheckoutService:
         )
         image_path = None
         try:
-            db.add(row)
-            db.flush()  # allocate unique checkout record ID before photo path creation
+            # ESS_HR_CREATE_V1
+            from app.services.attendance_persistence import stage_checkout, apply_final_checkout
+            stage_checkout(db,row)
             image_path = ImageStorageService.save_checkout_log_image(
                 image_base64=photo,
                 work_date=record.work_date,
@@ -127,15 +145,7 @@ class TimeCheckoutService:
                 )),
             )
             row.image_path = image_path
-            record.checkout = row.checkout
-            record.checkout_location_type = location_type
-            record.checkout_location_id = site.location_id if site else None
-            record.checkout_lat = payload.current_latitude
-            record.checkout_lng = payload.current_longitude
-            record.checkout_remark = remark
-            record.images_checkout_1 = image_path
-            record.images_checkout_2 = None
-            record.updated_by = payload.updated_by
+            apply_final_checkout(record,row,payload.updated_by)
             db.commit()
             db.refresh(record)
             return record
@@ -149,3 +159,9 @@ class TimeCheckoutService:
             if image_path:
                 TimeRecordService._cleanup_saved_images([image_path])
             raise
+
+# ESS_GROUP_SHIFT_MODE_V1
+
+# ESS_LOCATION_ACTIONS_V1
+
+# ESS_NAMED_SHIFT_GROUP_V1

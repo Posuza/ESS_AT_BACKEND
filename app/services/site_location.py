@@ -92,11 +92,6 @@ class SiteLocationService:
         payload: SiteLocationCreate,
     ) -> SiteLocation:
         data = payload.model_dump()
-        if not data["radius_status"]:
-            data["radius_status"] = DBConstants.DEFAULT_RADIUS_STATUS
-        if data["radius_status"] == DBConstants.DEFAULT_RADIUS_STATUS and not data["radius_status_color"]:
-            data["radius_status_color"] = DBConstants.DEFAULT_RADIUS_STATUS_COLOR
-
         SiteLocationService._validate_employee_exists(
             db=db,
             employee_code=data["created_by"],
@@ -175,13 +170,6 @@ class SiteLocationService:
 
         update_data = payload.model_dump(exclude_unset=True)
         updated_by = update_data.pop("updated_by")
-
-        if "radius_status" in update_data:
-            update_data["radius_status"] = update_data["radius_status"] or DBConstants.DEFAULT_RADIUS_STATUS
-            if update_data["radius_status"] == DBConstants.DEFAULT_RADIUS_STATUS and not update_data.get("radius_status_color"):
-                update_data["radius_status_color"] = DBConstants.DEFAULT_RADIUS_STATUS_COLOR
-        elif "radius_status_color" in update_data and update_data["radius_status_color"] is None and site_location.radius_status == DBConstants.DEFAULT_RADIUS_STATUS:
-            update_data["radius_status_color"] = DBConstants.DEFAULT_RADIUS_STATUS_COLOR
 
         SiteLocationService._validate_employee_exists(
             db=db,

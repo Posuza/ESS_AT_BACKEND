@@ -14,9 +14,11 @@ from sqlalchemy import (
     String,
     Text,
     text,
+    literal,
+    case,
 )
 from sqlalchemy.dialects.mysql import LONGTEXT
-from sqlalchemy.orm import Mapped, mapped_column, synonym
+from sqlalchemy.orm import Mapped, mapped_column, synonym, column_property
 
 from app.core.constants import DBConstants
 from app.core.orm import Base
@@ -24,8 +26,23 @@ from app.core.orm import Base
 IMAGE_TEXT_TYPE = Text().with_variant(LONGTEXT(), "mysql")
 
 
+
+
 class TimeRecord(Base):
     __tablename__ = "at_time_record"
+    # ESS_LOCATION_OT_V2
+    checkin_location_status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'UNKNOWN'"))
+    checkout_location_status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'UNKNOWN'"))
+    planned_overtime_mode: Mapped[str | None] = mapped_column(Text, nullable=True)
+    planned_overtime_start_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    planned_overtime_end_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # ESS_LIFECYCLE_FLAGS_V1
+    is_active: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    is_deleted: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    # ESS_HR_METADATA_V1
+    hr_remark: Mapped[str | None] = mapped_column(Text, nullable=True)
+    checkin_location_assignment_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+    checkout_location_assignment_code: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     __table_args__ = (
         Index(
@@ -63,7 +80,8 @@ class TimeRecord(Base):
 
     # เก็บกะที่ใช้ตรวจเวลาสำหรับรายการใหม่
     # nullable เพื่อรองรับข้อมูลเก่าที่ไม่มี shift_id
-    shift_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # Legacy shift IDs are not stored in the new schema.
+    shift_code = column_property(literal(None))
     shift_id = synonym("shift_code")
 
     work_date: Mapped[date] = mapped_column(
@@ -73,14 +91,15 @@ class TimeRecord(Base):
     )
 
     # Immutable planning snapshot captured when the first punch is written.
-    planned_schedule_assign_id: Mapped[int | None] = mapped_column(Integer)
-    planned_schedule_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    planned_schedule_assign_id = column_property(literal(None))
+    planned_schedule_code = column_property(literal(None))
     planned_schedule_id = synonym("planned_schedule_code")
-    planned_schedule_item_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    planned_schedule_item_code = column_property(literal(None))
     planned_schedule_item_id = synonym("planned_schedule_item_code")
-    day_item_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
-    schedule_session_id = synonym("day_item_code")
-    planned_override_id: Mapped[int | None] = mapped_column(Integer)
+    emp_shift_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    day_item_code = synonym("emp_shift_code")
+    schedule_session_id = synonym("emp_shift_code")
+    planned_override_id = column_property(literal(None))
     planned_day_type: Mapped[str | None] = mapped_column(String(10))
     planned_work_mode: Mapped[str | None] = mapped_column(String(10))
     planned_start_at: Mapped[datetime | None] = mapped_column(DateTime)
@@ -91,7 +110,7 @@ class TimeRecord(Base):
         nullable=True,
     )
 
-    checkin_location_type: Mapped[str | None] = mapped_column(String(12))
+    checkin_location_type: Mapped[str | None] = mapped_column(Text)
 
     checkin_location_id: Mapped[int | None] = mapped_column(
         Integer,
@@ -133,7 +152,7 @@ class TimeRecord(Base):
         nullable=True,
     )
 
-    checkout_location_type: Mapped[str | None] = mapped_column(String(12))
+    checkout_location_type: Mapped[str | None] = mapped_column(Text)
 
     checkout_location_id: Mapped[int | None] = mapped_column(
         Integer,
@@ -190,6 +209,10 @@ class TimeRecord(Base):
         index=True,
     )
 
-    day_item_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Cancellation state: preserve original punches and evidence.
+
+    # Compatibility read expression; inactive or deleted is unavailable.
+    is_void = column_property(case((is_active == 1, 0), else_=1))
+    day_item_version = column_property(literal(None))
 
     # ============================================================

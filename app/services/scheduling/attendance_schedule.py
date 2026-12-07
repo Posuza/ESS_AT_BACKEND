@@ -47,37 +47,71 @@ def resolve_attendance_plan(
     if session_id is not None:
         return sessions[0] if sessions else None
     if sessions:
-        if punch_time and len(sessions) > 1:
+        # REST rows must never mask a working session in legacy day-level callers.
+        working = [row for row in sessions if row.day_type == 'WORK']
+        choices = working or sessions
+        if punch_time and len(choices) > 1:
             clock = datetime.fromisoformat(punch_time if len(punch_time) > 8 else f'{work_date.isoformat()} {punch_time}')
-            return min(sessions, key=lambda row: abs((clock - (row.planned_start_at or clock)).total_seconds()))
-        return sessions[0]
+            return min(choices, key=lambda row: (not (row.planned_start_at and row.planned_end_at and row.planned_start_at <= clock < row.planned_end_at), abs((clock - (row.planned_start_at or clock)).total_seconds())))
+        return choices[0]
 
     return None
 
 
-def published_plans(db, employee_code, work_date, session_id=None, historical=False):
-    conditions = " AND x.day_item_code=:sid" if session_id is not None else ""
+# ESS_CANONICAL_LOCATION_HISTORY_V1
+
+def _canonical_location_type(value):
+    return {'REGISTERED': 'SPECIFIED', 'UNREGISTERED': 'UNSPECIFIED'}.get(value, value) if isinstance(value, str) else value
+
+def _normalize_location_history(value):
+    # In-memory normalization only: never rewrite immutable audit rows.
+    if isinstance(value, dict):
+        return {key: (_canonical_location_type(item) if key in ('type','location_type','checkin_location_type','checkout_location_type') else _normalize_location_history(item)) for key,item in value.items()}
+    if isinstance(value, list):
+        return [_normalize_location_history(item) for item in value]
+    return value
+
+def published_plans(db, employee_code, work_date, session_id=None, historical=False, log_code=None):
+    from fastapi import HTTPException
+    conditions = " AND x.emp_shift_code=:sid" if session_id is not None else ""
     if not historical:
-        conditions += " AND x.is_current=1 AND x.status='PUBLISHED'"
-    rows = db.execute(text("""SELECT x.*, x.reason_snapshot AS reason FROM at_schedule_day_item x
-        WHERE x.employee_code=:employee AND x.work_date=:day""" + conditions +
-        " ORDER BY x.shift_sequence"), {'employee':employee_code,'day':work_date.isoformat(),'sid':session_id}).mappings().all()
+        conditions += " AND x.status='ACTIVE'"
+    rows = db.execute(text("SELECT x.* FROM at_emp_shift x WHERE x.employee_code=:employee AND x.work_date=:day" + conditions + " ORDER BY x.planned_start_at,x.emp_shift_code"),
+        {'employee':employee_code,'day':work_date.isoformat(),'sid':session_id}).mappings().all()
     result=[]
     for row in rows:
-        data=dict(row)
-        data['session_version'] = data['version']
-        data['session_id'] = data['day_item_code']
-        data['shift_id'] = data['shift_code']
-        data['schedule_id'] = data['schedule_code']
-        data['schedule_item_id'] = data['schedule_item_code']
-        for key in ('shift_rules_snapshot','location_rules_snapshot'):
-            data[key]=json.loads(data[key]) if data[key] else None
-        result.append(AttendancePlan(employee_code=employee_code, work_date=work_date,
-            schedule_assign_id=None, schedule_id=row['schedule_code'], schedule_item_id=row['schedule_item_code'],
-            override_id=None, day_type=row['day_type'], shift_id=row['shift_code'], work_mode=row['work_mode'],
-            checkin_location_id=row['checkin_location_id'], checkout_location_id=row['checkout_location_id'],
-            checkin_location_type=row['checkin_location_type'] or 'UNREGISTERED', checkout_location_type=row['checkout_location_type'] or 'UNREGISTERED',
-            reason=row['reason'], planned_start_at=datetime.fromisoformat(str(row['planned_start_at'])) if row['planned_start_at'] else None,
-            planned_end_at=datetime.fromisoformat(str(row['planned_end_at'])) if row['planned_end_at'] else None,
-            schedule_session_id=row['day_item_code'], snapshot=data))
+        live=dict(row)
+        log=db.execute(text("SELECT * FROM at_emp_shift_log WHERE emp_shift_code=:key AND action!='LEGACY_DAY_MIGRATED'" + (" AND emp_shift_log_code=:log" if log_code else "") + " ORDER BY changed_at DESC, CAST(substr(emp_shift_log_code,4) AS INTEGER) DESC LIMIT 1"), {'key':live['emp_shift_code'],'log':log_code}).mappings().first()
+        if not log or not log['after_data']:
+            raise HTTPException(409,'Employee shift history is missing')
+        try:
+            snapshot=json.loads(log['after_data'])
+            legacy=snapshot.get('legacy_event') or {}
+            old=legacy.get('after_data') or {}
+            if isinstance(old,str): old=json.loads(old)
+            frozen=snapshot.get('emp_shift',snapshot)
+            if frozen.get('emp_shift_code') != live['emp_shift_code']:
+                raise ValueError('shift identity')
+            data=_normalize_location_history(dict(frozen if historical else live))
+            if data.get('employee_code')!=employee_code or str(data.get('work_date'))!=work_date.isoformat():
+                raise ValueError('shift owner/date')
+            rules=old.get('shift_rules_snapshot') or snapshot.get('shift_rules_snapshot') or {}
+            locations=old.get('location_rules_snapshot') or snapshot.get('location_rules_snapshot') or {}
+            if isinstance(rules,str): rules=json.loads(rules)
+            if isinstance(locations,str): locations=json.loads(locations)
+            locations=_normalize_location_history(locations)
+        except (ValueError,TypeError,AttributeError):
+            raise HTTPException(409,'Employee shift history is invalid')
+        def dt(k): return datetime.fromisoformat(str(data[k])) if data.get(k) else None
+        # Old wire fields remain aliases during frontend migration; never store legacy IDs.
+        code=live['emp_shift_code']
+        rules.update({k:data.get(k) for k in ('grace_in_minutes','grace_out_minutes','work_minutes','break_minutes','overtime_mode')})
+        data.update(emp_shift_log_code=log['emp_shift_log_code'],session_id=code,day_item_code=code,day_code=code.rsplit('-',1)[0],
+            version=legacy.get('new_version'),session_version=legacy.get('new_version'),shift_rules_snapshot=rules,location_rules_snapshot=locations,
+            schedule_code=None,schedule_name=old.get('schedule_name') or '',reason=old.get('reason_snapshot'))
+        result.append(AttendancePlan(employee_code=employee_code,work_date=work_date,schedule_assign_id=None,schedule_id=None,schedule_item_id=None,override_id=None,
+            day_type=data['shift_type'],shift_id=code if data['shift_type']=='WORK' else None,work_mode=data.get('work_mode'),
+            checkin_location_id=data.get('checkin_location_id'),checkout_location_id=data.get('checkout_location_id'),
+            checkin_location_type=data.get('checkin_location_type') or 'UNSPECIFIED',checkout_location_type=data.get('checkout_location_type') or 'UNSPECIFIED',
+            reason=data.get('reason'),planned_start_at=dt('planned_start_at'),planned_end_at=dt('planned_end_at'),schedule_session_id=code,snapshot=data))
     return result

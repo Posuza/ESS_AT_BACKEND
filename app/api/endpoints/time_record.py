@@ -98,12 +98,16 @@ def get_attendance_eligibility(
     employee_code: str,
     work_date: date = Query(...),
     schedule_session_id: str | None = Query(None),
+    emp_shift_code: str | None = Query(None),
     db: Session = Depends(get_db),
     current_employee: Employees = None,
 ) -> dict:
     """Read-only check-in/out preflight; write endpoints validate again."""
     _require_owner(employee_code, current_employee)
     now = datetime.now(ZoneInfo("Asia/Bangkok")).replace(tzinfo=None)
+    if emp_shift_code is not None and schedule_session_id is not None and emp_shift_code != schedule_session_id:
+        raise HTTPException(422, "Conflicting employee shift codes")
+    schedule_session_id = emp_shift_code or schedule_session_id
     plan = selected_plan(db, employee_code, work_date, schedule_session_id, now)
     windows: dict[str, dict[str, str] | None] = {"checkin": None, "checkout": None}
     allowed = {"checkin": False, "checkout": False}
@@ -238,11 +242,15 @@ def get_latest_attendance_record(
     employee_code: str,
     work_date: date = Query(...),
     schedule_session_id: str | None = Query(None),
+    emp_shift_code: str | None = Query(None),
     db: Session = Depends(get_db),
     current_employee: Employees = None,
 ) -> TimeRecordResponse | None:
     """Return the main attendance record even after checkout (self only)."""
     _require_owner(employee_code, current_employee)
+    if emp_shift_code is not None and schedule_session_id is not None and emp_shift_code != schedule_session_id:
+        raise HTTPException(422, "Conflicting employee shift codes")
+    schedule_session_id = emp_shift_code or schedule_session_id
     plan = selected_plan(db, employee_code, work_date, schedule_session_id)
     return TimeRecordService._get_latest_attendance_time_record_by_employee_raw(db, employee_code, work_date, plan.schedule_session_id if plan else None)
 
@@ -412,6 +420,8 @@ def get_time_record_by_id(
         time_record_id=time_record_id,
     )
     _require_owner(record.employee_code, current_employee)
+    if record.is_void:
+        raise HTTPException(status_code=404, detail="Active attendance record not found")
     return record
 
 

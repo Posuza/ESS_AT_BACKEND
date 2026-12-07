@@ -32,6 +32,7 @@ def resolve_design_rows(settings, rules, dates, assignment_start):
                 selected = lookup.get(('WEEKDAY', None, None, day.isoweekday()), [])
         for sequence, rule in enumerate(selected or [{}], 1):
             item = {k: rule.get(k) for k in ('day_type','shift_code','work_mode','reason','planned_start_time','planned_end_time')}
+            item['shift_code'] = rule.get('shift_template_code') or rule.get('shift_code')
             if item['day_type'] == 'WORK' and not item['work_mode']:
                 item['work_mode'] = 'ONSITE'
             output.append(dict(item, work_date=day.isoformat(), employee_code=None, shift_sequence=sequence))

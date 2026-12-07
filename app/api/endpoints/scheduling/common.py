@@ -20,7 +20,7 @@ from app.models.site_location import SiteLocation
 
 Mode = Literal['hr','team']
 Scope = Literal['FIELD','DEPARTMENT','DIVISION','SECTOR','ZONE','ROUTE','EMPLOYEE']
-LocationType = Literal['REGISTERED','UNREGISTERED']
+LocationType = Literal['SPECIFIED','UNSPECIFIED']
 
 def today(): return datetime.now(ZoneInfo('Asia/Bangkok')).date()
 

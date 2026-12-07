@@ -89,6 +89,8 @@ class TimeRecordService:
             if kind == "checkin"
             else (window.checkout_open, window.checkout_close)
         )
+        if not opened <= now_local() <= closed:
+            raise HTTPException(403, detail=f"{kind} is outside the current assigned shift window")
         parsed = TimeRecordService._parse_check_time(value, work_date)
         matched = resolve_punch_time(
             parsed, work_date, opened, closed,
@@ -746,13 +748,24 @@ class TimeRecordService:
     @staticmethod
     def _validate_plan_location(db, plan, kind, latitude, longitude):
         from types import SimpleNamespace
+        if getattr(plan, kind + '_location_type', None) == 'GROUP_ASSIGNMENT':
+            from app.services.attendance_group_gate import permitted_group_sites
+            actual_lat,actual_lng=TimeRecordService._coerce_current_coordinates(latitude,longitude)
+            matches=[]
+            for site in permitted_group_sites(db,plan.employee_code,plan.work_date,(plan.snapshot or {}).get(kind+'_group_code')):
+                lat,lng,radius,grace=(float(site.latitude),float(site.longitude),float(site.radius_meter or 0),float(site.grace_meter or 0))
+                if not all(isfinite(x) for x in (lat,lng,radius,grace)) or min(radius,grace)<0: continue
+                distance=TimeRecordService._distance_meters(lat1=actual_lat,lng1=actual_lng,lat2=lat,lng2=lng)
+                if distance<=radius+grace: matches.append((distance,site.location_id,site))
+            if not matches: raise HTTPException(403,detail='No permitted group location within GPS radius')
+            return min(matches,key=lambda row:row[:2])[2]
         location_id = getattr(plan, kind + '_location_id', None)
         if plan is None or plan.schedule_session_id is None:
             return TimeRecordService._validate_nearest_attendance_location_gate(db, latitude, longitude, f'{kind} location not found', location_id=location_id)
         rule = ((plan.snapshot or {}).get('location_rules_snapshot') or {}).get(kind) or {}
         try:
             lat,lng,radius,grace = (float(rule[k]) for k in ('latitude','longitude','radius_meter','grace_meter'))
-            if rule['type'] != 'REGISTERED' or rule['id'] != location_id or not all(isfinite(x) for x in (lat,lng,radius,grace)) or min(radius,grace)<0:
+            if rule['type'] != 'SPECIFIED' or rule['id'] != location_id or not all(isfinite(x) for x in (lat,lng,radius,grace)) or min(radius,grace)<0:
                 raise ValueError()
         except (KeyError,TypeError,ValueError):
             raise HTTPException(409, detail='Published location rules are invalid')
@@ -787,6 +800,7 @@ class TimeRecordService:
         employee_code: str | None = None,
         work_date: date | None = None,
     ) -> Any:
+        stmt = stmt.where(TimeRecord.is_void == 0)
         if employee_code:
             stmt = stmt.where(TimeRecord.employee_code == employee_code)
 
@@ -967,12 +981,12 @@ class TimeRecordService:
             TimeRecordService._validate_attendance_shift_window(
                 db, attendance_shift_id, payload.work_date, payload.checkin, "checkin", plan,
             )
-            checkin_location_type = plan.checkin_location_type if plan is not None else "REGISTERED"
-            if checkin_location_type == "UNREGISTERED":
+            checkin_location_type = plan.checkin_location_type if plan is not None else "SPECIFIED"
+            if checkin_location_type == "UNSPECIFIED":
                 if not (payload.checkin_remark or plan.reason) or not (payload.images_checkin_1 or payload.images_checkin_2):
                     raise HTTPException(status_code=400, detail="Unregistered check-in requires a reason and photo")
                 site_location = None
-            elif plan is not None and plan.work_mode == "WFH" and plan.checkin_location_id is None:
+            elif plan is not None and plan.work_mode == "WFH" and plan.checkin_location_id is None and checkin_location_type != "GROUP_ASSIGNMENT":
                 raise HTTPException(status_code=403, detail="WFH check-in location is not configured")
             else:
                 site_location = TimeRecordService._validate_plan_location(db, plan, "checkin", payload.current_latitude, payload.current_longitude)
@@ -1020,17 +1034,12 @@ class TimeRecordService:
         # กติกา:
         # - มาจาก Checkpoint: ใช้ shift_id ที่ Frontend ส่งมา
         # - มาจาก Attendance ปกติ: เก็บกะที่ใช้ตรวจเวลาไว้กับรายการ
-        create_data["shift_id"] = (
-            assignment_shift_id if assignment_id is not None else attendance_shift_id
-        )
-        if assignment_id is None and plan is not None:
+        if assignment_id is not None:
+            raise HTTPException(422, detail="Checkpoint attendance requires the new assignment workflow")
+        if plan is not None:
             create_data.update({
-                "planned_schedule_assign_id": plan.schedule_assign_id,
-                "planned_schedule_id": plan.schedule_id,
-                "planned_schedule_item_id": plan.schedule_item_id,
-                "schedule_session_id": plan.schedule_session_id,
-                "day_item_version": plan.snapshot.get("version") if plan.snapshot else None,
-                "planned_override_id": plan.override_id,
+                "emp_shift_code": plan.schedule_session_id,
+                "emp_shift_log_code": plan.snapshot["emp_shift_log_code"],
                 "planned_day_type": plan.day_type,
                 "planned_work_mode": plan.work_mode,
                 "planned_start_at": plan.planned_start_at,
@@ -1038,8 +1047,31 @@ class TimeRecordService:
             })
 
         create_data["checkin_location_id"] = site_location.location_id if site_location is not None else None
-        create_data["checkin_location_type"] = "REGISTERED" if assignment_id is not None else checkin_location_type
-        if assignment_id is None and checkin_location_type == "UNREGISTERED":
+        create_data["checkin_location_type"] = "SPECIFIED" if assignment_id is not None else checkin_location_type
+        # ESS_TEXT_STATUS_V1: only a successful registered location gate proves validation.
+        create_data["checkin_location_status"] = "NORMAL" if checkin_location_type in ("SPECIFIED", "GROUP_ASSIGNMENT") and site_location is not None else "UNKNOWN"
+        # ESS_GROUP_GATE_V1: preserve original shift/GPS gate, then validate group.
+        from app.services.attendance_group_gate import validate_group_location
+        # Unregistered mode explicitly has no site restriction; keep GPS evidence mandatory.
+        if assignment_id is None and checkin_location_type == "UNSPECIFIED":
+            lat, lng = TimeRecordService._coerce_current_coordinates(payload.current_latitude, payload.current_longitude)
+            if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+                raise HTTPException(400, detail="Invalid GPS coordinates")
+            group_code = None
+        else:
+            group_code = validate_group_location(db, payload.employee_code, payload.work_date, site_location) if assignment_id is None else None
+            if assignment_id is None and checkin_location_type == 'GROUP_ASSIGNMENT':
+                from app.services.attendance_group_gate import validate_selected_shift_location
+                group_code = validate_selected_shift_location(db, plan, 'checkin', site_location)
+        create_data["checkin_location_assignment_code"] = group_code
+        from app.services.attendance_persistence import attendance_type
+        create_data["checkin_location_type"] = attendance_type(checkin_location_type, group_code)
+        if plan is not None and plan.snapshot:
+            for target,source in (("planned_overtime_mode","overtime_mode"),("planned_overtime_start_at","overtime_start_at"),("planned_overtime_end_at","overtime_end_at")):
+                value=plan.snapshot.get(source)
+                if value is not None and target.endswith("_at") and isinstance(value,str): value=datetime.fromisoformat(value)
+                create_data[target]=value
+        if assignment_id is None and checkin_location_type == "UNSPECIFIED":
             create_data["checkin_remark"] = payload.checkin_remark or plan.reason
         create_data["checkin_lat"] = payload.current_latitude
         create_data["checkin_lng"] = payload.current_longitude
@@ -1052,14 +1084,12 @@ class TimeRecordService:
             if not window.checkin_open <= server_punch <= window.checkin_close:
                 raise HTTPException(403, detail="Check-in window has closed")
             create_data["checkin"] = server_punch.isoformat(sep=" ", timespec="seconds")
-        time_record = TimeRecord(**create_data)
-
+        # ESS_HR_CREATE_V1
+        from app.services.attendance_persistence import stage_checkin
         try:
-            db.add(time_record)
+            time_record = stage_checkin(db, create_data)
 
-            # ต้อง flush ก่อน เพื่อให้ได้ time_record_id
-            # สำหรับสร้าง path ของรูปภาพ
-            db.flush()
+            # Shared persistence has already flushed the record.
         except IntegrityError as exc:
             db.rollback()
             raise HTTPException(
@@ -1147,6 +1177,8 @@ class TimeRecordService:
                 detail=OPEN_TIME_RECORD_NOT_FOUND_DETAIL,
             )
 
+        if time_record.is_void:
+            raise HTTPException(status_code=404, detail="No active open attendance record")
         return time_record
 
     @staticmethod
@@ -1175,6 +1207,8 @@ class TimeRecordService:
                 detail=OPEN_TIME_RECORD_NOT_FOUND_DETAIL,
             )
 
+        if time_record.is_void:
+            raise HTTPException(status_code=404, detail="No active open attendance record")
         return time_record
 
     @staticmethod
@@ -1263,8 +1297,8 @@ class TimeRecordService:
                     ),
                     location_name=(
                         display_location.location_name if display_location else "Unregistered location" if (
-                            time_record.checkin_location_type == "UNREGISTERED"
-                            or time_record.checkout_location_type == "UNREGISTERED"
+                            time_record.checkin_location_type == "UNSPECIFIED"
+                            or time_record.checkout_location_type == "UNSPECIFIED"
                         ) else "-"
                     ),
                     status_code=status_code,
@@ -1288,6 +1322,14 @@ class TimeRecordService:
             db=db, employee_code=employee_code, detail=EMPLOYEE_NOT_FOUND_DETAIL,
             for_update=True,
         )
+        # A cancelled punch must be reconciled by HR, not bypassed by a checkout-only row.
+        cancelled = db.scalar(select(TimeRecord.time_record_id).where(
+            TimeRecord.employee_code == employee_code,
+            TimeRecord.work_date == work_date,
+            TimeRecord.is_void == 1,
+        ).limit(1))
+        if cancelled is not None:
+            raise HTTPException(status_code=409, detail="Cancelled attendance exists for this date; contact HR")
         plan = resolve_attendance_plan(db, employee_code, work_date, punch_time=payload.checkout)
         if plan and plan.schedule_session_id is not None:
             raise HTTPException(409, detail="Published checkout requires exact check-in record")
@@ -1296,7 +1338,7 @@ class TimeRecordService:
             db, attendance_shift_id, work_date, payload.checkout, "checkout",
         )
         checkout_location_type = plan.checkout_location_type
-        if checkout_location_type == "UNREGISTERED":
+        if checkout_location_type == "UNSPECIFIED":
             if not (payload.checkout_remark or plan.reason) or not (
                 payload.images_checkout_1 or payload.images_checkout_2
             ):
@@ -1312,6 +1354,7 @@ class TimeRecordService:
                 detail=CHECKOUT_LOCATION_NOT_FOUND_DETAIL,
                 location_id=plan.checkout_location_id,
             )
+        from app.services.attendance_persistence import attendance_type
         time_record = TimeRecord(
             employee_code=employee_code,
             work_date=work_date,
@@ -1320,8 +1363,8 @@ class TimeRecordService:
             checkout_lat=payload.current_latitude,
             checkout_lng=payload.current_longitude,
             checkout_location_id=site_location.location_id if site_location is not None else None,
-            checkout_location_type=checkout_location_type,
-            checkout_remark=(payload.checkout_remark or plan.reason) if checkout_location_type == "UNREGISTERED" else payload.checkout_remark,
+            checkout_location_type=attendance_type(checkout_location_type),
+            checkout_remark=(payload.checkout_remark or plan.reason) if checkout_location_type == "UNSPECIFIED" else payload.checkout_remark,
             planned_schedule_assign_id=plan.schedule_assign_id,
             planned_schedule_id=plan.schedule_id,
             planned_schedule_item_id=plan.schedule_item_id,
@@ -1366,6 +1409,9 @@ class TimeRecordService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=TIME_RECORD_NOT_FOUND_DETAIL,
             )
+
+        if time_record.is_void:
+            raise HTTPException(status_code=409, detail="Attendance record is cancelled; contact HR")
 
         # Attendance accepts repeated checkouts on the same main record; checkpoint
         # records retain the original single-checkout flow.
@@ -1439,8 +1485,8 @@ class TimeRecordService:
             TimeRecordService._validate_attendance_shift_window(
                 db, attendance_shift_id, time_record.work_date, payload.checkout, "checkout",
             )
-            checkout_location_type = plan.checkout_location_type if plan is not None else "REGISTERED"
-            if checkout_location_type == "UNREGISTERED":
+            checkout_location_type = plan.checkout_location_type if plan is not None else "SPECIFIED"
+            if checkout_location_type == "UNSPECIFIED":
                 if not (payload.checkout_remark or plan.reason) or not (payload.images_checkout_1 or payload.images_checkout_2):
                     raise HTTPException(status_code=400, detail="Unregistered check-out requires a reason and photo")
                 site_location = None
@@ -1482,8 +1528,9 @@ class TimeRecordService:
             update_data["shift_id"] = assignment_shift_id
 
         update_data["checkout_location_id"] = site_location.location_id if site_location is not None else None
-        update_data["checkout_location_type"] = "REGISTERED" if assignment_id is not None else checkout_location_type
-        if assignment_id is None and checkout_location_type == "UNREGISTERED":
+        from app.services.attendance_persistence import attendance_type
+        update_data["checkout_location_type"] = attendance_type("SPECIFIED" if assignment_id is not None else checkout_location_type)
+        if assignment_id is None and checkout_location_type == "UNSPECIFIED":
             update_data["checkout_remark"] = payload.checkout_remark or plan.reason
         update_data["checkout_lat"] = payload.current_latitude
         update_data["checkout_lng"] = payload.current_longitude
@@ -1519,3 +1566,11 @@ class TimeRecordService:
         )
 
         return time_record
+
+# ESS_GROUP_SHIFT_MODE_V1
+
+# ESS_ATTENDANCE_WINDOW_CONTROLS_V1
+
+# ESS_LOCATION_ACTIONS_V1
+
+# ESS_NAMED_SHIFT_GROUP_V1

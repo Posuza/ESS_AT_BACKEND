@@ -11,10 +11,19 @@ from app.core.constants import DBConstants
 from app.core.orm import Base
 
 
+
+
 class TimeCheckout(Base):
     """One immutable attendance checkout event per row, linked to the one check-in."""
 
     __tablename__ = "at_time_checkout"
+    # ESS_LOCATION_OT_V2
+    checkout_location_status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'UNKNOWN'"))
+    # ESS_LIFECYCLE_FLAGS_V1
+    is_active: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    is_deleted: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    # ESS_HR_METADATA_V1
+    checkout_location_assignment_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     __table_args__ = (
         Index("ix_checkout_records_employee_work_date", "employee_code", "work_date"),
         Index("ix_checkout_records_parent_checkout", "time_record_code", "checkout"),
@@ -27,7 +36,7 @@ class TimeCheckout(Base):
     employee_code: Mapped[str] = mapped_column(String(DBConstants.EMPLOYEE_CODE_LENGTH), nullable=False)
     work_date: Mapped[date] = mapped_column(Date, nullable=False)
     checkout: Mapped[str] = mapped_column(String(DBConstants.CHECK_TIME_LENGTH), nullable=False)
-    checkout_location_type: Mapped[str | None] = mapped_column(String(12))
+    checkout_location_type: Mapped[str | None] = mapped_column(Text)
     checkout_location_id: Mapped[int | None] = mapped_column(Integer)
     checkout_lat: Mapped[Decimal | None] = mapped_column(DECIMAL(8, 6))
     checkout_lng: Mapped[Decimal | None] = mapped_column(DECIMAL(9, 6))

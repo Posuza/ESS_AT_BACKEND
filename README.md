@@ -1,5 +1,7 @@
 # Local development database
 
+Group location assignments can be selected for employee shift check-in and checkout without fixing one site in advance. The shift stores `checkin_location_assignment_code` or `checkout_location_assignment_code`; the employee chooses an active site in that assignment when recording attendance. Apply `app/scripts/add_shift_location_assignment_codes.sql` to another SQLite copy before starting this backend. The local `database/guts_ess_final.db` has the columns, with a backup at `database/guts_ess_final.before_shift_group_locations.db`.
+
 The live attendance, checkpoint, shift, site, reporting, and authorization tables use the `at_` prefix in `guts_ess_dev.db`. Examples include `at_time_record`, `at_shifts`, `at_site_location`, `at_assignment`, `at_schedule`, `at_report_export_job`, `at_authority`, `at_policies`, `at_policy_assignments`, `at_action_registry`, and `at_action_logs`. Core organization and account tables such as `employees`, `fields`, `departments`, `divisions`, `routes`, and `roles` keep their names. API paths and response fields keep their existing names; only physical table names changed.
 
 `at_action_registry` defines available actions; `at_action_logs` records action and decision history. They were renamed from `at_action_definitions` and `at_action_events` without changing rows or keys. For another SQLite database, run `python3 database/rename_action_tables.py path/to/database.db` before starting the updated backend. The migration backs up the file and can be rerun safely.

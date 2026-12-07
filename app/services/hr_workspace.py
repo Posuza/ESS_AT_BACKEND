@@ -18,7 +18,7 @@ from app.models.fields import Field as OrganizationField
 from app.models.policy import PolicyRecord
 from app.models.positions import Position
 from app.models.roles import Role
-from app.models.shift import Shift
+from app.models.shift_template import ShiftTemplate
 from app.models.site_location import SiteLocation
 from app.api.dependencies.authorization.management_scope import visible_management_employee_codes
 
@@ -28,9 +28,11 @@ def _full_hr_access(db: Session, actor: Employees) -> bool:
     return bool(role and role.role_name.strip().lower() in {"hr", "admin", "super admin"})
 
 
-def build_hr_workspace(db: Session, actor: Employees) -> dict:
+def build_hr_workspace(db: Session, actor: Employees, *, include_self: bool = False) -> dict:
     full_access = _full_hr_access(db, actor)
     visible_codes = None if full_access else set(visible_management_employee_codes(db, actor, team_only=True))
+    if visible_codes is not None and include_self:
+        visible_codes.add(actor.employee_code)
     departments = list(db.scalars(select(Department).order_by(Department.department_name)))
     divisions = list(db.scalars(select(Divisions).order_by(Divisions.division_name)))
     employee_query = select(Employees).order_by(Employees.employee_code)
@@ -56,7 +58,7 @@ def build_hr_workspace(db: Session, actor: Employees) -> dict:
         return verdict.result == "ALLOW"
     fields = list(db.scalars(select(OrganizationField).order_by(OrganizationField.field_name)))
     positions = list(db.scalars(select(Position).order_by(Position.position_name)))
-    shifts = list(db.scalars(select(Shift).where(Shift.mark_flag.is_(False)).order_by(Shift.shift_id)))
+    shifts = list(db.scalars(select(ShiftTemplate).where(ShiftTemplate.mark_flag.is_(False)).order_by(ShiftTemplate.shift_template_code)))
     policies = list(db.scalars(select(PolicyRecord).order_by(PolicyRecord.policy_code))) if full_access else []
     locations = list(db.scalars(select(SiteLocation).order_by(SiteLocation.location_id)))
     if not full_access:
@@ -78,7 +80,9 @@ def build_hr_workspace(db: Session, actor: Employees) -> dict:
         "positions": [{"id": p.position_id, "name": p.position_name} for p in positions],
         "shifts": [{"id": s.shift_code, "shift_code": s.shift_code, "shift_template_code": s.shift_template_code, "template_id": s.shift_template_code, "name": s.shift_name, "code": s.shift_code,
                     "start": str(s.start_time)[:5], "end": str(s.end_time)[:5], "is_active": bool(s.is_active),
-                    "crosses_midnight": bool(s.crosses_midnight), "break_minutes": s.break_minutes,
+                    # ESS_TEMPLATE_LOCATIONS_V1
+                    "checkin_location_type": s.checkin_location_type, "checkin_location_id": s.checkin_location_id, "checkin_group_code": s.checkin_group_code, "checkout_location_type": s.checkout_location_type, "checkout_location_id": s.checkout_location_id, "checkout_group_code": s.checkout_group_code,
+                    "shift_type": s.shift_type, "crosses_midnight": bool(s.crosses_midnight), "break_minutes": s.break_minutes,
                     "break_start_time": str(s.break_start_time)[:5] if s.break_start_time else None,
                     "break_end_time": str(s.break_end_time)[:5] if s.break_end_time else None,
                     "work_minutes": s.work_minutes, "grace_in_minutes": s.grace_in_minutes, "grace_out_minutes": s.grace_out_minutes,
@@ -95,7 +99,7 @@ def build_hr_workspace(db: Session, actor: Employees) -> dict:
         "schedules": [],
         "assignments": [],
         "overrides": [],
-        "locations": [{"id": l.location_id, "contract_code": l.contract_code, "name": l.location_name, "latitude": float(l.latitude), "longitude": float(l.longitude), "radius_meter": l.radius_meter, "grace_meter": l.grace_meter, "remark": l.remark, "radius_status": l.radius_status, "radius_status_color": l.radius_status_color, "remark_status": l.radius_status, "location_detail": l.location_detail, "is_active": bool(l.is_active),
+        "locations": [{"id": l.location_id, "contract_code": l.contract_code, "name": l.location_name, "latitude": float(l.latitude), "longitude": float(l.longitude), "radius_meter": l.radius_meter, "grace_meter": l.grace_meter, "remark": l.remark, "location_detail": l.location_detail, "is_active": bool(l.is_active),
                          "created_by": l.created_by, "updated_by": l.updated_by,
                          "created_at": l.created_at.isoformat() if l.created_at else None,
                          "updated_at": l.updated_at.isoformat() if l.updated_at else None} for l in locations],

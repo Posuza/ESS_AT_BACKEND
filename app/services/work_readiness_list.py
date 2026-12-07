@@ -185,7 +185,7 @@ def build_readiness_day_detail(db: Session, employee_code: str, work_date: date,
     ).all()
     attendance_rows = db.scalars(
         select(TimeRecord)
-        .where(TimeRecord.employee_code == employee_code, TimeRecord.work_date == work_date)
+        .where(TimeRecord.is_void == 0, TimeRecord.employee_code == employee_code, TimeRecord.work_date == work_date)
         .order_by(func.length(TimeRecord.time_record_id).desc(), TimeRecord.time_record_id.desc())
     ).all() if attendance_access else []
 
@@ -193,8 +193,8 @@ def build_readiness_day_detail(db: Session, employee_code: str, work_date: date,
         location = db.get(SiteLocation, location_id) if location_id is not None else None
         return {
             "location_id": location.location_id if location else None,
-            "location_type": "REGISTERED" if location else "UNREGISTERED",
-            "location_name": location.location_name if location else "สถานที่นอกระบบ" if location_type == "UNREGISTERED" else "ไม่ระบุสถานที่",
+            "location_type": "SPECIFIED" if location else "UNSPECIFIED",
+            "location_name": location.location_name if location else "สถานที่นอกระบบ" if location_type == "UNSPECIFIED" else "ไม่ระบุสถานที่",
             "latitude": float(location.latitude) if location else None,
             "longitude": float(location.longitude) if location else None,
             "radius_meter": location.radius_meter if location else None,

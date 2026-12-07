@@ -148,6 +148,8 @@ def create_simulated_request(
     record = db.get(TimeRecord, payload.time_record_id)
     if record is None or record.employee_code != payload.employee_code:
         raise HTTPException(status_code=400, detail="Attendance record does not belong to employee")
+    if record.is_void:
+        raise HTTPException(status_code=409, detail="Cancelled attendance cannot be approved")
     request_id = "SIM-REQ-" + uuid4().hex[:12]
     event_id = _append_event(
         db, request_id=request_id, employee_code=payload.employee_code,
@@ -181,6 +183,9 @@ def record_simulated_decision(
     details = json.loads(request["details_json"])
     if not details.get("simulation_only") or payload.approver_role not in ROUTES[details["approval_route"]]:
         raise HTTPException(status_code=400, detail="Approver role is not required for this request")
+    record = db.get(TimeRecord, details["time_record_id"])
+    if record is None or record.is_void:
+        raise HTTPException(status_code=409, detail="Attendance is missing or cancelled")
     prior_steps = db.execute(text("""
         SELECT decision,details_json FROM at_action_logs
         WHERE event_type='SIMULATED_APPROVAL_STEP' AND resource_id=:request_id

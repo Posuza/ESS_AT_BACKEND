@@ -7,9 +7,25 @@ must perform the same validation. Canonical code relationships are checked befor
 from fastapi import HTTPException
 from sqlalchemy import event, text
 
-REFERENCES = (('at_shift', 'shift_template_code', 'at_shift_template', 'shift_template_code'), ('at_schedule', 'source_schedule_template_code', 'at_schedule_template', 'schedule_template_code'), ('at_schedule_template', 'source_schedule_code', 'at_schedule', 'schedule_code'), ('at_schedule_template_item', 'schedule_template_code', 'at_schedule_template', 'schedule_template_code'), ('at_schedule_item', 'schedule_code', 'at_schedule', 'schedule_code'), ('at_schedule_item', 'shift_code', 'at_shift', 'shift_code'), ('at_schedule_item', 'previous_schedule_item_code', 'at_schedule_item', 'schedule_item_code'), ('at_schedule_member', 'schedule_code', 'at_schedule', 'schedule_code'), ('at_schedule_rolling_rule', 'schedule_code', 'at_schedule', 'schedule_code'), ('at_schedule_day_item', 'schedule_code', 'at_schedule', 'schedule_code'), ('at_schedule_day_item', 'schedule_member_code', 'at_schedule_member', 'schedule_member_code'), ('at_schedule_day_item', 'schedule_item_code', 'at_schedule_item', 'schedule_item_code'), ('at_schedule_day_item', 'shift_code', 'at_shift', 'shift_code'), ('at_schedule_day_item', 'previous_day_item_code', 'at_schedule_day_item', 'day_item_code'), ('at_schedule_day_item', 'day_code', 'at_schedule_day', 'day_code'), ('at_schedule_day_log', 'day_code', 'at_schedule_day', 'day_code'), ('at_schedule_day_item_log', 'day_code', 'at_schedule_day', 'day_code'), ('at_schedule_day_item_log', 'day_item_code', 'at_schedule_day_item', 'day_item_code'), ('at_schedule_day_item_log', 'previous_day_item_code', 'at_schedule_day_item', 'day_item_code'), ('at_time_record', 'shift_code', 'at_shift', 'shift_code'), ('at_time_record', 'planned_schedule_code', 'at_schedule', 'schedule_code'), ('at_time_record', 'planned_schedule_item_code', 'at_schedule_item', 'schedule_item_code'), ('at_time_record', 'day_item_code', 'at_schedule_day_item', 'day_item_code'), ('at_time_checkout', 'time_record_code', 'at_time_record', 'time_record_code'), ('at_work_readiness', 'day_item_code', 'at_schedule_day_item', 'day_item_code'), ('at_assignment', 'schedule_item_code', 'at_schedule_item', 'schedule_item_code'), ('at_assignment', 'time_record_code', 'at_time_record', 'time_record_code'), ('at_assignment', 'parent_assignment_code', 'at_assignment', 'assignment_code'), ('at_assignment_change_log', 'assignment_code', 'at_assignment', 'assignment_code'), ('employees', 'shift_code', 'at_shift', 'shift_code'), ('position_change_logs', 'from_shift_code', 'at_shift', 'shift_code'), ('position_change_logs', 'to_shift_code', 'at_shift', 'shift_code'), ('route_change_logs', 'from_shift_code', 'at_shift', 'shift_code'), ('route_change_logs', 'to_shift_code', 'at_shift', 'shift_code'), ('at_schedule_member', 'employee_code', 'employees', 'employee_code'), ('at_schedule_day', 'employee_code', 'employees', 'employee_code'), ('at_schedule_day_item', 'employee_code', 'employees', 'employee_code'))
-
-MATCHES = (('at_schedule_day_item', 'day_code', 'at_schedule_day', 'day_code', ('employee_code', 'work_date')), ('at_time_record', 'day_item_code', 'at_schedule_day_item', 'day_item_code', ('employee_code', 'work_date')), ('at_work_readiness', 'day_item_code', 'at_schedule_day_item', 'day_item_code', ('employee_code', 'work_date')), ('at_time_checkout', 'time_record_code', 'at_time_record', 'time_record_code', ('employee_code', 'work_date')), ('at_schedule_day_item', 'schedule_member_code', 'at_schedule_member', 'schedule_member_code', ('employee_code', 'schedule_code')), ('at_schedule_day_item', 'schedule_item_code', 'at_schedule_item', 'schedule_item_code', ('schedule_code',)))
+REFERENCES = (
+    ('at_schedule_template_item','schedule_template_code','at_schedule_template','schedule_template_code'),
+    ('at_emp_shift','employee_code','employees','employee_code'),
+    ('at_time_record','emp_shift_code','at_emp_shift','emp_shift_code'),
+    ('at_work_readiness','emp_shift_code','at_emp_shift','emp_shift_code'),
+    ('at_work_readiness','emp_shift_log_code','at_emp_shift_log','emp_shift_log_code'),
+    ('at_time_checkout','time_record_code','at_time_record','time_record_code'),
+    ('at_assignment','emp_shift_code','at_emp_shift','emp_shift_code'),
+    ('at_assignment','time_record_code','at_time_record','time_record_code'),
+    ('at_assignment','parent_assignment_code','at_assignment','assignment_code'),
+    ('at_assignment_change_log','assignment_code','at_assignment','assignment_code'),
+)
+MATCHES = (
+    ('at_time_record','emp_shift_code','at_emp_shift','emp_shift_code',('employee_code','work_date')),
+    ('at_work_readiness','emp_shift_code','at_emp_shift','emp_shift_code',('employee_code','work_date')),
+    ('at_work_readiness','emp_shift_log_code','at_emp_shift_log','emp_shift_log_code',('emp_shift_code',)),
+    ('at_time_checkout','time_record_code','at_time_record','time_record_code',('employee_code','work_date')),
+    ('at_assignment','emp_shift_code','at_emp_shift','emp_shift_code',('work_date',)),
+)
 
 def validate_references(session):
     for child, column, parent, key in REFERENCES:
@@ -20,10 +36,19 @@ def validate_references(session):
         if bad:
             raise HTTPException(409, f"Invalid reference: {child}.{column} -> {parent}.{key}")
 
-    for table in ("at_time_record", "at_work_readiness"):
-        bad = session.execute(text(f"SELECT 1 FROM {table} r JOIN at_schedule_day_item i ON i.day_item_code=r.day_item_code WHERE r.day_item_version IS NOT i.version LIMIT 1")).first()
-        if bad:
-            raise HTTPException(409, f"Schedule item version mismatch: {table}")
+    bad=session.execute(text("""SELECT 1 FROM at_time_record r
+        LEFT JOIN at_attendance_schema_migration_archive a ON a.source_table='at_time_record' AND a.record_code=r.time_record_code
+        LEFT JOIN at_emp_shift_log l ON l.emp_shift_log_code=json_extract(a.original_data,'$.emp_shift_log_code') AND l.emp_shift_code=r.emp_shift_code
+        WHERE r.emp_shift_code IS NOT NULL AND l.emp_shift_log_code IS NULL LIMIT 1""")).first()
+    if bad: raise HTTPException(409,'Invalid archived attendance shift revision')
+
+    # History may outlive a current shift only after a recorded deletion.
+    bad = session.execute(text("""SELECT 1 FROM at_emp_shift_log l
+        WHERE NOT EXISTS (SELECT 1 FROM at_emp_shift s WHERE s.emp_shift_code=l.emp_shift_code)
+        AND NOT EXISTS (SELECT 1 FROM at_emp_shift_log d WHERE d.emp_shift_code=l.emp_shift_code
+        AND d.action='DELETED' AND d.before_data IS NOT NULL) LIMIT 1""")).first()
+    if bad:
+        raise HTTPException(409, "Missing shift deletion history")
 
     for child, column, parent, key, fields in MATCHES:
         mismatch = ' OR '.join(f'c."{f}" IS NOT p."{f}"' for f in fields)

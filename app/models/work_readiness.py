@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from sqlalchemy import Date, DateTime, Index, Integer, String, Text, text
-from sqlalchemy.orm import Mapped, mapped_column, synonym
+from sqlalchemy import Date, DateTime, Index, Integer, literal, String, Text, text
+from sqlalchemy.orm import Mapped, mapped_column, synonym, column_property
 from app.core.orm import Base
 
 
@@ -12,8 +12,10 @@ class WorkReadiness(Base):
     __tablename__ = "at_work_readiness"
     __table_args__ = (Index("ix_at_work_readiness_employee_date_id", "employee_code", "work_date", "readiness_code"),)
 
-    day_item_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
-    schedule_session_id = synonym("day_item_code")
+    emp_shift_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    emp_shift_log_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    day_item_code = synonym("emp_shift_code")
+    schedule_session_id = synonym("emp_shift_code")
     readiness_code: Mapped[str] = mapped_column(String(80), primary_key=True, nullable=False)
     readiness_id = synonym("readiness_code")
     employee_code: Mapped[str] = mapped_column(String(20), nullable=False)
@@ -24,4 +26,4 @@ class WorkReadiness(Base):
     created_by: Mapped[str] = mapped_column(String(20), nullable=False)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
-    day_item_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    day_item_version = column_property(literal(None))

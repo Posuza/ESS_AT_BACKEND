@@ -25,7 +25,7 @@ def resolve_day_item(db, employee_code, work_date, reference):
         raise HTTPException(422, "Invalid schedule day item code")
     if work_date is None:
         raise HTTPException(422, "work_date is required with a schedule day item")
-    result = db.execute(text("SELECT day_item_code FROM at_schedule_day_item WHERE day_item_code=:key AND employee_code=:employee AND work_date=:day AND is_current=1 AND status='PUBLISHED'"), {"key": reference, "employee": employee_code, "day": work_date.isoformat()}).scalar_one_or_none()
+    result = db.execute(text("SELECT emp_shift_code FROM at_emp_shift WHERE emp_shift_code=:key AND employee_code=:employee AND work_date=:day AND status='ACTIVE'"), {"key": reference, "employee": employee_code, "day": work_date.isoformat()}).scalar_one_or_none()
     if result is None:
         raise HTTPException(409, "Published session is no longer available for this employee/date")
     return result

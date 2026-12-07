@@ -741,6 +741,7 @@ def _get_time_record_flags(
             TimeRecord.work_date, TimeRecord.checkin_location_id,
             TimeRecord.checkout_location_id,
         ).distinct().where(
+            TimeRecord.is_void == 0,
             TimeRecord.work_date.between(min_cycle_start, max_lookup_workday),
             or_(TimeRecord.checkin.is_not(None), TimeRecord.checkout.is_not(None)),
             or_(

@@ -35,15 +35,16 @@ def _to_iso(value: datetime | None) -> str | None:
 def _active_night_plan(db: Session, employee_code: str, now: datetime) -> AttendancePlan | None:
     """Preserve an overnight shift's original work date until it ends."""
     prior_date = now.date() - timedelta(days=1)
-    plan = resolve_attendance_plan(db, employee_code, prior_date)
-    if plan is None or plan.day_type != "WORK" or plan.shift_id is None:
-        return None
-    try:
-        window = build_plan_window(db, plan)
-    except HTTPException:
-        return None
-    if window.start <= now < window.end and window.end.date() > prior_date:
-        return plan
+    from app.services.attendance_schedule import published_plans
+    for plan in published_plans(db, employee_code, prior_date):
+        if plan.day_type != "WORK" or plan.shift_id is None:
+            continue
+        try:
+            window = build_plan_window(db, plan)
+        except HTTPException:
+            continue
+        if window.start <= now < window.end and window.end.date() > prior_date:
+            return plan
     return None
 
 
@@ -56,11 +57,9 @@ def _work_date(db: Session, employee_code: str, now: datetime) -> date:
     if now.time() < time(6, 0):
         today = resolve_attendance_plan(db, employee_code, now.date())
         if today and today.day_type == "WORK" and today.shift_id is not None:
-            shift = db.get(Shift, today.shift_id)
-            if shift is not None and shift.is_active:
-                window = build_attendance_window(shift, today.work_date)
-                if window.checkin_open <= now <= window.checkin_close:
-                    return today.work_date
+            window = build_plan_window(db, today)
+            if window.checkin_open <= now <= window.checkin_close:
+                return today.work_date
         return now.date() - timedelta(days=1)
     return now.date()
 
@@ -73,18 +72,35 @@ def _find(db: Session, employee_code: str, work_date: date, session_id: str | No
     ).order_by(func.length(WorkReadiness.readiness_id).desc(), WorkReadiness.readiness_id.desc()).limit(1))
 
 
+def _window_permissions(db, plan, current):
+    result = {"checkin_window_open": False, "checkout_window_open": False, "readiness_window_open": False}
+    if not plan or plan.day_type != "WORK" or plan.shift_id is None:
+        return result
+    try:
+        window = build_plan_window(db, plan)
+    except HTTPException:
+        return result
+    result["checkin_window_open"] = window.checkin_open <= current <= window.checkin_close
+    result["checkout_window_open"] = window.checkout_open <= current <= window.checkout_close
+    result["readiness_window_open"] = result["checkin_window_open"] and current < window.end
+    return result
+
+
 def readiness_status(db: Session, employee_code: str, *, now: datetime | None = None, work_date: date | None = None, session_id: str | None = None) -> dict:
     current = _local_naive(now or bangkok_now())
     plan = selected_plan(db, employee_code, work_date, session_id, current)
     work_date = plan.work_date if plan and plan.schedule_session_id is not None else (work_date or _work_date(db, employee_code, current))
     session_id = plan.schedule_session_id if plan else None
     row = _find(db, employee_code, work_date, session_id)
-    status = row.status if row else "NONE"
+    status = row.status if row and plan and plan.day_type == "WORK" else "NONE"
     return {
+        **_window_permissions(db, plan, current),
         "ready": status == "READY",
         "schedule_session_id": session_id,
         "day_code": plan.snapshot.get("day_code") if plan and plan.snapshot else None,
-        "day_item_code": plan.snapshot.get("day_item_code") if plan and plan.snapshot else None,
+        "emp_shift_code": session_id,
+        "emp_shift_log_code": row.emp_shift_log_code if row else (plan.snapshot.get("emp_shift_log_code") if plan and plan.snapshot else None),
+        "day_item_code": session_id,
         "day_item_version": plan.snapshot.get("session_version") if plan and plan.snapshot else None,
         "status": status,
         "work_date": work_date.isoformat(),
@@ -131,8 +147,8 @@ def set_readiness(
     if plan is None or plan.day_type != "WORK" or plan.shift_id is None:
         raise HTTPException(status_code=409, detail="วันนี้ไม่มีตารางกะทำงานสำหรับยืนยันความพร้อม")
     window = build_plan_window(db, plan)
-    if status == "READY" and window.end <= current:
-        raise HTTPException(status_code=409, detail="กะงานนี้สิ้นสุดแล้ว กรุณาตรวจสอบตารางงาน")
+    if not _window_permissions(db, plan, current)["readiness_window_open"]:
+        raise HTTPException(status_code=403, detail=f"แจ้งความพร้อมได้เฉพาะช่วง {window.checkin_open:%d/%m %H:%M} – {window.checkin_close:%d/%m %H:%M} น.")
 
     # Do not reverse to NOT_READY after a real check-in has been recorded.
     if status == "NOT_READY" and db.scalar(select(TimeRecord.time_record_id).where(
@@ -147,8 +163,8 @@ def set_readiness(
         employee_code=employee_code,
         work_date=work_date,
         status=status,
-        schedule_session_id=session_id,
-        day_item_version=plan.snapshot.get("version") if plan.snapshot else None,
+        emp_shift_code=session_id,
+        emp_shift_log_code=plan.snapshot["emp_shift_log_code"],
         remark=cleaned if status == "NOT_READY" else None,
         created_at=current,
         created_by=employee_code,
@@ -160,3 +176,5 @@ def set_readiness(
 def mark_ready(db: Session, employee_code: str, *, now: datetime | None = None) -> dict:
     """Compatibility wrapper for existing callers."""
     return set_readiness(db, employee_code, status="READY", now=now)
+
+# ESS_ATTENDANCE_WINDOW_CONTROLS_V1

@@ -5,8 +5,8 @@ from .roster_repository import LOC, fail, one
 from .roster_validation import validate
 
 def snapshot_site(db,kind,id,cache):
-    if kind=='UNREGISTERED' and id is None: return {'type':kind,'id':None,'name':None}
-    if kind!='REGISTERED' or id is None: fail('Unresolved location')
+    if kind=='UNSPECIFIED' and id is None: return {'type':kind,'id':None,'name':None}
+    if kind!='SPECIFIED' or id is None: fail('Unresolved location')
     if id not in cache:
         s=one(db,'SELECT location_id,location_name,latitude,longitude,radius_meter,grace_meter,is_active FROM at_site_location WHERE location_id=:id',id=id)
         if not s or not s['is_active']: fail(f'Inactive or missing site {id}')
