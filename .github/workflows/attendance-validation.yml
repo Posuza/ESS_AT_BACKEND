@@ -1,7 +1,5 @@
 name: Attendance backend validation
 on:
-  push:
-    branches: [mysql-production-compatibility]
   workflow_dispatch:
 permissions:
   contents: read
