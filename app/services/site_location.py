@@ -26,7 +26,7 @@ from app.schemas.site_location import (
 )
 
 
-LOCATION_ASSIGNED_MESSAGE = "สถานที่นี้ถูกกำหนดอยู่ในกลุ่มสิทธิ์สถานที่ กรุณานำสถานที่ออกจากกลุ่มก่อนแก้ไขหรือลบ"
+LOCATION_ASSIGNED_MESSAGE = "สถานที่นี้ถูกกำหนดอยู่ในกลุ่มสิทธิ์สถานที่ กรุณานำสถานที่ออกจากกลุ่มก่อนเปลี่ยนสถานะหรือลบ"
 
 def location_owner_codes(db, actor):
     scope = resolve_management_scope(db, actor)
@@ -205,8 +205,11 @@ class SiteLocationService:
                 detail="Only the creator or HR/Admin may update this location",
             )
 
-        require_unassigned_location(db, site_location)
         update_data = payload.model_dump(exclude_unset=True)
+        # Assigned locations may be edited by authorized owners/managers.
+        # Changing active status remains prohibited while assignments exist.
+        if "is_active" in update_data and update_data["is_active"] != site_location.is_active:
+            require_unassigned_location(db, site_location)
         updated_by = update_data.pop("updated_by")
 
         SiteLocationService._validate_employee_exists(
