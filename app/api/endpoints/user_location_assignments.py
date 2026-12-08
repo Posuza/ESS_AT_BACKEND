@@ -48,7 +48,7 @@ def put(db,name,values,filters=None):
     return db.execute(stmt.values(**data))
 
 # ESS_LOCATION_ORG_SCOPE_V3
-from app.api.dependencies.authorization.management_scope import resolve_management_scope
+from app.api.dependencies.authorization.management_scope import resolve_management_scope, visible_management_employee_codes
 
 def allowed_team(db, actor):
     if not actor or not actor.is_active:
@@ -57,16 +57,8 @@ def allowed_team(db, actor):
     if scope is None:
         raise HTTPException(403, 'Management permission required')
     if scope.kind=='ALL': return None
-    # Use the same organization boundary as scheduling. Include inactive
-    # employees for historical authorization; creation still validates active members.
-    keys={'FIELD':('field_id',),'DEPARTMENT':('field_id','department_id'),
-          'DIVISION':('field_id','department_id','division_id'),
-          'ROUTE':('field_id','department_id','division_id','route_id')}.get(scope.kind)
-    if not keys: raise HTTPException(403,'Unsupported management scope')
-    params={('routes_id' if k=='route_id' else k):getattr(scope,k,None) for k in keys}
-    if any(not isinstance(v,int) or v<=0 for v in params.values()):
-        raise HTTPException(403,'Incomplete management scope')
-    return {r['employee_code'] for r in read(db,'employees','employee_code',params)}
+    # Preserve historical memberships while sharing the same team boundary.
+    return set(visible_management_employee_codes(db, actor, include_inactive=True))
 
 def require_hr(db,actor):
     allowed_team(db,actor)
