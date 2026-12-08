@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from app.core.table_registry import get_table
+from app.core.at_auditlog import dedicated_history
 from sqlalchemy import select, Table, MetaData, func, literal, or_, and_, insert, update, delete, JSON, Date, DateTime, Time
 from sqlalchemy.sql import quoted_name
 from sqlalchemy.orm import Session
@@ -613,6 +614,7 @@ def preview_employee_schedule(mode:Mode,p:EmployeeScheduleInput,db:Session=Depen
             'can_submit':not conflicts,'conflicts':conflicts}
 
 @router.post('/{mode}/employee-shifts/schedule')
+@dedicated_history
 @authen.employee
 def create_employee_schedule(mode:Mode,p:EmployeeScheduleInput,db:Session=Depends(get_db),actor:Employees=None):
     write_access(db,actor,mode)
@@ -630,6 +632,7 @@ def create_employee_schedule(mode:Mode,p:EmployeeScheduleInput,db:Session=Depend
         raise
 
 @router.post('/{mode}/employee-shifts')
+@dedicated_history
 @authen.employee
 def create_shift(mode:Mode,p:ShiftInput,db:Session=Depends(get_db),actor:Employees=None):
     write_access(db,actor,mode);scope(db,actor,mode,p.employee_code);writer_lock(db)
@@ -652,6 +655,7 @@ class CopyInput(BaseModel):
     work_date:date
 
 @router.post('/{mode}/employee-shifts/{code}/copy')
+@dedicated_history
 @authen.employee
 def copy_shift(mode:Mode,code:str,p:CopyInput,db:Session=Depends(get_db),actor:Employees=None):
     write_access(db,actor,mode);scope(db,actor,mode,p.employee_code);writer_lock(db)
@@ -666,6 +670,7 @@ def copy_shift(mode:Mode,code:str,p:CopyInput,db:Session=Depends(get_db),actor:E
     return persist_new_shift(db,actor,payload)
 
 @router.patch('/{mode}/employee-shifts/{code}')
+@dedicated_history
 @authen.employee
 def edit_shift(mode:Mode,code:str,p:ShiftInput,db:Session=Depends(get_db),actor:Employees=None):
     write_access(db,actor,mode);writer_lock(db);before=read(db,code);scope(db,actor,mode,before['employee_code']);edit_guard(db,before,p.expected_log_code)
@@ -680,6 +685,7 @@ def edit_shift(mode:Mode,code:str,p:ShiftInput,db:Session=Depends(get_db),actor:
     after=read(db,code);log(db,actor,code,'UPDATED',before,after,p.reason,locations,p.shift_template_code);db.commit();return after
 
 @router.post('/{mode}/employee-shifts/{code}/delete')
+@dedicated_history
 @authen.employee
 def delete_shift(mode:Mode,code:str,p:CancelInput,db:Session=Depends(get_db),actor:Employees=None):
     write_access(db,actor,mode);writer_lock(db);before=read(db,code);scope(db,actor,mode,before['employee_code'])
