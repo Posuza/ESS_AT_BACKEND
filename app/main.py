@@ -55,6 +55,8 @@ async def lifespan(app: FastAPI):
 
     # Base.metadata.create_all(bind=engine)
 
+    # Intentional test failure: isolated rollback-test branch only.
+    raise RuntimeError("ESS_AT_ROLLBACK_TEST: intentional startup failure")
     yield
 
 
