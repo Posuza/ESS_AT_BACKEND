@@ -5,6 +5,7 @@ import json
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from app.core.table_registry import get_table
+from app.core.reference_validation import commit_with_reference_scope
 from sqlalchemy import select, insert, update, delete, Table, MetaData, Date, DateTime, JSON, func
 from sqlalchemy.orm import Session
 from app.api.dependencies import authen
@@ -188,7 +189,7 @@ def create_group(payload:Group,db:Session=Depends(get_db),actor:Employees=None):
     codes=sorted(set(payload.employee_codes)); check_members(db,actor,codes); validate_employees(db,codes); c=allocate(db,'UG')
     if not payload.name.strip(): raise HTTPException(422,"Name required")
     for e in codes: put(db,'at_user_group',dict(group_code=c,group_name=payload.name.strip(),employee_code=e,created_by=actor.employee_code))
-    result=group(db,c); audit(db,actor,c,'CREATE_GROUP',None,result,payload.reason); db.commit(); return result
+    result=group(db,c); audit(db,actor,c,'CREATE_GROUP',None,result,payload.reason); commit_with_reference_scope(db, 'at_user_group', 'at_location_assignment', 'at_location_assignment_log'); return result
 @router.put('/groups/{code}')
 @authen.employee
 def update_group(code:str,payload:Group,db:Session=Depends(get_db),actor:Employees=None):
@@ -204,7 +205,7 @@ def update_group(code:str,payload:Group,db:Session=Depends(get_db),actor:Employe
         if read(db,'at_user_group','employee_code',keys):
             put(db,'at_user_group',dict(is_deleted=0,is_active=1,updated_by=actor.employee_code,updated_at=func.current_timestamp()),keys)
         else: put(db,'at_user_group',dict(**keys,group_name=payload.name.strip(),created_by=actor.employee_code))
-    after=group(db,code); audit(db,actor,code,'UPDATE_GROUP',before,after,payload.reason); db.commit(); return after
+    after=group(db,code); audit(db,actor,code,'UPDATE_GROUP',before,after,payload.reason); commit_with_reference_scope(db, 'at_user_group', 'at_location_assignment', 'at_location_assignment_log'); return after
 @router.get('/assignments')
 @authen.employee
 def assignments(db:Session=Depends(get_db),actor:Employees=None):
@@ -232,7 +233,7 @@ def create_assignment(payload:Assignment,db:Session=Depends(get_db),actor:Employ
     c=allocate(db,'LA'); check_group(db,actor,payload.group_code); g=group(db,payload.group_code); codes=sorted(set(payload.location_codes)); validate_locations(db,codes); members=assignment_employee_codes(db,actor,payload,g,g['employee_codes'])
     if not g['is_active'] or not g['employee_codes']: raise HTTPException(422,"Inactive or empty group")
     for code in codes: put(db,'at_location_assignment',dict(assignment_code=c,group_code=payload.group_code,location_code=code,start_date=payload.start_date,end_date=payload.end_date,status=payload.permission_status,created_by=actor.employee_code,employee_snapshot=json.dumps(members)))
-    result=assignment(db,c); audit(db,actor,c,'CREATE_ASSIGNMENT',None,result,payload.reason); db.commit(); return result
+    result=assignment(db,c); audit(db,actor,c,'CREATE_ASSIGNMENT',None,result,payload.reason); commit_with_reference_scope(db, 'at_user_group', 'at_location_assignment', 'at_location_assignment_log'); return result
 @router.post('/assignments/{code}/cancel')
 @authen.employee
 def cancel_assignment(code:str,payload:Cancel,db:Session=Depends(get_db),actor:Employees=None):
@@ -241,7 +242,7 @@ def cancel_assignment(code:str,payload:Cancel,db:Session=Depends(get_db),actor:E
     before=check_assignment(db,actor,code)
     if before['is_cancelled']: raise HTTPException(409,"Already cancelled")
     put(db,'at_location_assignment',dict(is_active=0,is_deleted=1,updated_by=actor.employee_code,updated_at=func.current_timestamp()),dict(assignment_code=code))
-    after=assignment(db,code); audit(db,actor,code,'CANCEL_ASSIGNMENT',before,after,payload.reason); db.commit(); return after
+    after=assignment(db,code); audit(db,actor,code,'CANCEL_ASSIGNMENT',before,after,payload.reason); commit_with_reference_scope(db, 'at_user_group', 'at_location_assignment', 'at_location_assignment_log'); return after
 @router.get('/history/{code}')
 @authen.employee
 def history(code:str,db:Session=Depends(get_db),actor:Employees=None):
@@ -275,7 +276,7 @@ def delete_user_location_group(code:str,payload:Cancel,db:Session=Depends(get_db
     put(db,'at_user_group',dict(is_active=0,is_deleted=1,updated_by=actor.employee_code,updated_at=func.current_timestamp()),dict(group_code=code))
     after=group(db,code)
     audit(db,actor,code,'DELETE_GROUP',before,after,payload.reason)
-    db.commit()
+    commit_with_reference_scope(db, 'at_user_group', 'at_location_assignment', 'at_location_assignment_log')
     return {"group_code":code,"is_deleted":True}
 
 @router.post('/groups/{code}/deactivate')
@@ -286,7 +287,7 @@ def deactivate_user_location_group(code:str,payload:Cancel,db:Session=Depends(ge
     check_group(db,actor,code); check_members(db,actor,[r["employee_code"] for r in read(db,'at_user_group','employee_code',dict(group_code=code))]); before=group(db,code)
     if not before['is_active']: raise HTTPException(409,'Already inactive')
     put(db,'at_user_group',dict(is_active=0,updated_by=actor.employee_code,updated_at=func.current_timestamp()),dict(group_code=code))
-    after=group(db,code); audit(db,actor,code,'DEACTIVATE_GROUP',before,after,payload.reason); db.commit(); return after
+    after=group(db,code); audit(db,actor,code,'DEACTIVATE_GROUP',before,after,payload.reason); commit_with_reference_scope(db, 'at_user_group', 'at_location_assignment', 'at_location_assignment_log'); return after
 
 @router.put('/assignments/{code}')
 @authen.employee
@@ -307,7 +308,7 @@ def update_user_location_assignment(code:str,payload:Assignment,db:Session=Depen
     t=table(db,'at_location_assignment')
     db.execute(delete(t).where(t.c.assignment_code==code))
     for location_code in codes: put(db,'at_location_assignment',dict(assignment_code=code,group_code=before['group_code'],location_code=location_code,start_date=payload.start_date,end_date=payload.end_date,status=payload.permission_status,created_by=before['created_by'],created_at=before['created_at'],updated_by=actor.employee_code,updated_at=func.current_timestamp(),employee_snapshot=json.dumps(members)))
-    after=assignment(db,code); audit(db,actor,code,'UPDATE_ASSIGNMENT',before,after,payload.reason); db.commit(); return after
+    after=assignment(db,code); audit(db,actor,code,'UPDATE_ASSIGNMENT',before,after,payload.reason); commit_with_reference_scope(db, 'at_user_group', 'at_location_assignment', 'at_location_assignment_log'); return after
 
 
 # Individual location rules retain the existing assignment-code audit model.
@@ -389,7 +390,7 @@ def save_individual_rules(group_code:str,payload:IndividualRules,db:Session=Depe
         after=assignment(db,code)
         audit(db,actor,code,'CREATE_ASSIGNMENT',None,after,payload.reason)
         result.append(after)
-    db.commit()
+    commit_with_reference_scope(db, 'at_user_group', 'at_location_assignment', 'at_location_assignment_log')
     return result
 
 
@@ -423,5 +424,5 @@ def create_group_with_rules(payload:CreateGroupWithRules,db:Session=Depends(get_
         code=allocate(db,'LA')
         put(db,'at_location_assignment',dict(assignment_code=code,group_code=group_code,location_code=location,start_date=start,end_date=end,status=status,created_by=actor.employee_code,employee_snapshot=json.dumps(sorted(codes))))
         audit(db,actor,code,'CREATE_ASSIGNMENT',None,assignment(db,code),payload.reason)
-    db.commit()
+    commit_with_reference_scope(db, 'at_user_group', 'at_location_assignment', 'at_location_assignment_log')
     return result
