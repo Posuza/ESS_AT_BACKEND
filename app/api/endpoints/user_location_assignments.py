@@ -331,7 +331,8 @@ class IndividualRule(BaseModel):
     enabled:bool=True
 
 class IndividualRules(BaseModel):
-    rules:list[IndividualRule]=Field(min_length=1,max_length=500)
+    rules:list[IndividualRule]=Field(max_length=500)
+    name:str|None=Field(default=None,min_length=1,max_length=150)
     reason:str=Field(min_length=1,max_length=1000)
 
 @router.put('/groups/{group_code}/individual-rules')
@@ -341,6 +342,15 @@ def save_individual_rules(group_code:str,payload:IndividualRules,db:Session=Depe
     check_group(db,actor,group_code)
     g=group(db,group_code)
     if not g['is_active']: raise HTTPException(409,'Inactive group')
+    if payload.name is not None:
+        name=payload.name.strip()
+        if not name: raise HTTPException(422,'Name required')
+        if name!=g['name']:
+            check_members(db,actor,[r['employee_code'] for r in read(db,'at_user_group','employee_code',dict(group_code=group_code))])
+            put(db,'at_user_group',dict(group_name=name,updated_by=actor.employee_code,updated_at=func.current_timestamp()),dict(group_code=group_code))
+            audit(db,actor,group_code,'UPDATE_GROUP',g,group(db,group_code),payload.reason)
+    if not payload.rules and (payload.name is None or payload.name.strip()==g['name']):
+        raise HTTPException(422,'No changes')
     today=datetime.now(ZoneInfo('Asia/Bangkok')).date()
     sources={}
     changes={}
@@ -394,6 +404,7 @@ def save_individual_rules(group_code:str,payload:IndividualRules,db:Session=Depe
 
 
 class CreateGroupWithRules(IndividualRules):
+    rules:list[IndividualRule]=Field(min_length=1,max_length=500)
     name:str=Field(min_length=1,max_length=150)
 
 @router.post('/groups-with-rules')
