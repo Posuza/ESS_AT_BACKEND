@@ -13,7 +13,7 @@ from sqlalchemy.sql import quoted_name
 from sqlalchemy.orm import Session
 from app.api.dependencies import authen
 from app.core import get_db
-from app.core.code_sequences import next_number, legacy_sqlite, writer_lock as backend_writer_lock
+from app.core.code_sequences import next_number, writer_lock as backend_writer_lock
 from app.models.employees import Employees
 from app.api.endpoints.team_schedules import team_codes
 from .common import Mode, access, write_access
@@ -638,11 +638,7 @@ def create_shift(mode:Mode,p:ShiftInput,db:Session=Depends(get_db),actor:Employe
 
 def persist_new_shift(db,actor,p,*,commit=True):
     data,locations=build(db,p);guard_day_conflict(db,data);guard_work_overlap(db,data);key='D'+p.employee_code+p.work_date.strftime('%d%m%Y')
-    if not legacy_sqlite(db):
-        n=next_number(db,key)
-    else:
-        seq=table(db,'at_schedule_code_sequence')
-        n=(db.scalar(select(seq.c.last_no).where(seq.c.sequence_key==key)) or 0)+1
+    n=next_number(db,key)
     code=f'{key}-{n}'
     data.update(emp_shift_code=code,created_by=actor.employee_code)
     t=table(db,'at_emp_shift')
