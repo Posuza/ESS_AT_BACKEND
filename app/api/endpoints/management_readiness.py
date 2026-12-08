@@ -27,7 +27,7 @@ def list_team_readiness(request: Request, work_date: date | None = None, db: Ses
         raise HTTPException(status_code=403, detail="No management employee scope")
     query = employee_readiness_query()
     if scope.kind != "ALL":
-        codes = visible_management_employee_codes(db, actor, team_only=team_only)
+        codes = visible_management_employee_codes(db, actor, team_only=team_only, include_peers=True)
         query = query.where(Employees.employee_code.in_(list(set(codes) | {actor.employee_code})))
     return build_readiness_page(db, query, actor, params, work_date=work_date)
 
@@ -46,7 +46,7 @@ def get_team_readiness_day_detail(
         raise HTTPException(status_code=401, detail="Inactive or missing account")
     if resolve_management_scope(db, actor, team_only=team_only) is None:
         raise HTTPException(status_code=403, detail="No position-based team management scope")
-    if employee_code != actor_code and employee_code not in visible_management_employee_codes(db, actor, team_only=team_only):
+    if employee_code != actor_code and employee_code not in visible_management_employee_codes(db, actor, team_only=team_only, include_peers=True):
         raise HTTPException(status_code=403, detail="Employee is outside your readiness scope")
     target = db.get(Employees, employee_code)
     return build_readiness_day_detail(
