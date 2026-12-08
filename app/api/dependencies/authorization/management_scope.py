@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.employees import Employees
@@ -84,24 +84,57 @@ def resolve_management_scope(db: Session, actor: Employees, *, team_only: bool =
     return ManagementScope(kind, position.position_level, field_id, department_id, division_id, route_id)
 
 
-def visible_management_employee_codes(db: Session, actor: Employees, *, team_only: bool = False, include_peers: bool = False) -> list[str]:
-    """Return all active employees within the authorized organization, including self.
+def management_employee_filter(scope: ManagementScope):
+    """Own subtree plus approved leaders assigned directly to its ancestors.
 
-    include_peers is retained for compatibility; rank never restricts membership.
-    Route/action authorization remains the responsibility of callers.
+    An ancestor leader must have no deeper assignment. Never include a
+    sibling department, division or route, or ordinary ancestor employees.
+    """
+    def missing(column):
+        return or_(column.is_(None), column == 0)
+
+    field = Employees.field_id == scope.field_id
+    department = Employees.department_id == scope.department_id
+    division = Employees.division_id == scope.division_id
+    route = Employees.routes_id == scope.route_id
+    if scope.kind == "FIELD":
+        return field
+
+    leader = Employees.position_id.in_(
+        select(Position.position_id).where(
+            Position.is_active.is_(True),
+            Position.position_id.in_(TEAM_MANAGEMENT_POSITION_IDS),
+        )
+    )
+    ancestors = [
+        and_(field, missing(Employees.department_id),
+             missing(Employees.division_id), missing(Employees.routes_id))
+    ]
+    subtree = and_(field, department)
+    if scope.kind in {"DIVISION", "ROUTE"}:
+        ancestors.append(and_(field, department, missing(Employees.division_id),
+                              missing(Employees.routes_id)))
+        subtree = and_(subtree, division)
+    if scope.kind == "ROUTE":
+        ancestors.append(and_(field, department, division, missing(Employees.routes_id)))
+        subtree = and_(subtree, route)
+    return or_(subtree, and_(leader, or_(*ancestors)))
+
+
+def visible_management_employee_codes(db: Session, actor: Employees, *, team_only: bool = False, include_peers: bool = False, include_inactive: bool = False) -> list[str]:
+    """Return team members and ancestor leaders for scoped attendance CRUD.
+
+    include_peers is retained for compatibility. Inactive records are only
+    included when explicitly requested for historical authorization.
     """
     scope = resolve_management_scope(db, actor, team_only=team_only)
     if scope is None:
         return []
-    query = select(Employees.employee_code).where(Employees.is_active.is_(True))
+    query = select(Employees.employee_code)
+    if not include_inactive:
+        query = query.where(Employees.is_active.is_(True))
     if scope.kind != "ALL":
-        query = query.where(Employees.field_id == scope.field_id)
-        if scope.kind in {"DEPARTMENT", "DIVISION", "ROUTE"}:
-            query = query.where(Employees.department_id == scope.department_id)
-        if scope.kind in {"DIVISION", "ROUTE"}:
-            query = query.where(Employees.division_id == scope.division_id)
-        if scope.kind == "ROUTE":
-            query = query.where(Employees.routes_id == scope.route_id)
+        query = query.where(management_employee_filter(scope))
     return list(db.scalars(query.order_by(Employees.employee_code)))
 
 
