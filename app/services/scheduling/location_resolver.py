@@ -24,7 +24,7 @@ def resolve_location(db, *, employee_code, work_date, shift_type, location_type,
         rows=db.execute(select(t.c.location_id,t.c.location_name).where(t.c.location_id==location_id,t.c.is_active==1)).mappings().all()
     elif kind in ('GROUP_ASSIGNMENT', 'MULTI_GROUP_ASSIGNMENT'):
         from app.services.attendance_group_gate import policy_group_sites
-        if (kind == 'GROUP_ASSIGNMENT' and not group) or location_id is not None or (kind == 'MULTI_GROUP_ASSIGNMENT' and group_code is not None):
+        if location_id is not None:
             return result('UNRESOLVED', reason='Invalid group policy configuration')
         sites = policy_group_sites(db, employee_code, day, kind, group)
         if not sites:
