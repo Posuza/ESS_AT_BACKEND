@@ -60,7 +60,7 @@ def get_management_overview(request: Request, work_date: date | None = Query(def
     actor_identity = _identity(actor)
     if team_only and resolve_management_scope(db, actor, team_only=True) is None:
         raise HTTPException(status_code=403, detail="No position-based team management scope")
-    visible_codes = visible_management_employee_codes(db, actor, team_only=team_only)
+    visible_codes = visible_management_employee_codes(db, actor, team_only=team_only, include_peers=True)
 
     employee_rows = db.execute(
         select(
