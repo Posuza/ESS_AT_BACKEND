@@ -6,7 +6,9 @@ must perform the same validation. Canonical code relationships are checked befor
 """
 from fastapi import HTTPException
 from app.core.table_registry import get_table
-from sqlalchemy import event, select, Table, MetaData, literal, or_
+from sqlalchemy import event, select, literal, or_, inspect
+from sqlalchemy.sql.elements import TextClause
+from sqlalchemy.sql.dml import Insert, Update, Delete
 
 REFERENCES = (
     ('at_location_assignment','location_code','at_site_location','location_code'),
@@ -41,19 +43,21 @@ def commit_with_reference_scope(session, *tables):
     finally:
         session.info.pop(_SCOPE_KEY, None)
 
-def validate_references(session, tables=None):
+def validate_references(session, tables=None, *, include_history=True):
     def relevant(*names):
         return tables is None or any(name in tables for name in names)
     def table(name):
         return get_table(session,name)
     for child,column,parent,key in REFERENCES:
+        if not include_history and (child.endswith('_log') or parent.endswith('_log')):
+            continue
         if not relevant(child, parent):
             continue
         c,p=table(child).alias('c'),table(parent).alias('p')
         exists=select(literal(1)).where(p.c[key]==c.c[column]).exists()
         if session.execute(select(literal(1)).select_from(c).where(c.c[column].is_not(None),~exists).limit(1)).first():
             raise HTTPException(409,f"Invalid reference: {child}.{column} -> {parent}.{key}")
-    if relevant('at_emp_shift_log', 'at_emp_shift'):
+    if include_history and relevant('at_emp_shift_log', 'at_emp_shift'):
         l=table('at_emp_shift_log').alias('l')
         d=table('at_emp_shift_log').alias('d')
         s=table('at_emp_shift').alias('s')
@@ -62,6 +66,8 @@ def validate_references(session, tables=None):
         if session.execute(select(literal(1)).select_from(l).where(~live,~deleted).limit(1)).first():
             raise HTTPException(409,"Missing shift deletion history")
     for child,column,parent,key,fields in MATCHES:
+        if not include_history and (child.endswith('_log') or parent.endswith('_log')):
+            continue
         if not relevant(child, parent):
             continue
         c,p=table(child).alias('c'),table(parent).alias('p')
@@ -69,12 +75,46 @@ def validate_references(session, tables=None):
         if session.execute(select(literal(1)).select_from(c.join(p,c.c[column]==p.c[key])).where(mismatch).limit(1)).first():
             raise HTTPException(409,f"Parent-child identity mismatch: {child}.{column}")
 
+_WRITES = "ess_reference_write_tables"
+_UNKNOWN = "ess_reference_unknown_write"
+
 def install_reference_validation(session_factory):
+    @event.listens_for(session_factory, "do_orm_execute")
+    def track_statement(state):
+        statement = state.statement
+        if isinstance(statement, (Insert, Update, Delete)):
+            name = getattr(statement.table, "name", None)
+            if name:
+                state.session.info.setdefault(_WRITES, set()).add(name)
+            else:
+                state.session.info[_UNKNOWN] = True
+        elif isinstance(statement, TextClause):
+            # Textual SQL cannot reliably expose affected tables. Fail closed
+            # for unclassified writes rather than silently skipping integrity.
+            if not statement.text.lstrip().upper().startswith(("SELECT ", "SHOW ", "EXPLAIN ")):
+                state.session.info[_UNKNOWN] = True
+
+    @event.listens_for(session_factory, "before_flush")
+    def track_orm(session, context, instances):
+        for obj in set(session.new).union(session.dirty, session.deleted):
+            mapper = inspect(obj).mapper
+            session.info.setdefault(_WRITES, set()).update(t.name for t in mapper.tables)
+
+    @event.listens_for(session_factory, "after_transaction_end")
+    def clear_tracking(session, transaction):
+        if transaction.parent is None:
+            session.info.pop(_WRITES, None)
+            session.info.pop(_UNKNOWN, None)
+
     @event.listens_for(session_factory, "before_commit")
     def check_before_commit(session):
         if session.get_bind().dialect.name not in {"sqlite", "mysql"}:
             return
-        # The migration smoke test uses an empty schema; actual writes require the full schema.
-        # Flush ORM changes first; raw SQL writes are already in this transaction.
         session.flush()
-        validate_references(session, session.info.get(_SCOPE_KEY))
+        if session.info.get(_UNKNOWN):
+            validate_references(session, include_history=False)
+            return
+        tables = set(session.info.get(_WRITES, ()))
+        tables.update(session.info.get(_SCOPE_KEY, ()))
+        if tables:
+            validate_references(session, tables, include_history=False)
