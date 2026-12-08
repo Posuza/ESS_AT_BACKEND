@@ -264,7 +264,7 @@ def permissions(employee_code:str,day:date,db:Session=Depends(get_db),actor:Empl
     require_hr(db,actor); check_members(db,actor,[employee_code]); validate_employees(db,[employee_code])
     from app.services.attendance_group_gate import selected_group_rows
     candidates=selected_group_rows(db,employee_code,day)
-    ids={site for _,site,st in candidates if st=='NORMAL'}-{site for _,site,st in candidates if st=='ABNORMAL'}
+    ids={site for _,site,st in candidates if st in ('NORMAL','ABNORMAL')}
     return [dict(r,allowed=r['location_id'] in ids) for r in read(db,'at_site_location','location_id location_code location_name',dict(is_active=1),order=('location_name',))]
 
 @router.post('/groups/{code}/deactivate')
