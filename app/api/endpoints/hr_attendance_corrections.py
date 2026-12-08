@@ -90,6 +90,7 @@ def history(shift_code: str, db: Session=Depends(get_db), actor: Employees=Depen
     return read(db,'at_time_record_log',filters=dict(emp_shift_code=shift_code),order=('-changed_at','-time_record_log_code'))
 
 @router.post('/shifts/{shift_code}')
+@dedicated_history
 def correct(shift_code: str, body: Correction, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_or_admin)):
     r,events,final=full_snapshot(db,shift_code)
     if any(r[k]!=v for k,v in [('time_record_code',body.expected_record_code),('checkin',body.expected_checkin),('checkout',body.expected_checkout),('updated_at',body.expected_updated_at)]): raise HTTPException(409,'Record changed. Reload before editing.')
@@ -399,7 +400,7 @@ def hr_create_context(db, shift_code):
     if day>now().date() or not earliest or datetime.fromisoformat(str(earliest))>now(): raise HTTPException(422,'Shift is not yet eligible for attendance')
     if read(db,'at_time_record','time_record_code',dict(emp_shift_code=shift_code)): raise HTTPException(409,'Attendance already exists, including deleted history')
     plan=resolve_attendance_plan(db,s['employee_code'],day,session_id=shift_code)
-    if not plan or not plan.snapshot: raise HTTPException(409,'Active employee and shift history required')
+    if not plan or not plan.snapshot: raise HTTPException(409,'Active employee and working shift required')
     r=dict(employee_code=s['employee_code'],work_date=str(day),emp_shift_code=shift_code,emp_shift_log_code=plan.snapshot['emp_shift_log_code'],planned_day_type='WORK',planned_work_mode=s['work_mode'],planned_start_at=s['planned_start_at'],planned_end_at=s['planned_end_at'],planned_overtime_mode=s['overtime_mode'],planned_overtime_start_at=s['overtime_start_at'],planned_overtime_end_at=s['overtime_end_at'])
     return s,r,full_version(s,[plan.snapshot])
 
