@@ -723,6 +723,8 @@ class TimeRecordService:
             if checkin_location_type in ('GROUP_ASSIGNMENT', 'MULTI_GROUP_ASSIGNMENT'):
                 from app.services.attendance_group_gate import validate_selected_shift_location
                 group_code = validate_selected_shift_location(db, plan, 'checkin', site_location)
+        from app.services.attendance_group_gate import recorded_location_status
+        create_data["checkin_location_status"] = recorded_location_status(db, payload.employee_code, payload.work_date, site_location)
         create_data["checkin_location_assignment_code"] = group_code
         from app.services.attendance_persistence import attendance_type
         create_data["checkin_location_type"] = attendance_type(checkin_location_type, group_code)
