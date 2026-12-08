@@ -76,6 +76,7 @@ class TimeRecordCheckIn(TimeRecordBase):
     current_latitude: Decimal = Field(..., ge=Decimal("-90"), le=Decimal("90"))
     current_longitude: Decimal = Field(..., ge=Decimal("-180"), le=Decimal("180"))
     gps_accuracy: Decimal | None = Field(default=None, ge=0)
+    selected_location_id: int | None = Field(default=None, gt=0)
 
     checkin: str = Field(
         ...,
@@ -133,6 +134,7 @@ class TimeRecordCheckOut(BaseModel):
     current_latitude: Decimal = Field(..., ge=Decimal("-90"), le=Decimal("90"))
     current_longitude: Decimal = Field(..., ge=Decimal("-180"), le=Decimal("180"))
     gps_accuracy: Decimal | None = Field(default=None, ge=0)
+    selected_location_id: int | None = Field(default=None, gt=0)
 
     checkout: str = Field(
         ...,
