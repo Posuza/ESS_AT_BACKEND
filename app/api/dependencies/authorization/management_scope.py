@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.models.employees import Employees
@@ -89,18 +89,19 @@ def resolve_management_scope(db: Session, actor: Employees, *, team_only: bool =
     return ManagementScope(kind, position.position_level, field_id, department_id, division_id, route_id)
 
 
-def visible_management_employee_codes(db: Session, actor: Employees, *, team_only: bool = False) -> list[str]:
+def visible_management_employee_codes(db: Session, actor: Employees, *, team_only: bool = False, include_peers: bool = False) -> list[str]:
+    """Default to subordinate write scope plus self; opt in to wider organizational reads only."""
     scope = resolve_management_scope(db, actor, team_only=team_only)
     if scope is None:
         return []
     query = select(Employees.employee_code).where(Employees.is_active.is_(True))
     if scope.kind != "ALL":
-        query = query.join(Position, Position.position_id == Employees.position_id).where(
-            Position.is_active.is_(True),
-            Position.position_level < scope.level,
-            Employees.employee_code != actor.employee_code,
-            Employees.field_id == scope.field_id,
-        )
+        query = query.where(Employees.field_id == scope.field_id)
+        if not include_peers:
+            query = query.outerjoin(Position, Position.position_id == Employees.position_id).where(
+                or_(Employees.employee_code == actor.employee_code,
+                    (Position.is_active.is_(True) & (Position.position_level < scope.level)))
+            )
         if scope.kind in {"DEPARTMENT", "DIVISION", "ROUTE"}:
             query = query.where(Employees.department_id == scope.department_id)
         if scope.kind in {"DIVISION", "ROUTE"}:
