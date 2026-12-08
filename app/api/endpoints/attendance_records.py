@@ -218,11 +218,8 @@ def get_attendance_context(
             for site in policy_group_sites(db,actor.employee_code,selected_date,location_type,selected_group):
                 key=('SPECIFIED',site.location_id)
                 item=locations.setdefault(key,group_site_payload(site))
-                item['assignment_status']='NORMAL'
+                item['assignment_status']=response['group_location_statuses'].get(str(site.location_id))
                 item['group_names']=group_names_by_site.get(site.location_id, [])
-                if selected_group:
-                    selected_name=group_name(db,actor.employee_code,selected_group)
-                    if selected_name: item['group_names']=[selected_name]
                 if action not in item['allowed_actions']: item['allowed_actions'].append(action)
             continue
         key = (location_type, location_id)
