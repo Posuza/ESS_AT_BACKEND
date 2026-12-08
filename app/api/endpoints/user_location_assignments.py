@@ -238,6 +238,7 @@ def assignment_employee_codes(db,actor,payload,g,default):
 def create_assignment(payload:Assignment,db:Session=Depends(get_db),actor:Employees=None):
     require_hr(db,actor); reason(payload.reason)
     if payload.end_date<payload.start_date: raise HTTPException(422,"Invalid date range")
+    writer_lock(db)
     c=allocate(db,'LA'); check_group(db,actor,payload.group_code); g=group(db,payload.group_code); codes=sorted(set(payload.location_codes)); validate_locations(db,codes); members=assignment_employee_codes(db,actor,payload,g,g['employee_codes'])
     if not g['is_active'] or not g['employee_codes']: raise HTTPException(422,"Inactive or empty group")
     for code in codes: put(db,'at_location_assignment',dict(assignment_code=c,group_code=payload.group_code,location_code=code,start_date=payload.start_date,end_date=payload.end_date,status=payload.permission_status,created_by=actor.employee_code,employee_snapshot=json.dumps(members)))
