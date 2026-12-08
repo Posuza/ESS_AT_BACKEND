@@ -76,3 +76,43 @@ def test_scope_clears_after_commit_and_rollback(db):
     session.execute(insert(group).values(id=3))
     session.commit()
     assert session.execute(select(group.c.id).order_by(group.c.id)).scalars().all() == [1, 3]
+
+
+def test_orm_employee_profile_update_does_not_require_shifts():
+    from sqlalchemy.orm import declarative_base
+    base = declarative_base()
+
+    class Employee(base):
+        __tablename__ = "employees"
+        employee_code = Column(String, primary_key=True)
+        name = Column(String)
+
+    engine = create_engine("sqlite://")
+    base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine)
+    install_reference_validation(factory)
+    with factory() as session:
+        session.add(Employee(employee_code="E1", name="old"))
+        session.commit()
+        row = session.get(Employee, "E1")
+        row.name = "new"
+        session.commit()
+        assert row.name == "new"
+        session.delete(row)
+        with pytest.raises(NoSuchTableError):
+            session.commit()
+        session.rollback()
+    engine.dispose()
+
+
+def test_sqlite_writer_reservation_without_history():
+    from app.core.code_sequences import writer_lock
+    engine = create_engine("sqlite://")
+    factory = sessionmaker(bind=engine)
+    with factory() as session:
+        session.execute(select(1))
+        writer_lock(session)
+        assert session.connection().connection.driver_connection.in_transaction
+        writer_lock(session)
+        session.rollback()
+    engine.dispose()
