@@ -85,7 +85,7 @@ def list_shifts(mode:Mode, db:Session=Depends(get_db), actor:Employees=None):
 def calendar_page(mode:Mode, start:date, end:date, page:int=1, size:int=10,
                   field_id:int|None=None, department_id:int|None=None,
                   division_id:int|None=None, route_id:int|None=None,
-                  search:str='', status:str='all', db:Session=Depends(get_db), actor:Employees=None):
+                  search:str='', status:str='all', prefer_own_department:bool=False, db:Session=Depends(get_db), actor:Employees=None):
     access(db,actor,mode)
     if not 1<=page or size not in (10,20,50) or not 0<=(end-start).days<=366 or len(search)>150:
         raise HTTPException(422,'Invalid calendar range or pagination')
@@ -122,11 +122,17 @@ def calendar_page(mode:Mode, start:date, end:date, page:int=1, size:int=10,
         ('route_id','routes_id','routes','route_name',route_id),
     ]
     options = {}
+    effective_filters = {}
     for key,col,name,label,value in org:
         n=table(name)
         options[key]=result(select(n.c[key].label('id'),n.c[label].label('name')).select_from(e.join(n,n.c[key]==e.c[col])).where(*conditions).distinct().order_by(n.c[label]))
+        if value is None and mode == 'team' and prefer_own_department and key in ('field_id','department_id'):
+            own = getattr(actor, col, None)
+            if own is not None and any(option['id'] == own for option in options[key]):
+                value = own
         if value is not None:
             conditions.append(e.c[col]==value)
+            effective_filters[key] = value
     full_name=func.trim(func.coalesce(e.c.first_name,'')+literal(' ')+func.coalesce(e.c.last_name,''))
     search_name=e.c.employee_code+literal(' ')+func.coalesce(e.c.first_name,'')+literal(' ')+func.coalesce(e.c.last_name,'')
     conditions.append(func.lower(search_name).like('%'+search.strip().lower()+'%'))
@@ -150,7 +156,7 @@ def calendar_page(mode:Mode, start:date, end:date, page:int=1, size:int=10,
     page_people=result(select(people).order_by(ordering,people.c.code).limit(size).offset((page-1)*size))
     dates=result(select(func.max(case((matching.c.work_date<start,matching.c.work_date))).label('previous_date'),func.min(case((matching.c.work_date>end,matching.c.work_date))).label('next_date')))[0]
     rows=result(select(classified).where(classified.c.work_date.between(start,end),classified.c.employee_code.in_([p['code'] for p in page_people])).order_by(classified.c.work_date,classified.c.employee_code,classified.c.emp_shift_code)) if page_people else []
-    return dict(**totals,**dates,page=page,employees=page_people,rows=rows,options=options)
+    return dict(**totals,**dates,page=page,employees=page_people,rows=rows,options=options,effective_filters=effective_filters)
 
 
 @router.get('/{mode}/employee-shifts/{code}')
