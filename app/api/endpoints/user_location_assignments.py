@@ -184,7 +184,7 @@ def validate_locations(db,codes):
 @authen.employee
 def groups(db:Session=Depends(get_db),actor:Employees=None):
     require_hr(db,actor)
-    return [group(db,r['group_code']) for r in read(db,'at_user_group','group_code',order=('group_code',),distinct=True) if group_visible(db,actor,r['group_code'])]
+    return [group(db,r['group_code']) for r in read(db,'at_user_group','group_code',filters=dict(is_deleted=0),order=('group_code',),distinct=True) if group_visible(db,actor,r['group_code'])]
 @router.get('/employees')
 @authen.employee
 def employees(db:Session=Depends(get_db),actor:Employees=None):
@@ -266,6 +266,27 @@ def permissions(employee_code:str,day:date,db:Session=Depends(get_db),actor:Empl
     candidates=selected_group_rows(db,employee_code,day)
     ids={site for _,site,st in candidates if st in SUPPORTED_LOCATION_STATUSES}
     return [dict(r,allowed=r['location_id'] in ids) for r in read(db,'at_site_location','location_id location_code location_name',dict(is_active=1),order=('location_name',))]
+
+@router.post('/groups/{code}/delete')
+@authen.employee
+def delete_user_location_group(code:str,payload:Cancel,db:Session=Depends(get_db),actor:Employees=None):
+    require_hr(db,actor); reason(payload.reason)
+    writer_lock(db)
+    check_group(db,actor,code)
+    check_members(db,actor,[r["employee_code"] for r in read(db,'at_user_group','employee_code',dict(group_code=code))])
+    before=group(db,code)
+    if not read(db,'at_user_group','employee_code',dict(group_code=code,is_deleted=0)):
+        raise HTTPException(404,"Group not found")
+    today=datetime.now(ZoneInfo('Asia/Bangkok')).date()
+    t=table(db,'at_location_assignment')
+    connected=db.execute(select(t.c.assignment_code).where(t.c.group_code==code,t.c.is_active==1,t.c.is_deleted==0,t.c.end_date>=today).limit(1)).first()
+    if connected:
+        raise HTTPException(409,"กลุ่มนี้ยังมีการกำหนดสิทธิ์สถานที่ กรุณายกเลิกสิทธิ์สถานที่ทั้งหมดก่อนลบกลุ่ม")
+    put(db,'at_user_group',dict(is_active=0,is_deleted=1,updated_by=actor.employee_code,updated_at=func.current_timestamp()),dict(group_code=code))
+    after=group(db,code)
+    audit(db,actor,code,'DELETE_GROUP',before,after,payload.reason)
+    db.commit()
+    return {"group_code":code,"is_deleted":True}
 
 @router.post('/groups/{code}/deactivate')
 @authen.employee
