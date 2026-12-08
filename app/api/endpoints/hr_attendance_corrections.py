@@ -6,6 +6,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from app.core.table_registry import get_table
+from app.core.at_auditlog import dedicated_history
 from sqlalchemy import select, insert, update, Table, MetaData, Date, DateTime, JSON, func, case, or_
 from sqlalchemy.orm import Session
 from app.api.dependencies import require_hr_or_admin
@@ -116,6 +117,7 @@ class LifecycleCorrection(BaseModel):
     reason: str = Field(min_length=3, max_length=1000)
 
 @router.post('/shifts/{shift_code}/lifecycle')
+@dedicated_history
 def lifecycle(shift_code: str, body: LifecycleCorrection, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_or_admin)):
     if not void_enabled():
         raise HTTPException(503, 'Attendance cancellation is not enabled')
@@ -298,6 +300,7 @@ def full_image(db,r,direction,data,saved):
     return ImageStorageService._build_public_path(relative)
 
 @router.post('/shifts/{shift_code}/full')
+@dedicated_history
 def full_correct(shift_code: str, body: FullCorrection, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_or_admin)):
     reason=body.reason.strip()
     if len(reason)<3: raise HTTPException(422,'Correction reason required')
@@ -410,6 +413,7 @@ def hr_create_punch(db,s,p,d,ts):
     return {d:ts,**hr_location_values(db,s['employee_code'],s['work_date'],p,d)}
 
 @router.post('/shifts/{shift_code}/create')
+@dedicated_history
 def hr_create_attendance(shift_code: str, body: HRCreateAttendance, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_or_admin)):
     saved=[]
     try:
