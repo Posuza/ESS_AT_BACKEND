@@ -17,22 +17,30 @@ def attendance_type(legacy, assignment_code=None):
 
 def stage_checkin(db, values):
     values=dict(values)
-    revision=values.pop('emp_shift_log_code',None)
-    if values.get('emp_shift_code') and not revision:
-        raise HTTPException(409,'Missing original shift revision')
+    # Legacy wire key is accepted but never required for live attendance.
+    values.pop('emp_shift_log_code', None)
+    snapshot = None
+    if values.get('emp_shift_code'):
+        from app.services.scheduling.attendance_schedule import resolve_attendance_plan
+        work_date = values['work_date']
+        if not isinstance(work_date, date):
+            work_date = date.fromisoformat(str(work_date))
+        plan = resolve_attendance_plan(db, values['employee_code'], work_date,
+                                       session_id=values['emp_shift_code'])
+        if not plan or plan.day_type != 'WORK':
+            raise HTTPException(409, 'Attendance requires an active matching WORK shift')
+        snapshot = plan.snapshot
     record=TimeRecord(**values)
     db.add(record); db.flush()
-    if revision:
-        metadata=MetaData()
-        history=get_table(db,'at_emp_shift_log')
+    if snapshot is not None:
+        # Capture the actual rules on the attendance record's own audit trail.
+        # No foreign key or lookup into employee-shift history is needed.
         logs=get_table(db,'at_time_record_log')
-        if not db.execute(select(literal(1)).select_from(history).where(history.c.emp_shift_log_code==revision,history.c.emp_shift_code==record.emp_shift_code)).first():
-            raise HTTPException(409,"Invalid original shift revision")
-        payload=dict(emp_shift_log_code=revision,source='PUNCH_REVISION')
+        payload = json.loads(json.dumps({'source': 'PUNCH_SNAPSHOT', 'snapshot': snapshot}, default=str))
         from sqlalchemy import JSON
         if not isinstance(logs.c.after_data.type,JSON):
             payload=json.dumps(payload)
-        db.execute(insert(logs).values(time_record_log_code=uuid4().hex,time_record_code=record.time_record_code,emp_shift_code=record.emp_shift_code,employee_code=record.employee_code,action='CREATE',after_data=payload,change_reason='Original shift revision',changed_by=record.created_by,changed_at=datetime.now(ZoneInfo('Asia/Bangkok')).replace(tzinfo=None)))
+        db.execute(insert(logs).values(time_record_log_code=uuid4().hex,time_record_code=record.time_record_code,emp_shift_code=record.emp_shift_code,employee_code=record.employee_code,action='CREATE',after_data=payload,change_reason='Attendance shift snapshot',changed_by=record.created_by,changed_at=datetime.now(ZoneInfo('Asia/Bangkok')).replace(tzinfo=None)))
 
     sync_attendance_lifecycle(db,record.time_record_code)
     return record
@@ -61,6 +69,41 @@ def archived_shift_revision(db,record_code):
         if raw:
             return (json.loads(raw) if isinstance(raw,str) else raw).get('emp_shift_log_code')
     return None
+
+def recorded_attendance_plan(db, record_code, employee_code, work_date, shift_code):
+    """Read the snapshot attached to the attendance record, not a live revision."""
+    from app.services.scheduling.attendance_schedule import plan_from_snapshot, published_plans
+    if not shift_code:
+        return None
+    logs = get_table(db, 'at_time_record_log')
+    stmt = select(logs.c.after_data).where(
+        logs.c.time_record_code == record_code, logs.c.action == 'CREATE'
+    ).order_by(logs.c.changed_at, logs.c.time_record_log_code)
+    for raw in db.scalars(stmt):
+        try:
+            data = json.loads(raw) if isinstance(raw, str) else raw
+            if not isinstance(data, dict) or data.get('source') != 'PUNCH_SNAPSHOT':
+                continue
+            snapshot = data['snapshot']
+            if (snapshot['emp_shift_code'] == shift_code
+                    and snapshot['employee_code'] == employee_code
+                    and str(snapshot['work_date']) == str(work_date)):
+                return plan_from_snapshot(snapshot, employee_code, work_date)
+        except (KeyError, ValueError, TypeError, AttributeError):
+            continue
+    # Compatibility for historical display of older attendance only.
+    # Missing archived data must not block the attendance report.
+    revision = archived_shift_revision(db, record_code)
+    if revision:
+        try:
+            plans = published_plans(db, employee_code, work_date, shift_code,
+                                    historical=True, log_code=revision)
+            return plans[0] if plans else None
+        except HTTPException as exc:
+            if exc.status_code != 409:
+                raise
+    return None
+
 
 # ESS_CANONICAL_ATTENDANCE_TYPE_V1
 

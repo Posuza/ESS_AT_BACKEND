@@ -72,17 +72,87 @@ def _normalize_location_history(value):
         return [_normalize_location_history(item) for item in value]
     return value
 
+def _live_snapshot(db, live):
+    """Current operations use the shift row and current site definitions only."""
+    from app.models.site_location import SiteLocation
+
+    data = _normalize_location_history(dict(live))
+    rules = {key: data.get(key) for key in (
+        'grace_in_minutes', 'grace_out_minutes', 'work_minutes',
+        'break_minutes', 'overtime_mode',
+    )}
+    for side in ('start', 'end'):
+        value = data.get('overtime_' + side + '_at')
+        rules['overtime_' + side + '_time'] = (
+            datetime.fromisoformat(str(value)).time().isoformat() if value else None
+        )
+    locations = {}
+    for side in ('checkin', 'checkout'):
+        kind = data.get(side + '_location_type')
+        location_id = data.get(side + '_location_id')
+        rule = {
+            'type': kind, 'id': location_id,
+            'name': data.get(side + '_location_name'),
+            'group_code': data.get(side + '_group_code'),
+        }
+        if kind == 'SPECIFIED' and location_id is not None:
+            site = db.get(SiteLocation, location_id)
+            # An unavailable site is never treated as an unrestricted location.
+            if site is not None and site.is_active and not getattr(site, 'is_deleted', False):
+                rule.update(
+                    name=site.location_name,
+                    latitude=float(site.latitude) if site.latitude is not None else None,
+                    longitude=float(site.longitude) if site.longitude is not None else None,
+                    radius_meter=site.radius_meter,
+                    grace_meter=site.grace_meter,
+                )
+        locations[side] = rule
+    code = data['emp_shift_code']
+    data.update(
+        emp_shift_log_code=None, session_id=code, day_item_code=code,
+        day_code=code.rsplit('-', 1)[0], version=None, session_version=None,
+        shift_rules_snapshot=rules, location_rules_snapshot=locations,
+        schedule_code=None, schedule_name=data.get('schedule_name') or '',
+        reason=data.get('remark'),
+    )
+    return data
+
+
+def plan_from_snapshot(data, employee_code, work_date):
+    """Convert a current or independently captured attendance snapshot to a plan."""
+    def dt(key):
+        return datetime.fromisoformat(str(data[key])) if data.get(key) else None
+
+    code = data['emp_shift_code']
+    return AttendancePlan(
+        employee_code=employee_code, work_date=work_date,
+        schedule_assign_id=None, schedule_id=None, schedule_item_id=None,
+        override_id=None, day_type=data['shift_type'],
+        shift_id=code if data['shift_type'] == 'WORK' else None,
+        work_mode=data.get('work_mode'), checkin_location_id=data.get('checkin_location_id'),
+        checkout_location_id=data.get('checkout_location_id'),
+        checkin_location_type=data.get('checkin_location_type') or 'UNSPECIFIED',
+        checkout_location_type=data.get('checkout_location_type') or 'UNSPECIFIED',
+        reason=data.get('reason'), planned_start_at=dt('planned_start_at'),
+        planned_end_at=dt('planned_end_at'), schedule_session_id=code, snapshot=data,
+    )
+
+
 def published_plans(db, employee_code, work_date, session_id=None, historical=False, log_code=None):
     from fastapi import HTTPException
-    metadata=MetaData()
     shift=get_table(db,'at_emp_shift')
-    history=get_table(db,'at_emp_shift_log')
     stmt=select(shift).where(shift.c.employee_code==employee_code,shift.c.work_date==work_date)
     if session_id is not None:
         stmt=stmt.where(shift.c.emp_shift_code==session_id)
     if not historical:
         stmt=stmt.where(shift.c.status=='ACTIVE')
     rows=db.execute(stmt.order_by(shift.c.planned_start_at,shift.c.emp_shift_code)).mappings().all()
+    if not historical:
+        return [plan_from_snapshot(_live_snapshot(db, row), employee_code, work_date) for row in rows]
+    if not rows:
+        return []
+    # Archived revisions are read only on explicit historical requests.
+    history=get_table(db,'at_emp_shift_log')
     result=[]
     for row in rows:
         live=dict(row)
