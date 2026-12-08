@@ -74,10 +74,9 @@ class ShiftTemplateService:
                 if site is not None or group is not None:
                     raise HTTPException(422, 'Automatic group policy cannot specify a site or group')
             elif mode == 'GROUP_ASSIGNMENT':
-                if site is not None or not group:
-                    raise HTTPException(422, 'Select one group and no individual location')
-                if db.execute(text('SELECT 1 FROM at_user_group WHERE group_code=:code AND is_active=1 AND is_deleted=0'), {'code':group}).first() is None:
-                    raise HTTPException(422, 'Group is not active')
+                if site is not None:
+                    raise HTTPException(422, 'Group assignment cannot specify an individual location')
+                # Legacy group codes may be retained as descriptive metadata.
             elif mode in (None,'UNSPECIFIED'):
                 if site is not None or group is not None:
                     raise HTTPException(422, 'Unspecified location cannot include a site or group')
