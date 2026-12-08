@@ -55,12 +55,10 @@ def punch_plan(db, employee, day, session_id):
 
 def record_plan(db, record):
     if record.schedule_session_id is not None:
-        from app.services.attendance_persistence import archived_shift_revision
-        revision=archived_shift_revision(db,record.time_record_code)
-        if not revision: raise HTTPException(409,'Attendance has no shift history reference')
-        plans=published_plans(db,record.employee_code,record.work_date,record.emp_shift_code,historical=True,log_code=revision)
-        if not plans: raise HTTPException(409,'Original published session is missing')
-        return plans[0]
+        plan = resolve_attendance_plan(db, record.employee_code, record.work_date, session_id=record.emp_shift_code)
+        if plan is None or plan.day_type != 'WORK':
+            raise HTTPException(409, 'Attendance requires an active matching WORK shift')
+        return plan
     # Never silently attach an old attendance record to a new session.
     if published_plans(db,record.employee_code,record.work_date):
         raise HTTPException(409,'Legacy record needs reviewed session reconciliation before checkout')
