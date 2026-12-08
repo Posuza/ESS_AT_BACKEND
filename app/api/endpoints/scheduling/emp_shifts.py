@@ -482,16 +482,13 @@ def build(db,p):
             locations[kind]={'type':kind_type,'id':None,'name':name,'group_code':None}
             continue
         if data['shift_type']=='WORK' and kind_type=='GROUP_ASSIGNMENT':
-            if not str(group_code or '').strip(): raise HTTPException(422,'Select a named location group')
             if site_id is not None: raise HTTPException(422,'Group assignment must not specify a site ID')
-            data.update({kind+'_location_type':'GROUP_ASSIGNMENT',kind+'_location_id':None,kind+'_location_name':'สถานที่ตามกลุ่มผู้ใช้'})
-            locations[kind]={'type':'GROUP_ASSIGNMENT','id':None,'name':'สถานที่ตามกลุ่มผู้ใช้'}
-            if group_code is not None:
-                from app.services.attendance_group_gate import validate_shift_group
-                name=validate_shift_group(db,p.employee_code,p.work_date,group_code)
-                data[kind+'_group_code']=group_code
-                data[kind+'_location_name']=name
-                locations[kind].update(group_code=group_code,name=name)
+            from app.services.attendance_group_gate import policy_group_sites
+            if not policy_group_sites(db,p.employee_code,p.work_date,kind_type):
+                raise HTTPException(422,'No eligible group location for this employee and date')
+            name='สถานที่ตามกลุ่มผู้ใช้'
+            data.update({kind+'_location_type':kind_type,kind+'_location_id':None,kind+'_location_name':name})
+            locations[kind]={'type':kind_type,'id':None,'name':name,'group_code':None}
             continue
         if data['shift_type']=='WORK' and kind_type is not None and ((kind_type=='SPECIFIED') != (site_id is not None)):
             raise HTTPException(422,'Invalid location type and ID')
