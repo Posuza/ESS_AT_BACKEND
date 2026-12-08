@@ -74,13 +74,11 @@ def permitted_shift_group_sites(db, employee_code, work_date, selected_group):
 
 
 def policy_group_sites(db, employee_code, work_date, policy, selected_group=None):
-    if policy == 'MULTI_GROUP_ASSIGNMENT':
-        if selected_group is not None:
-            return []
-        return permitted_group_sites(db, employee_code, work_date)
-    if policy == 'GROUP_ASSIGNMENT':
-        if not str(selected_group or '').strip() or group_name(db, employee_code, selected_group) is None:
-            return []
+    """Both group modes resolve all effective employee assignments.
+
+    Legacy named group codes are descriptive only, not punch restrictions.
+    """
+    if policy in ('GROUP_ASSIGNMENT', 'MULTI_GROUP_ASSIGNMENT'):
         return permitted_group_sites(db, employee_code, work_date)
     return []
 
@@ -120,11 +118,8 @@ def validate_shift_group(db, employee_code, work_date, group_code):
 def validate_selected_shift_location(db, plan, kind, site):
     group = selected_shift_group(plan, kind)
     policy = getattr(plan, kind + '_location_type', None)
-    if policy == 'MULTI_GROUP_ASSIGNMENT':
-        if group is not None:
-            raise HTTPException(403, 'Automatic group policy cannot specify a group')
-    elif policy != 'GROUP_ASSIGNMENT' or not str(group or '').strip():
-        raise HTTPException(403, 'Named group is required for this shift')
+    if policy not in ('GROUP_ASSIGNMENT', 'MULTI_GROUP_ASSIGNMENT'):
+        raise HTTPException(403, 'Invalid group location policy')
     if getattr(site, 'location_id', None) not in {s.location_id for s in policy_group_sites(db, plan.employee_code, plan.work_date, policy, group)}:
         raise HTTPException(403, 'No permitted active location for this shift')
     rows = selected_group_rows(db, plan.employee_code, plan.work_date)
