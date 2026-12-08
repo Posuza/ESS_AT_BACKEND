@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 from app.api.dependencies import authen
-from app.core.at_auditlog import audit_event
+from app.core.at_auditlog import audit_event, dedicated_history
 from app.core.registries.service import at_audit_message as audit_messages
 
 from datetime import date, datetime
@@ -209,6 +209,7 @@ def create_checkout_event(
 )
 @authen.employee(parameter="current_employee")
 @audit_event(audit_messages.AT_CHECKIN)
+@dedicated_history
 def create_time_record(
     payload: TimeRecordCheckIn,
     db: Session = Depends(get_db),
@@ -467,6 +468,7 @@ def get_time_records(
 )
 @authen.employee(parameter="current_employee")
 @audit_event(audit_messages.AT_CHECKOUT)
+@dedicated_history
 def update_time_record(
     payload: TimeRecordCheckOut,
     time_record_id: str = Path(..., pattern=r"^tr[0-9]{6,}$"),
