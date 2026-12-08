@@ -134,3 +134,6 @@ class SiteLocationResponse(SiteLocationBase):
     created_by: str
     updated_by: str | None = None
     location_detail: str | None = None
+
+    can_manage: bool | None = None
+    is_assigned: bool | None = None
