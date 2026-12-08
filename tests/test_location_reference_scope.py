@@ -5,7 +5,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.exc import NoSuchTableError
 
 from app.core.reference_validation import (
-    commit_with_reference_scope, install_reference_validation,
+    commit_with_reference_scope, install_reference_validation, validate_references,
 )
 
 
@@ -44,11 +44,35 @@ def test_invalid_location_reference_still_rejected(db):
     assert session.execute(select(assignment.c.id)).first() is None
 
 
-def test_scope_does_not_leak_to_regular_commit(db):
+def test_regular_group_commit_without_history(db):
     session, _, _, group = db
     session.execute(insert(group).values(id=1))
-    commit_with_reference_scope(session, "at_user_group")
-    session.execute(insert(group).values(id=2))
-    with pytest.raises(NoSuchTableError):
+    session.commit()
+    assert session.execute(select(group.c.id)).scalar_one() == 1
+
+
+def test_regular_invalid_location_reference_rejected(db):
+    session, _, assignment, _ = db
+    session.execute(insert(assignment).values(id=1, location_code="MISSING"))
+    with pytest.raises(HTTPException):
         session.commit()
     session.rollback()
+
+
+def test_explicit_full_integrity_check_still_checks_history(db):
+    session, _, _, _ = db
+    with pytest.raises(NoSuchTableError):
+        validate_references(session)
+
+
+def test_scope_clears_after_commit_and_rollback(db):
+    session, _, assignment, group = db
+    session.execute(insert(group).values(id=1))
+    commit_with_reference_scope(session, "at_user_group")
+    session.execute(insert(assignment).values(id=2, location_code="MISSING"))
+    with pytest.raises(HTTPException):
+        session.commit()
+    session.rollback()
+    session.execute(insert(group).values(id=3))
+    session.commit()
+    assert session.execute(select(group.c.id).order_by(group.c.id)).scalars().all() == [1, 3]
