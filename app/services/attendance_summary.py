@@ -46,7 +46,7 @@ def attendance_summary(db, actor, params, from_date: date, to_date: date, team_o
         raise HTTPException(403, "No management employee scope")
     employees = employee_readiness_query().outerjoin(Position, Position.position_id == Employees.position_id).add_columns(Position.position_name)
     if scope.kind != "ALL":
-        employees = employees.where(Employees.employee_code.in_(visible_management_employee_codes(db, actor, team_only=team_only)))
+        employees = employees.where(Employees.employee_code.in_(visible_management_employee_codes(db, actor, team_only=team_only, include_peers=True)))
     employees, options, effective = filter_employee_organization(db, employees, actor, params)
     allowed_codes = employees.order_by(None).with_only_columns(Employees.employee_code)
     checkin_site, checkout_site = aliased(SiteLocation), aliased(SiteLocation)
