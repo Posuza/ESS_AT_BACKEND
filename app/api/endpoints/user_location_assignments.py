@@ -9,7 +9,7 @@ from sqlalchemy import select, insert, update, delete, Table, MetaData, Date, Da
 from sqlalchemy.orm import Session
 from app.api.dependencies import authen
 from app.core import get_db
-from app.core.code_sequences import next_number, legacy_sqlite, writer_lock
+from app.core.code_sequences import next_number, writer_lock
 from app.models.employees import Employees
 from app.models.roles import Role
 
@@ -136,11 +136,7 @@ def check_history_scope(db,actor,code):
     if not members<=allowed: raise HTTPException(403,'Historical members outside your organizational scope')
 
 def allocate(db,p):
-    if not legacy_sqlite(db):
-        return f'{p}{next_number(db,p):03d}'
-    t=table(db,'at_schedule_code_sequence')
-    db.execute(update(t).where(t.c.sequence_key==p).values(last_no=t.c.last_no+1))
-    return f'{p}{db.execute(select(t.c.last_no).where(t.c.sequence_key==p)).scalar_one():03d}'
+    return f'{p}{next_number(db,p):03d}'
 def reason(s):
     if not s.strip(): raise HTTPException(422,"Reason required")
     return s.strip()
