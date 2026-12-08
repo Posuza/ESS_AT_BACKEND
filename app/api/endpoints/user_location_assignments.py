@@ -157,7 +157,7 @@ class Group(BaseModel):
     employee_codes:list[str]=Field(min_length=1,max_length=1000)
     reason:str=Field(min_length=1,max_length=1000)
 class Assignment(BaseModel):
-    permission_status:str=Field(default="NORMAL",pattern="^(NORMAL|ABNORMAL)$")
+    permission_status:str=Field(default="NORMAL",pattern="^(NORMAL|ABNORMAL|TEMPORARY|SPECIAL)$")
     group_code:str
     start_date:date
     end_date:date
@@ -262,9 +262,9 @@ def history(code:str,db:Session=Depends(get_db),actor:Employees=None):
 @authen.employee
 def permissions(employee_code:str,day:date,db:Session=Depends(get_db),actor:Employees=None):
     require_hr(db,actor); check_members(db,actor,[employee_code]); validate_employees(db,[employee_code])
-    from app.services.attendance_group_gate import selected_group_rows
+    from app.services.attendance_group_gate import selected_group_rows, SUPPORTED_LOCATION_STATUSES
     candidates=selected_group_rows(db,employee_code,day)
-    ids={site for _,site,st in candidates if st in ('NORMAL','ABNORMAL')}
+    ids={site for _,site,st in candidates if st in SUPPORTED_LOCATION_STATUSES}
     return [dict(r,allowed=r['location_id'] in ids) for r in read(db,'at_site_location','location_id location_code location_name',dict(is_active=1),order=('location_name',))]
 
 @router.post('/groups/{code}/deactivate')
@@ -305,7 +305,7 @@ class IndividualRule(BaseModel):
     employee_code:str
     start_date:date
     end_date:date
-    permission_status:str=Field(pattern="^(NORMAL|ABNORMAL)$")
+    permission_status:str=Field(pattern="^(NORMAL|ABNORMAL|TEMPORARY|SPECIAL)$")
     source_code:str|None=None
     enabled:bool=True
 
