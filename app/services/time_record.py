@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import date, datetime, timedelta
 from math import asin, cos, isfinite, radians, sin, sqrt
 from typing import Any
@@ -440,13 +441,40 @@ class TimeRecordService:
         if getattr(plan, kind + '_location_type', None) in ('GROUP_ASSIGNMENT','MULTI_GROUP_ASSIGNMENT'):
             from app.services.attendance_group_gate import policy_group_sites
             actual_lat,actual_lng=TimeRecordService._coerce_current_coordinates(latitude,longitude)
-            matches=[]
-            for site in policy_group_sites(db,plan.employee_code,plan.work_date,getattr(plan,kind+'_location_type'),(plan.snapshot or {}).get(kind+'_group_code')):
-                lat,lng,radius,grace=(float(site.latitude),float(site.longitude),float(site.radius_meter or 0),float(site.grace_meter or 0))
-                if not all(isfinite(x) for x in (lat,lng,radius,grace)) or min(radius,grace)<0: continue
-                distance=TimeRecordService._distance_meters(lat1=actual_lat,lng1=actual_lng,lat2=lat,lng2=lng)
-                if distance<=radius+grace: matches.append((distance,site.location_id,site))
-            if not matches: raise HTTPException(403,detail='No permitted group location within GPS radius')
+            policy = getattr(plan, kind + '_location_type')
+            group = (plan.snapshot or {}).get(kind + '_group_code')
+            sites = policy_group_sites(db, plan.employee_code, plan.work_date, policy, group)
+            matches = []
+            distances = []
+            for site in sites:
+                try:
+                    lat, lng, radius, grace = (float(site.latitude), float(site.longitude), float(site.radius_meter or 0), float(site.grace_meter or 0))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if not all(isfinite(x) for x in (lat, lng, radius, grace)) or min(radius, grace) < 0 or abs(lat) > 90 or abs(lng) > 180:
+                    continue
+                distance = TimeRecordService._distance_meters(lat1=actual_lat, lng1=actual_lng, lat2=lat, lng2=lng)
+                distances.append((distance, site.location_id, radius, grace))
+                if distance <= radius + grace:
+                    matches.append((distance, site.location_id, site))
+            if not matches:
+                if not sites:
+                    reason = 'no_eligible_group_sites'
+                    detail = 'ไม่พบสถานที่ที่ได้รับอนุญาตในกลุ่มสำหรับวันที่กะงาน'
+                elif not distances:
+                    reason = 'invalid_site_coordinates_or_radius'
+                    detail = 'ข้อมูลพิกัดหรือรัศมีของสถานที่ที่ได้รับอนุญาตไม่ถูกต้อง'
+                else:
+                    reason = 'outside_radius_and_grace'
+                    distance, _, radius, grace = min(distances, key=lambda row: row[0] - row[2] - row[3])
+                    detail = f'อยู่นอกรัศมีและระยะผ่อนผันของสถานที่ที่ได้รับอนุญาต (ระยะห่าง {distance:.1f} ม. อนุญาต {radius + grace:.1f} ม.)'
+                # Log relative distances and configured limits, not raw GPS coordinates.
+                logging.getLogger(__name__).warning(
+                    'Attendance group GPS rejected: employee=%s action=%s work_date=%s policy=%s group=%s eligible=%s reason=%s candidates(distance_m,site_id,radius_m,grace_m)=%s',
+                    plan.employee_code, kind, plan.work_date, policy, group, len(sites), reason,
+                    [(round(d, 1), sid, r, g) for d, sid, r, g in distances],
+                )
+                raise HTTPException(403, detail=detail)
             return min(matches,key=lambda row:row[:2])[2]
         location_id = getattr(plan, kind + '_location_id', None)
         if plan is None or plan.schedule_session_id is None:
