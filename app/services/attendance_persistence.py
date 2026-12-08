@@ -57,10 +57,15 @@ def apply_final_checkout(record,row,actor):
 
 def archived_shift_revision(db,record_code):
     metadata=MetaData()
+    if not inspect(db.connection()).has_table('at_time_record_log'):
+        return None
     logs=get_table(db,'at_time_record_log')
     stmt=select(logs.c.after_data).where(logs.c.time_record_code==record_code,logs.c.action=='CREATE').order_by(logs.c.changed_at,logs.c.time_record_log_code)
     for raw in db.scalars(stmt):
-        data=json.loads(raw) if isinstance(raw,str) else raw
+        try:
+            data=json.loads(raw) if isinstance(raw,str) else raw
+        except (TypeError, ValueError):
+            continue
         if isinstance(data,dict) and data.get('source')=='PUNCH_REVISION':
             return data.get('emp_shift_log_code')
     if inspect(db.connection()).has_table('at_attendance_schema_migration_archive'):
@@ -74,6 +79,8 @@ def recorded_attendance_plan(db, record_code, employee_code, work_date, shift_co
     """Read the snapshot attached to the attendance record, not a live revision."""
     from app.services.scheduling.attendance_schedule import plan_from_snapshot, published_plans
     if not shift_code:
+        return None
+    if not inspect(db.connection()).has_table('at_time_record_log'):
         return None
     logs = get_table(db, 'at_time_record_log')
     stmt = select(logs.c.after_data).where(
@@ -94,7 +101,7 @@ def recorded_attendance_plan(db, record_code, employee_code, work_date, shift_co
     # Compatibility for historical display of older attendance only.
     # Missing archived data must not block the attendance report.
     revision = archived_shift_revision(db, record_code)
-    if revision:
+    if revision and inspect(db.connection()).has_table('at_emp_shift_log'):
         try:
             plans = published_plans(db, employee_code, work_date, shift_code,
                                     historical=True, log_code=revision)
