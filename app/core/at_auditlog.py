@@ -7,6 +7,17 @@ from app.core.audit_logger import (at_auditlog, audit_event, set_audit_context,
 from app.core.registries.service import at_audit_message as messages
 
 
+def dedicated_history(func):
+    """The successful mutation records its own history; do not duplicate it."""
+    func.__at_dedicated_history__ = True
+    return func
+
+
+def should_emit_request_audit(endpoint, status):
+    # Failure/security events remain useful even for dedicated-history routes.
+    return not (200 <= status < 300 and getattr(endpoint, "__at_dedicated_history__", False))
+
+
 class AuditContextMiddleware:
     def __init__(self, app):
         self.app = app
@@ -46,7 +57,7 @@ class AuditContextMiddleware:
                         template = messages.AT_REQUEST_FAILED
                     elif identity[1] and method in {"POST", "PUT", "PATCH", "DELETE"}:
                         template = messages.AT_MUTATION
-                if template:
+                if template and should_emit_request_audit(endpoint, status):
                     at_auditlog.log(action=template.format(method=method, route=route_path, status=status, result=result), request=request)
                 await run_in_threadpool(flush_audit_entries, request.state.at_audit_pending)
             finally:
