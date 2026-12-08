@@ -17,6 +17,7 @@ from app.models.roles import Role
 
 ScopeKind = Literal["ALL", "FIELD", "DEPARTMENT", "DIVISION", "ROUTE"]
 HR_ADMIN_ROLES = {"hr", "admin", "super admin"}
+TEAM_MANAGEMENT_POSITION_IDS = frozenset({1, 2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20})
 
 
 def can_view_hr_workspace(db: Session, actor: Employees) -> bool:
@@ -68,12 +69,9 @@ def resolve_management_scope(db: Session, actor: Employees, *, team_only: bool =
     if actor.position_id is None:
         return None
     position = db.get(Position, actor.position_id)
-    if not position or not position.is_active or not position.is_management or position.position_level <= 0:
-        return None
-    # A position must explicitly permit management. Its configured scope is
-    # an upper bound, never a reason to ignore a more specific assignment.
-    configured = position.management_scope
-    if configured not in {"FIELD", "DEPARTMENT", "DIVISION", "ROUTE"}:
+    # Team Management eligibility follows the approved GUTS position IDs.
+    # Legacy rank, management flags and scope labels do not restrict this list.
+    if not position or not position.is_active or position.position_id not in TEAM_MANAGEMENT_POSITION_IDS:
         return None
     field_id = _valid_id(actor.field_id)
     department_id = _valid_id(actor.department_id)
@@ -83,9 +81,6 @@ def resolve_management_scope(db: Session, actor: Employees, *, team_only: bool =
         return None
     kind: ScopeKind = ("ROUTE" if route_id else "DIVISION" if division_id else
                        "DEPARTMENT" if department_id else "FIELD")
-    depth = {"FIELD": 1, "DEPARTMENT": 2, "DIVISION": 3, "ROUTE": 4}
-    if depth[kind] < depth[configured]:
-        return None
     return ManagementScope(kind, position.position_level, field_id, department_id, division_id, route_id)
 
 
