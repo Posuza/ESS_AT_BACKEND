@@ -142,3 +142,25 @@ def group_names_by_location(db,employee_code,work_date):
         if name is not None:
             result.setdefault(row.location_id,set()).add(name)
     return {key:sorted(values) for key,values in result.items()}
+
+
+def effective_group_location_payloads(db, employee_code, work_date):
+    """Visibility only: include effective NORMAL and ABNORMAL assignments."""
+    from app.models.site_location import SiteLocation
+    items = {}
+    for row in _group_rows(db, employee_code, work_date):
+        site = db.get(SiteLocation, row.location_id)
+        if site is None or not site.is_active or getattr(site, 'is_deleted', False):
+            continue
+        if site.latitude is None or site.longitude is None:
+            continue
+        item = items.setdefault(row.location_id, dict(group_site_payload(site),
+            assignment_status=row.status, group_names=[]))
+        if row.status == 'ABNORMAL':
+            item['assignment_status'] = 'ABNORMAL'
+        name = group_name(db, employee_code, row.group_code)
+        if name and name not in item['group_names']:
+            item['group_names'].append(name)
+    for item in items.values():
+        item['group_names'].sort()
+    return list(items.values())
