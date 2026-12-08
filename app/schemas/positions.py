@@ -10,7 +10,7 @@ class PositionBase(BaseModel):
     position_detail: Optional[str] = Field(None, max_length=150)
     position_level: int = Field(default=0, ge=0)
     is_management: bool = False
-    management_scope: Literal["FIELD", "DEPARTMENT", "DIVISION"] | None = None
+    management_scope: Literal["ALL", "FIELD", "DEPARTMENT", "DIVISION", "ROUTE", "AUTO", "NONE"] | None = None
     created_by: str = Field(..., max_length=6)
 
 
@@ -24,7 +24,7 @@ class PositionUpdate(BaseModel):
     position_detail: Optional[str] = Field(None, max_length=150)
     position_level: Optional[int] = Field(default=None, ge=0)
     is_management: Optional[bool] = None
-    management_scope: Literal["FIELD", "DEPARTMENT", "DIVISION"] | None = None
+    management_scope: Literal["ALL", "FIELD", "DEPARTMENT", "DIVISION", "ROUTE", "AUTO", "NONE"] | None = None
     updated_by: str = Field(..., max_length=6)
 
 
@@ -40,4 +40,4 @@ class PositionResponse(PositionBase):
 class PositionManagementSettings(BaseModel):
     position_level: int = Field(ge=0)
     is_management: bool
-    management_scope: Literal["FIELD", "DEPARTMENT", "DIVISION"] | None = None
+    management_scope: Literal["ALL", "FIELD", "DEPARTMENT", "DIVISION", "ROUTE", "AUTO", "NONE"] | None = None
