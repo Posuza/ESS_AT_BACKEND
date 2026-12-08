@@ -57,11 +57,13 @@ def allowed_team(db, actor):
     if scope is None:
         raise HTTPException(403, 'Management permission required')
     if scope.kind=='ALL': return None
-    # Location-only exception: organizational scope, including self and peers/seniors.
-    # Include inactive employees for historical authorization; creation still validates active members.
-    keys={'FIELD':('field_id',),'DEPARTMENT':('field_id','department_id'),'DIVISION':('field_id','department_id','division_id')}.get(scope.kind)
+    # Use the same organization boundary as scheduling. Include inactive
+    # employees for historical authorization; creation still validates active members.
+    keys={'FIELD':('field_id',),'DEPARTMENT':('field_id','department_id'),
+          'DIVISION':('field_id','department_id','division_id'),
+          'ROUTE':('field_id','department_id','division_id','route_id')}.get(scope.kind)
     if not keys: raise HTTPException(403,'Unsupported management scope')
-    params={k:getattr(scope,k,None) for k in keys}
+    params={('routes_id' if k=='route_id' else k):getattr(scope,k,None) for k in keys}
     if any(not isinstance(v,int) or v<=0 for v in params.values()):
         raise HTTPException(403,'Incomplete management scope')
     return {r['employee_code'] for r in read(db,'employees','employee_code',params)}
