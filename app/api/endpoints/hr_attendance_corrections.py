@@ -6,6 +6,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from app.core.table_registry import get_table
+from app.core.at_auditlog import dedicated_history
 from sqlalchemy import select, insert, update, Table, MetaData, Date, DateTime, JSON, func, case, or_
 from sqlalchemy.orm import Session
 from app.api.dependencies import require_hr_or_admin
@@ -89,6 +90,7 @@ def history(shift_code: str, db: Session=Depends(get_db), actor: Employees=Depen
     return read(db,'at_time_record_log',filters=dict(emp_shift_code=shift_code),order=('-changed_at','-time_record_log_code'))
 
 @router.post('/shifts/{shift_code}')
+@dedicated_history
 def correct(shift_code: str, body: Correction, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_or_admin)):
     r,events,final=full_snapshot(db,shift_code)
     if any(r[k]!=v for k,v in [('time_record_code',body.expected_record_code),('checkin',body.expected_checkin),('checkout',body.expected_checkout),('updated_at',body.expected_updated_at)]): raise HTTPException(409,'Record changed. Reload before editing.')
@@ -116,6 +118,7 @@ class LifecycleCorrection(BaseModel):
     reason: str = Field(min_length=3, max_length=1000)
 
 @router.post('/shifts/{shift_code}/lifecycle')
+@dedicated_history
 def lifecycle(shift_code: str, body: LifecycleCorrection, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_or_admin)):
     if not void_enabled():
         raise HTTPException(503, 'Attendance cancellation is not enabled')
@@ -298,6 +301,7 @@ def full_image(db,r,direction,data,saved):
     return ImageStorageService._build_public_path(relative)
 
 @router.post('/shifts/{shift_code}/full')
+@dedicated_history
 def full_correct(shift_code: str, body: FullCorrection, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_or_admin)):
     reason=body.reason.strip()
     if len(reason)<3: raise HTTPException(422,'Correction reason required')
@@ -396,7 +400,7 @@ def hr_create_context(db, shift_code):
     if day>now().date() or not earliest or datetime.fromisoformat(str(earliest))>now(): raise HTTPException(422,'Shift is not yet eligible for attendance')
     if read(db,'at_time_record','time_record_code',dict(emp_shift_code=shift_code)): raise HTTPException(409,'Attendance already exists, including deleted history')
     plan=resolve_attendance_plan(db,s['employee_code'],day,session_id=shift_code)
-    if not plan or not plan.snapshot: raise HTTPException(409,'Active employee and shift history required')
+    if not plan or not plan.snapshot: raise HTTPException(409,'Active employee and working shift required')
     r=dict(employee_code=s['employee_code'],work_date=str(day),emp_shift_code=shift_code,emp_shift_log_code=plan.snapshot['emp_shift_log_code'],planned_day_type='WORK',planned_work_mode=s['work_mode'],planned_start_at=s['planned_start_at'],planned_end_at=s['planned_end_at'],planned_overtime_mode=s['overtime_mode'],planned_overtime_start_at=s['overtime_start_at'],planned_overtime_end_at=s['overtime_end_at'])
     return s,r,full_version(s,[plan.snapshot])
 
@@ -410,6 +414,7 @@ def hr_create_punch(db,s,p,d,ts):
     return {d:ts,**hr_location_values(db,s['employee_code'],s['work_date'],p,d)}
 
 @router.post('/shifts/{shift_code}/create')
+@dedicated_history
 def hr_create_attendance(shift_code: str, body: HRCreateAttendance, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_or_admin)):
     saved=[]
     try:

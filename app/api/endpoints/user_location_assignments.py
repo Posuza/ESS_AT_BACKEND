@@ -5,6 +5,7 @@ import json
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from app.core.table_registry import get_table
+from app.core.at_auditlog import dedicated_history
 from sqlalchemy import select, insert, update, delete, Table, MetaData, Date, DateTime, JSON, func
 from sqlalchemy.orm import Session
 from app.api.dependencies import authen
@@ -182,6 +183,7 @@ def employees(db:Session=Depends(get_db),actor:Employees=None):
     allowed=allowed_team(db,actor)
     return [r for r in read(db,'employees','employee_code first_name last_name',dict(is_active=1),order=('employee_code',)) if allowed is None or r["employee_code"] in allowed]
 @router.post('/groups')
+@dedicated_history
 @authen.employee
 def create_group(payload:Group,db:Session=Depends(get_db),actor:Employees=None):
     require_hr(db,actor); reason(payload.reason); writer_lock(db)
@@ -190,6 +192,7 @@ def create_group(payload:Group,db:Session=Depends(get_db),actor:Employees=None):
     for e in codes: put(db,'at_user_group',dict(group_code=c,group_name=payload.name.strip(),employee_code=e,created_by=actor.employee_code))
     result=group(db,c); audit(db,actor,c,'CREATE_GROUP',None,result,payload.reason); db.commit(); return result
 @router.put('/groups/{code}')
+@dedicated_history
 @authen.employee
 def update_group(code:str,payload:Group,db:Session=Depends(get_db),actor:Employees=None):
     require_hr(db,actor); reason(payload.reason)
@@ -224,6 +227,7 @@ def assignment_employee_codes(db,actor,payload,g,default):
     return codes
 
 @router.post('/assignments')
+@dedicated_history
 @authen.employee
 def create_assignment(payload:Assignment,db:Session=Depends(get_db),actor:Employees=None):
     require_hr(db,actor); reason(payload.reason)
@@ -234,6 +238,7 @@ def create_assignment(payload:Assignment,db:Session=Depends(get_db),actor:Employ
     for code in codes: put(db,'at_location_assignment',dict(assignment_code=c,group_code=payload.group_code,location_code=code,start_date=payload.start_date,end_date=payload.end_date,status=payload.permission_status,created_by=actor.employee_code,employee_snapshot=json.dumps(members)))
     result=assignment(db,c); audit(db,actor,c,'CREATE_ASSIGNMENT',None,result,payload.reason); db.commit(); return result
 @router.post('/assignments/{code}/cancel')
+@dedicated_history
 @authen.employee
 def cancel_assignment(code:str,payload:Cancel,db:Session=Depends(get_db),actor:Employees=None):
     require_hr(db,actor); reason(payload.reason)
@@ -258,6 +263,7 @@ def permissions(employee_code:str,day:date,db:Session=Depends(get_db),actor:Empl
     return [dict(r,allowed=r['location_id'] in ids) for r in read(db,'at_site_location','location_id location_code location_name',dict(is_active=1),order=('location_name',))]
 
 @router.post('/groups/{code}/delete')
+@dedicated_history
 @authen.employee
 def delete_user_location_group(code:str,payload:Cancel,db:Session=Depends(get_db),actor:Employees=None):
     require_hr(db,actor); reason(payload.reason)
@@ -279,6 +285,7 @@ def delete_user_location_group(code:str,payload:Cancel,db:Session=Depends(get_db
     return {"group_code":code,"is_deleted":True}
 
 @router.post('/groups/{code}/deactivate')
+@dedicated_history
 @authen.employee
 def deactivate_user_location_group(code:str,payload:Cancel,db:Session=Depends(get_db),actor:Employees=None):
     require_hr(db,actor); reason(payload.reason)
@@ -289,6 +296,7 @@ def deactivate_user_location_group(code:str,payload:Cancel,db:Session=Depends(ge
     after=group(db,code); audit(db,actor,code,'DEACTIVATE_GROUP',before,after,payload.reason); db.commit(); return after
 
 @router.put('/assignments/{code}')
+@dedicated_history
 @authen.employee
 def update_user_location_assignment(code:str,payload:Assignment,db:Session=Depends(get_db),actor:Employees=None):
     require_hr(db,actor); reason(payload.reason)
@@ -326,6 +334,7 @@ class IndividualRules(BaseModel):
     reason:str=Field(min_length=1,max_length=1000)
 
 @router.put('/groups/{group_code}/individual-rules')
+@dedicated_history
 @authen.employee
 def save_individual_rules(group_code:str,payload:IndividualRules,db:Session=Depends(get_db),actor:Employees=None):
     require_hr(db,actor); reason(payload.reason); writer_lock(db)
@@ -398,6 +407,7 @@ class CreateGroupWithRules(IndividualRules):
     name:str=Field(min_length=1,max_length=150)
 
 @router.post('/groups-with-rules')
+@dedicated_history
 @authen.employee
 def create_group_with_rules(payload:CreateGroupWithRules,db:Session=Depends(get_db),actor:Employees=None):
     require_hr(db,actor); reason(payload.reason); writer_lock(db)

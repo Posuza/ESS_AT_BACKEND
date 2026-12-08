@@ -55,9 +55,14 @@ def mysql_writer_lock(db):
 def writer_lock(db):
     if db.get_bind().dialect.name == "mysql":
         mysql_writer_lock(db)
-    else:
-        table=get_table(db,'at_emp_shift_log')
-        db.execute(update(table).where(false()).values(emp_shift_log_code=table.c.emp_shift_log_code))
+    elif db.get_bind().dialect.name == "sqlite":
+        # SQLite needs a writer reservation, not an unrelated audit-table write.
+        # Under sqlite3's legacy transaction mode, preceding SELECTs do not
+        # start a physical transaction. If a transaction is already open,
+        # SQLite itself arbitrates the subsequent write upgrade.
+        conn = db.connection()
+        if not conn.connection.driver_connection.in_transaction:
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
 
 def next_number(db,key):
     writer_lock(db)

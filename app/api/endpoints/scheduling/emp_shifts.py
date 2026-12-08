@@ -1,5 +1,6 @@
 """Employee shift management on the canonical attendance schema."""
 import json
+import hashlib
 from calendar import monthrange
 from datetime import date, datetime, timedelta, time
 from decimal import Decimal
@@ -8,6 +9,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from app.core.table_registry import get_table
+from app.core.at_auditlog import dedicated_history
 from sqlalchemy import select, Table, MetaData, func, literal, or_, and_, insert, update, delete, JSON, Date, DateTime, Time
 from sqlalchemy.sql import quoted_name
 from sqlalchemy.orm import Session
@@ -63,6 +65,13 @@ def json_object(value):
 def scope(db, actor, mode, employee):
     if mode == 'team' and employee not in team_codes(db, actor):
         raise HTTPException(403, 'Employee outside your team')
+
+def shift_edit_version(row):
+    """Optimistic concurrency token from the current shift, never audit history."""
+    live = {key: value for key, value in row.items() if key not in ('locked', 'edit_version')}
+    encoded = json.dumps(live, sort_keys=True, ensure_ascii=False, default=str, separators=(',', ':'))
+    return 'live:' + hashlib.sha256(encoded.encode('utf-8')).hexdigest()
+
 
 def read(db, code):
     t=table(db,'at_emp_shift')
@@ -162,7 +171,7 @@ def calendar_page(mode:Mode, start:date, end:date, page:int=1, size:int=10,
 @router.get('/{mode}/employee-shifts/{code}')
 @authen.employee
 def get_shift(mode:Mode, code:str, db:Session=Depends(get_db), actor:Employees=None):
-    access(db,actor,mode); row=read(db,code); scope(db,actor,mode,row['employee_code']); return row
+    access(db,actor,mode); row=read(db,code); scope(db,actor,mode,row['employee_code']); return dict(row,edit_version=shift_edit_version(row))
 
 @router.get('/{mode}/employee-shifts/{code}/history')
 @authen.employee
@@ -237,11 +246,13 @@ class ShiftInput(BaseModel):
     checkout_location_type:Literal['SPECIFIED','UNSPECIFIED','GROUP_ASSIGNMENT','MULTI_GROUP_ASSIGNMENT']|None=None
     checkout_group_code:str|None=Field(default=None,min_length=1,max_length=64)
     reason:str=Field(min_length=8,max_length=500)
-    expected_log_code:str|None=None
+    expected_version:str|None=None
+    expected_log_code:str|None=None  # legacy wire alias for live token only
 
 class CancelInput(BaseModel):
     reason:str=Field(min_length=1,max_length=500)
-    expected_log_code:str
+    expected_version:str|None=None
+    expected_log_code:str|None=None  # legacy wire alias for live token only
 
 class ScheduleSlotInput(BaseModel):
     adjustment:BulkAdjustment|None=None
@@ -280,10 +291,6 @@ class ScheduleExistingQuery(BaseModel):
 
 def writer_lock(db):
     backend_writer_lock(db)
-
-def latest(db,code):
-    h=table(db,'at_emp_shift_log')
-    return db.scalar(select(h.c.emp_shift_log_code).where(h.c.emp_shift_code==code,h.c.action!='LEGACY_DAY_MIGRATED').order_by(h.c.changed_at.desc(),*history_order(h)).limit(1))
 
 def require_current_or_future(day):
     if isinstance(day, str):
@@ -341,7 +348,7 @@ def guard_work_overlap(db, data, exclude_code=None):
 def edit_guard(db, row, expected):
     require_current_or_future(row['work_date'])
     if row['locked'] or row['status']!='ACTIVE': raise HTTPException(409,'Employee shift is used or cancelled')
-    if not expected or latest(db,row['emp_shift_code'])!=expected: raise HTTPException(409,'Shift changed; reload history')
+    if not expected or shift_edit_version(row)!=expected: raise HTTPException(409,'Shift changed; reload current shift')
 
 def custom_values(p):
     c=p.custom
@@ -613,6 +620,7 @@ def preview_employee_schedule(mode:Mode,p:EmployeeScheduleInput,db:Session=Depen
             'can_submit':not conflicts,'conflicts':conflicts}
 
 @router.post('/{mode}/employee-shifts/schedule')
+@dedicated_history
 @authen.employee
 def create_employee_schedule(mode:Mode,p:EmployeeScheduleInput,db:Session=Depends(get_db),actor:Employees=None):
     write_access(db,actor,mode)
@@ -630,6 +638,7 @@ def create_employee_schedule(mode:Mode,p:EmployeeScheduleInput,db:Session=Depend
         raise
 
 @router.post('/{mode}/employee-shifts')
+@dedicated_history
 @authen.employee
 def create_shift(mode:Mode,p:ShiftInput,db:Session=Depends(get_db),actor:Employees=None):
     write_access(db,actor,mode);scope(db,actor,mode,p.employee_code);writer_lock(db)
@@ -652,6 +661,7 @@ class CopyInput(BaseModel):
     work_date:date
 
 @router.post('/{mode}/employee-shifts/{code}/copy')
+@dedicated_history
 @authen.employee
 def copy_shift(mode:Mode,code:str,p:CopyInput,db:Session=Depends(get_db),actor:Employees=None):
     write_access(db,actor,mode);scope(db,actor,mode,p.employee_code);writer_lock(db)
@@ -666,9 +676,10 @@ def copy_shift(mode:Mode,code:str,p:CopyInput,db:Session=Depends(get_db),actor:E
     return persist_new_shift(db,actor,payload)
 
 @router.patch('/{mode}/employee-shifts/{code}')
+@dedicated_history
 @authen.employee
 def edit_shift(mode:Mode,code:str,p:ShiftInput,db:Session=Depends(get_db),actor:Employees=None):
-    write_access(db,actor,mode);writer_lock(db);before=read(db,code);scope(db,actor,mode,before['employee_code']);edit_guard(db,before,p.expected_log_code)
+    write_access(db,actor,mode);writer_lock(db);before=read(db,code);scope(db,actor,mode,before['employee_code']);edit_guard(db,before,p.expected_version or p.expected_log_code)
     if p.employee_code!=before['employee_code'] or p.work_date.isoformat()!=before['work_date']:raise HTTPException(422,'Shift identity cannot change')
     for kind in ('checkin','checkout'):
         key=kind+'_group_code'
@@ -680,13 +691,14 @@ def edit_shift(mode:Mode,code:str,p:ShiftInput,db:Session=Depends(get_db),actor:
     after=read(db,code);log(db,actor,code,'UPDATED',before,after,p.reason,locations,p.shift_template_code);db.commit();return after
 
 @router.post('/{mode}/employee-shifts/{code}/delete')
+@dedicated_history
 @authen.employee
 def delete_shift(mode:Mode,code:str,p:CancelInput,db:Session=Depends(get_db),actor:Employees=None):
     write_access(db,actor,mode);writer_lock(db);before=read(db,code);scope(db,actor,mode,before['employee_code'])
     require_current_or_future(before['work_date'])
     if before['locked'] or before['status'] not in ('ACTIVE','CANCELLED'):
         raise HTTPException(409,'Employee shift is used or linked')
-    if latest(db,code)!=p.expected_log_code: raise HTTPException(409,'Shift changed; reload history')
+    if shift_edit_version(before)!=(p.expected_version or p.expected_log_code): raise HTTPException(409,'Shift changed; reload current shift')
     if not p.reason.strip(): raise HTTPException(422,'Deletion reason required')
     try:
         log(db,actor,code,'DELETED',before,None,p.reason.strip())

@@ -92,7 +92,7 @@ def readiness_status(db: Session, employee_code: str, *, now: datetime | None = 
     plan = selected_plan(db, employee_code, work_date, session_id, current)
     work_date = plan.work_date if plan and plan.schedule_session_id is not None else (work_date or _work_date(db, employee_code, current))
     session_id = plan.schedule_session_id if plan else None
-    row = _find(db, employee_code, work_date, session_id)
+    row = _find(db, employee_code, work_date, session_id) if plan and plan.day_type == "WORK" else None
     status = row.status if row and plan and plan.day_type == "WORK" else "NONE"
     return {
         **_window_permissions(db, plan, current),
@@ -165,7 +165,7 @@ def set_readiness(
         work_date=work_date,
         status=status,
         emp_shift_code=session_id,
-        emp_shift_log_code=plan.snapshot["emp_shift_log_code"],
+        emp_shift_log_code=None,  # compatibility field; live readiness has no history dependency
         remark=cleaned if status == "NOT_READY" else None,
         created_at=current,
         created_by=employee_code,

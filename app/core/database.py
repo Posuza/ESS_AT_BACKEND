@@ -6,7 +6,6 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
-from app.core.reference_validation import install_reference_validation
 from app.core.code_sequences import install_code_allocation, install_mysql_lock_release
 
 
@@ -37,7 +36,7 @@ SessionLocal = sessionmaker(
 
 install_mysql_lock_release(engine)
 install_code_allocation(SessionLocal)
-install_reference_validation(SessionLocal)
+# Reference checks belong to the owning service, not a global commit hook.
 
 def get_db() -> Generator[Session, None, None]:
     """
