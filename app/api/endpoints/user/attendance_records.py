@@ -157,8 +157,8 @@ def get_attendance_context(
         "allowed_locations": [],
     }
     from app.services.attendance_group_gate import permitted_group_sites, policy_group_sites, group_site_payload
-    group_sites=permitted_group_sites(db,actor.employee_code,selected_date)
-    response['group_locations']=[group_site_payload(site) for site in group_sites]
+    from app.services.attendance_group_gate import effective_group_location_payloads
+    response['group_locations']=effective_group_location_payloads(db,actor.employee_code,selected_date)
     from app.services.attendance_group_gate import group_names_by_location, group_name
     group_names_by_site=group_names_by_location(db,actor.employee_code,selected_date)
 
