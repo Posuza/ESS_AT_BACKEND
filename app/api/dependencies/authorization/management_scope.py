@@ -30,6 +30,8 @@ def can_view_hr_workspace(db: Session, actor: Employees) -> bool:
     scope = resolve_management_scope(db, actor, team_only=True)
     if scope is None:
         return False
+    if scope.kind == "ALL":
+        return True
     hr_divisions = list(db.execute(
         select(Employees.field_id, Employees.department_id, Employees.division_id, Employees.routes_id)
         .join(Role, Role.role_id == Employees.role_id)
@@ -69,18 +71,33 @@ def resolve_management_scope(db: Session, actor: Employees, *, team_only: bool =
     if actor.position_id is None:
         return None
     position = db.get(Position, actor.position_id)
-    # Team Management eligibility follows the approved GUTS position IDs.
-    # Legacy rank, management flags and scope labels do not restrict this list.
+    # Approved GUTS positions retain eligibility. Legacy NULL means AUTO;
+    # explicit settings honor the administrator-controlled management flag.
     if not position or not position.is_active or position.position_id not in TEAM_MANAGEMENT_POSITION_IDS:
         return None
+    configured = position.management_scope
+    if configured == "NONE" or (configured is not None and not position.is_management):
+        return None
+    if configured not in {None, "AUTO", "ALL", "FIELD", "DEPARTMENT", "DIVISION", "ROUTE"}:
+        return None
+    if configured == "ALL":
+        return ManagementScope("ALL", position.position_level)
     field_id = _valid_id(actor.field_id)
     department_id = _valid_id(actor.department_id)
     division_id = _valid_id(actor.division_id)
     route_id = _valid_id(actor.routes_id)
     if not field_id or (division_id and not department_id) or (route_id and not division_id):
         return None
-    kind: ScopeKind = ("ROUTE" if route_id else "DIVISION" if division_id else
-                       "DEPARTMENT" if department_id else "FIELD")
+    assigned: ScopeKind = ("ROUTE" if route_id else "DIVISION" if division_id else
+                           "DEPARTMENT" if department_id else "FIELD")
+    kind = assigned if configured in {None, "AUTO"} else configured
+    # Missing configured IDs must never broaden the scope.
+    if kind in {"DEPARTMENT", "DIVISION", "ROUTE"} and not department_id:
+        return None
+    if kind in {"DIVISION", "ROUTE"} and not division_id:
+        return None
+    if kind == "ROUTE" and not route_id:
+        return None
     return ManagementScope(kind, position.position_level, field_id, department_id, division_id, route_id)
 
 
