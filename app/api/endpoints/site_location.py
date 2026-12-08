@@ -2,6 +2,10 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Path, Query, Response, status
 from sqlalchemy.orm import Session
+from sqlalchemy import select
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from app.core.table_registry import get_table
 
 from app.api.dependencies import authen, authorize
 from app.core import get_db
@@ -14,7 +18,7 @@ from app.schemas.site_location import (
     SiteLocationResponse,
     SiteLocationUpdate,
 )
-from app.services.site_location import SiteLocationService, location_access, location_assigned
+from app.services.site_location import SiteLocationService, location_access, location_assigned, location_owner_codes
 
 router = APIRouter()
 
@@ -55,16 +59,31 @@ def get_site_locations(
         min_length=1,
         max_length=DBConstants.LOCATION_NAME_LENGTH,
     ),
+    include_permissions: bool = Query(False),
     db: Session = Depends(get_db),
     _actor: Employees = None,
 ) -> list[SiteLocationResponse]:
-    return SiteLocationService.get_site_locations(
+    locations = SiteLocationService.get_site_locations(
         db=db,
         skip=skip,
         limit=limit,
         is_active=is_active,
         location_name=location_name,
     )
+    if not include_permissions or not locations:
+        return locations
+    owners = location_owner_codes(db, _actor) if _actor.is_active else set()
+    assignment = get_table(db, "at_location_assignment")
+    today = datetime.now(ZoneInfo("Asia/Bangkok")).date()
+    assigned = set(db.scalars(select(assignment.c.location_code).where(
+        assignment.c.location_code.in_([row.location_code for row in locations]),
+        assignment.c.is_active == 1, assignment.c.is_deleted == 0,
+        assignment.c.end_date >= today,
+    ).distinct()).all())
+    return [SiteLocationResponse.model_validate(row).model_copy(update={
+        "can_manage": bool(_actor.is_active and (owners is None or row.created_by in owners)),
+        "is_assigned": row.location_code in assigned,
+    }) for row in locations]
 
 
 @router.get("/{location_id}/management-permissions")
