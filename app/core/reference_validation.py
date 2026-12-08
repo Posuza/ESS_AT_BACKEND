@@ -43,15 +43,22 @@ def commit_with_reference_scope(session, *tables):
     finally:
         session.info.pop(_SCOPE_KEY, None)
 
-def validate_references(session, tables=None, *, include_history=True):
-    def relevant(*names):
-        return tables is None or any(name in tables for name in names)
+def validate_references(session, tables=None, *, include_history=True, parent_changes=None):
+    def relevant(child, parent, parent_fields=()):
+        if tables is None or child in tables:
+            return True
+        if parent_changes is None:
+            return parent in tables
+        if parent not in parent_changes:
+            return False
+        changed = parent_changes[parent]
+        return changed is None or bool(set(parent_fields) & changed)
     def table(name):
         return get_table(session,name)
     for child,column,parent,key in REFERENCES:
         if not include_history and (child.endswith('_log') or parent.endswith('_log')):
             continue
-        if not relevant(child, parent):
+        if not relevant(child, parent, (key,)):
             continue
         c,p=table(child).alias('c'),table(parent).alias('p')
         exists=select(literal(1)).where(p.c[key]==c.c[column]).exists()
@@ -68,7 +75,7 @@ def validate_references(session, tables=None, *, include_history=True):
     for child,column,parent,key,fields in MATCHES:
         if not include_history and (child.endswith('_log') or parent.endswith('_log')):
             continue
-        if not relevant(child, parent):
+        if not relevant(child, parent, (key, *fields)):
             continue
         c,p=table(child).alias('c'),table(parent).alias('p')
         mismatch=or_(*(c.c[f].is_distinct_from(p.c[f]) for f in fields))
@@ -77,6 +84,16 @@ def validate_references(session, tables=None, *, include_history=True):
 
 _WRITES = "ess_reference_write_tables"
 _UNKNOWN = "ess_reference_unknown_write"
+_PARENT_CHANGES = "ess_reference_parent_changes"
+
+def record_parent_change(session, name, fields=None):
+    changes = session.info.setdefault(_PARENT_CHANGES, {})
+    if name in changes and changes[name] is None:
+        return
+    if fields is None:
+        changes[name] = None
+    else:
+        changes.setdefault(name, set()).update(fields)
 
 def install_reference_validation(session_factory):
     @event.listens_for(session_factory, "do_orm_execute")
@@ -86,25 +103,46 @@ def install_reference_validation(session_factory):
             name = getattr(statement.table, "name", None)
             if name:
                 state.session.info.setdefault(_WRITES, set()).add(name)
+                # Core UPDATE/DELETE can change parent keys; conservatively
+                # check their live dependents. INSERT cannot invalidate them.
+                if isinstance(statement, (Update, Delete)):
+                    record_parent_change(state.session, name)
             else:
                 state.session.info[_UNKNOWN] = True
         elif isinstance(statement, TextClause):
             # Textual SQL cannot reliably expose affected tables. Fail closed
             # for unclassified writes rather than silently skipping integrity.
-            if not statement.text.lstrip().upper().startswith(("SELECT ", "SHOW ", "EXPLAIN ")):
+            if statement.text.lstrip().upper().split(None, 1)[0:1] not in (["SELECT"], ["SHOW"], ["EXPLAIN"]):
                 state.session.info[_UNKNOWN] = True
 
     @event.listens_for(session_factory, "before_flush")
     def track_orm(session, context, instances):
         for obj in set(session.new).union(session.dirty, session.deleted):
-            mapper = inspect(obj).mapper
-            session.info.setdefault(_WRITES, set()).update(t.name for t in mapper.tables)
+            state = inspect(obj)
+            mapper = state.mapper
+            if obj in session.dirty and obj not in session.new and obj not in session.deleted:
+                # Password/profile/status edits do not invalidate employee-code
+                # references unless the referenced columns themselves changed.
+                changed = {}
+                for prop in mapper.column_attrs:
+                    if state.attrs[prop.key].history.has_changes():
+                        for column in prop.columns:
+                            changed.setdefault(column.table.name, set()).add(column.name)
+                for name, fields in changed.items():
+                    session.info.setdefault(_WRITES, set()).add(name)
+                    record_parent_change(session, name, fields)
+            else:
+                for table in mapper.tables:
+                    session.info.setdefault(_WRITES, set()).add(table.name)
+                    if obj in session.deleted:
+                        record_parent_change(session, table.name)
 
     @event.listens_for(session_factory, "after_transaction_end")
     def clear_tracking(session, transaction):
         if transaction.parent is None:
             session.info.pop(_WRITES, None)
             session.info.pop(_UNKNOWN, None)
+            session.info.pop(_PARENT_CHANGES, None)
 
     @event.listens_for(session_factory, "before_commit")
     def check_before_commit(session):
@@ -117,4 +155,5 @@ def install_reference_validation(session_factory):
         tables = set(session.info.get(_WRITES, ()))
         tables.update(session.info.get(_SCOPE_KEY, ()))
         if tables:
-            validate_references(session, tables, include_history=False)
+            validate_references(session, tables, include_history=False,
+                                parent_changes=session.info.get(_PARENT_CHANGES, {}))
