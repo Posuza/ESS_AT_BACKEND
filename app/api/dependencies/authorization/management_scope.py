@@ -15,7 +15,7 @@ from app.models.employees import Employees
 from app.models.positions import Position
 from app.models.roles import Role
 
-ScopeKind = Literal["ALL", "FIELD", "DEPARTMENT", "DIVISION"]
+ScopeKind = Literal["ALL", "FIELD", "DEPARTMENT", "DIVISION", "ROUTE"]
 HR_ADMIN_ROLES = {"hr", "admin", "super admin"}
 
 
@@ -30,16 +30,17 @@ def can_view_hr_workspace(db: Session, actor: Employees) -> bool:
     if scope is None:
         return False
     hr_divisions = list(db.execute(
-        select(Employees.field_id, Employees.department_id, Employees.division_id)
+        select(Employees.field_id, Employees.department_id, Employees.division_id, Employees.routes_id)
         .join(Role, Role.role_id == Employees.role_id)
         .where(Role.role_name == "HR", Employees.is_active.is_(True), Employees.division_id.is_not(None))
         .distinct()
     ))
     return any(
         (scope.kind == "FIELD" and scope.field_id == field_id)
-        or (scope.kind == "DEPARTMENT" and scope.department_id == department_id)
-        or (scope.kind == "DIVISION" and scope.division_id == division_id)
-        for field_id, department_id, division_id in hr_divisions
+        or (scope.kind == "DEPARTMENT" and scope.field_id == field_id and scope.department_id == department_id)
+        or (scope.kind == "DIVISION" and scope.field_id == field_id and scope.department_id == department_id and scope.division_id == division_id)
+        or (scope.kind == "ROUTE" and scope.field_id == field_id and scope.department_id == department_id and scope.division_id == division_id and scope.route_id == route_id)
+        for field_id, department_id, division_id, route_id in hr_divisions
     )
 
 
@@ -50,6 +51,7 @@ class ManagementScope:
     field_id: int | None = None
     department_id: int | None = None
     division_id: int | None = None
+    route_id: int | None = None
 
 
 def _valid_id(value: object) -> int | None:
@@ -68,17 +70,23 @@ def resolve_management_scope(db: Session, actor: Employees, *, team_only: bool =
     position = db.get(Position, actor.position_id)
     if not position or not position.is_active or not position.is_management or position.position_level <= 0:
         return None
-    kind = position.management_scope
+    # A position must explicitly permit management. Its configured scope is
+    # an upper bound, never a reason to ignore a more specific assignment.
+    configured = position.management_scope
+    if configured not in {"FIELD", "DEPARTMENT", "DIVISION", "ROUTE"}:
+        return None
     field_id = _valid_id(actor.field_id)
     department_id = _valid_id(actor.department_id)
     division_id = _valid_id(actor.division_id)
-    if not field_id or kind not in {"FIELD", "DEPARTMENT", "DIVISION"}:
+    route_id = _valid_id(actor.routes_id)
+    if not field_id or (division_id and not department_id) or (route_id and not division_id):
         return None
-    if kind in {"DEPARTMENT", "DIVISION"} and not department_id:
+    kind: ScopeKind = ("ROUTE" if route_id else "DIVISION" if division_id else
+                       "DEPARTMENT" if department_id else "FIELD")
+    depth = {"FIELD": 1, "DEPARTMENT": 2, "DIVISION": 3, "ROUTE": 4}
+    if depth[kind] < depth[configured]:
         return None
-    if kind == "DIVISION" and not division_id:
-        return None
-    return ManagementScope(kind, position.position_level, field_id, department_id, division_id)
+    return ManagementScope(kind, position.position_level, field_id, department_id, division_id, route_id)
 
 
 def visible_management_employee_codes(db: Session, actor: Employees, *, team_only: bool = False) -> list[str]:
@@ -93,10 +101,12 @@ def visible_management_employee_codes(db: Session, actor: Employees, *, team_onl
             Employees.employee_code != actor.employee_code,
             Employees.field_id == scope.field_id,
         )
-        if scope.kind in {"DEPARTMENT", "DIVISION"}:
+        if scope.kind in {"DEPARTMENT", "DIVISION", "ROUTE"}:
             query = query.where(Employees.department_id == scope.department_id)
-        if scope.kind == "DIVISION":
+        if scope.kind in {"DIVISION", "ROUTE"}:
             query = query.where(Employees.division_id == scope.division_id)
+        if scope.kind == "ROUTE":
+            query = query.where(Employees.routes_id == scope.route_id)
     return list(db.scalars(query.order_by(Employees.employee_code)))
 
 
