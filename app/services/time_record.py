@@ -436,7 +436,7 @@ class TimeRecordService:
         return best_site_location
 
     @staticmethod
-    def _validate_plan_location(db, plan, kind, latitude, longitude):
+    def _validate_plan_location(db, plan, kind, latitude, longitude, selected_location_id=None):
         from types import SimpleNamespace
         if getattr(plan, kind + '_location_type', None) in ('GROUP_ASSIGNMENT','MULTI_GROUP_ASSIGNMENT'):
             from app.services.attendance_group_gate import policy_group_sites
@@ -444,6 +444,10 @@ class TimeRecordService:
             policy = getattr(plan, kind + '_location_type')
             group = (plan.snapshot or {}).get(kind + '_group_code')
             sites = policy_group_sites(db, plan.employee_code, plan.work_date, policy, group)
+            if selected_location_id is not None:
+                sites = [site for site in sites if site.location_id == selected_location_id]
+                if not sites:
+                    raise HTTPException(403, detail="สถานที่ที่เลือกไม่ได้รับอนุญาตสำหรับกะงานนี้")
             matches = []
             distances = []
             for site in sites:
@@ -477,8 +481,10 @@ class TimeRecordService:
                 raise HTTPException(403, detail=detail)
             return min(matches,key=lambda row:row[:2])[2]
         location_id = getattr(plan, kind + '_location_id', None)
+        if selected_location_id is not None and location_id is not None and selected_location_id != location_id:
+            raise HTTPException(403, detail='สถานที่ที่เลือกไม่ตรงกับสถานที่ที่กำหนดในกะงาน')
         if plan is None or plan.schedule_session_id is None:
-            return TimeRecordService._validate_nearest_attendance_location_gate(db, latitude, longitude, f'{kind} location not found', location_id=location_id)
+            return TimeRecordService._validate_nearest_attendance_location_gate(db, latitude, longitude, f'{kind} location not found', location_id=location_id if location_id is not None else selected_location_id)
         rule = ((plan.snapshot or {}).get('location_rules_snapshot') or {}).get(kind) or {}
         try:
             lat,lng,radius,grace = (float(rule[k]) for k in ('latitude','longitude','radius_meter','grace_meter'))
@@ -681,7 +687,7 @@ class TimeRecordService:
         elif plan is not None and plan.work_mode == "WFH" and plan.checkin_location_id is None and checkin_location_type not in ("GROUP_ASSIGNMENT", "MULTI_GROUP_ASSIGNMENT"):
             raise HTTPException(status_code=403, detail="WFH check-in location is not configured")
         else:
-            site_location = TimeRecordService._validate_plan_location(db, plan, "checkin", payload.current_latitude, payload.current_longitude)
+            site_location = TimeRecordService._validate_plan_location(db, plan, "checkin", payload.current_latitude, payload.current_longitude, payload.selected_location_id)
 
         open_time_record = (
             TimeRecordService._get_open_attendance_time_record_by_employee_raw(
@@ -714,6 +720,7 @@ class TimeRecordService:
                 "current_latitude",
                 "current_longitude",
                 "gps_accuracy",
+                "selected_location_id",
                 # Base64 ใช้สำหรับสร้างไฟล์เท่านั้น
                 # ไม่เก็บลง time_record สำหรับข้อมูลใหม่
                 "images_checkin_1",
