@@ -140,7 +140,9 @@ def filter_employee_organization(db, query, actor, params):
         requested = getattr(params, key)
         if requested is None and key == "department_name" and own_department:
             requested = own_department.department_name
-        choice = values[0] if key != "route_name" and len(values) == 1 else requested if requested in values else None
+        # A single named option does not mean every authorized employee
+        # belongs to it: parent leaders can have unassigned child IDs.
+        choice = requested if requested in values else None
         if choice:
             effective[key] = choice
             query = query.where(column == choice)
