@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import authen
 from app.core import get_db
 from app.api.endpoints.hr_governance import _audit
+from app.core.at_auditlog import dedicated_history
 from app.models.attendance_schedule import ScheduleDesign, ScheduleDesignItem
 from app.models.employees import Employees
 from app.models.shift_template import ShiftTemplate as Shift
@@ -44,6 +45,7 @@ def list_designs(mode:Mode,reusable:bool=False,db:Session=Depends(get_db),actor:
 
 @router.post('/{mode}/designs')
 @router.put('/{mode}/designs/{schedule_template_code}')
+@dedicated_history
 @authen.employee
 def save_design(mode:Mode,payload:DesignInput,request:Request,schedule_template_code:str|None=None,db:Session=Depends(get_db),actor:Employees = None):
     require_template_user(actor)
@@ -124,6 +126,7 @@ def generate(mode:Mode,payload:GenerateInput,reusable:bool=False,db:Session=Depe
 
 
 @router.delete('/{mode}/designs/{schedule_template_code}')
+@dedicated_history
 @authen.employee
 def delete_design(mode:Mode,schedule_template_code:str,expected_version:int,request:Request,db:Session=Depends(get_db),actor:Employees=None):
     from sqlalchemy import inspect
