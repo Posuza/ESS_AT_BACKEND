@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.employees import Employees
@@ -90,18 +90,17 @@ def resolve_management_scope(db: Session, actor: Employees, *, team_only: bool =
 
 
 def visible_management_employee_codes(db: Session, actor: Employees, *, team_only: bool = False, include_peers: bool = False) -> list[str]:
-    """Default to subordinate write scope plus self; opt in to wider organizational reads only."""
+    """Return all active employees within the authorized organization, including self.
+
+    include_peers is retained for compatibility; rank never restricts membership.
+    Route/action authorization remains the responsibility of callers.
+    """
     scope = resolve_management_scope(db, actor, team_only=team_only)
     if scope is None:
         return []
     query = select(Employees.employee_code).where(Employees.is_active.is_(True))
     if scope.kind != "ALL":
         query = query.where(Employees.field_id == scope.field_id)
-        if not include_peers:
-            query = query.outerjoin(Position, Position.position_id == Employees.position_id).where(
-                or_(Employees.employee_code == actor.employee_code,
-                    (Position.is_active.is_(True) & (Position.position_level < scope.level)))
-            )
         if scope.kind in {"DEPARTMENT", "DIVISION", "ROUTE"}:
             query = query.where(Employees.department_id == scope.department_id)
         if scope.kind in {"DIVISION", "ROUTE"}:
