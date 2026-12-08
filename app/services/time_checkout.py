@@ -96,7 +96,7 @@ class TimeCheckoutService:
         elif plan and plan.work_mode == "WFH" and plan.checkout_location_id is None and location_type not in ("GROUP_ASSIGNMENT", "MULTI_GROUP_ASSIGNMENT"):
             raise HTTPException(status_code=403, detail="WFH checkout location is not configured")
         else:
-            site = TimeRecordService._validate_plan_location(db, plan, "checkout", payload.current_latitude, payload.current_longitude)
+            site = TimeRecordService._validate_plan_location(db, plan, "checkout", payload.current_latitude, payload.current_longitude, payload.selected_location_id)
 
         remark = (payload.checkout_remark or plan.reason) if location_type == "UNSPECIFIED" else payload.checkout_remark
         # ESS_GROUP_GATE_V1: existing photo/time/GPS checks remain mandatory.
