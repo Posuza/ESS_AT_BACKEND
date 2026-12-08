@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -119,9 +118,7 @@ async def http_exception_handler(
 # parents[2] = project root
 # ============================================================
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-
-UPLOAD_DIR = PROJECT_ROOT / "uploads"
+UPLOAD_DIR = settings.media_storage_path
 
 UPLOAD_DIR.mkdir(
     parents=True,

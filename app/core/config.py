@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     APP_ENV: str = "development"
 
     FRONTEND_ORIGIN: str = "http://localhost:5173"
+    MEDIA_STORAGE_PATH: str = ""
 
     # Compatibility กับระบบ Login ของทีม
     FRONTEND_URL: str | None = None
@@ -160,6 +161,15 @@ class Settings(BaseSettings):
             raise ValueError("JWT_SECRET_KEY / SECRET_KEY must be changed in production")
 
         return self
+
+    @property
+    def media_storage_path(self) -> Path:
+        if not self.MEDIA_STORAGE_PATH.strip():
+            return (BACKEND_DIR.parent / "uploads").resolve()
+        path = Path(self.MEDIA_STORAGE_PATH).expanduser()
+        if not path.is_absolute():
+            raise ValueError("MEDIA_STORAGE_PATH must be an absolute path")
+        return path.resolve()
 
     @property
     def sqlite_file_path(self) -> Path:

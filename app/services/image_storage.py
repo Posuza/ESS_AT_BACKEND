@@ -9,6 +9,8 @@ from datetime import date
 from pathlib import Path
 from typing import Final
 
+from app.core.config import get_settings
+
 
 class ImageStorageError(Exception):
     """
@@ -60,7 +62,7 @@ class ImageStorageService:
     # backend/app/services/image_storage.py
     PROJECT_ROOT: Final[Path] = Path(__file__).resolve().parents[3]
 
-    UPLOAD_ROOT: Final[Path] = PROJECT_ROOT / "uploads"
+    UPLOAD_ROOT: Final[Path] = get_settings().media_storage_path
 
     PUBLIC_UPLOAD_PREFIX: Final[str] = "/uploads"
 
