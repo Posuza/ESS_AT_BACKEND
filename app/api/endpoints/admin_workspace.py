@@ -56,8 +56,9 @@ def update_position_management(
     position = db.get(Position, position_id)
     if position is None:
         raise HTTPException(status_code=404, detail="Position not found")
-    if payload.is_management and (payload.position_level == 0 or payload.management_scope is None):
-        raise HTTPException(status_code=422, detail="Management positions require a positive level and scope")
+    from app.api.dependencies.authorization.management_scope import TEAM_MANAGEMENT_POSITION_IDS
+    if payload.is_management and (position_id not in TEAM_MANAGEMENT_POSITION_IDS or payload.management_scope in {None, "NONE"}):
+        raise HTTPException(status_code=422, detail="Approved management positions require an enabled scope")
     before = {
         "position_level": position.position_level,
         "is_management": position.is_management,
@@ -65,7 +66,7 @@ def update_position_management(
     }
     position.position_level = payload.position_level
     position.is_management = payload.is_management
-    position.management_scope = payload.management_scope
+    position.management_scope = payload.management_scope if payload.is_management else "NONE"
     db.add(AuditLog(
         employee_code=admin.employee_code,
         user_name=admin.employee_code,
