@@ -70,6 +70,41 @@ def archived_shift_revision(db,record_code):
             return (json.loads(raw) if isinstance(raw,str) else raw).get('emp_shift_log_code')
     return None
 
+def recorded_attendance_plan(db, record_code, employee_code, work_date, shift_code):
+    """Read the snapshot attached to the attendance record, not a live revision."""
+    from app.services.scheduling.attendance_schedule import plan_from_snapshot, published_plans
+    if not shift_code:
+        return None
+    logs = get_table(db, 'at_time_record_log')
+    stmt = select(logs.c.after_data).where(
+        logs.c.time_record_code == record_code, logs.c.action == 'CREATE'
+    ).order_by(logs.c.changed_at, logs.c.time_record_log_code)
+    for raw in db.scalars(stmt):
+        try:
+            data = json.loads(raw) if isinstance(raw, str) else raw
+            if not isinstance(data, dict) or data.get('source') != 'PUNCH_SNAPSHOT':
+                continue
+            snapshot = data['snapshot']
+            if (snapshot['emp_shift_code'] == shift_code
+                    and snapshot['employee_code'] == employee_code
+                    and str(snapshot['work_date']) == str(work_date)):
+                return plan_from_snapshot(snapshot, employee_code, work_date)
+        except (KeyError, ValueError, TypeError, AttributeError):
+            continue
+    # Compatibility for historical display of older attendance only.
+    # Missing archived data must not block the attendance report.
+    revision = archived_shift_revision(db, record_code)
+    if revision:
+        try:
+            plans = published_plans(db, employee_code, work_date, shift_code,
+                                    historical=True, log_code=revision)
+            return plans[0] if plans else None
+        except HTTPException as exc:
+            if exc.status_code != 409:
+                raise
+    return None
+
+
 # ESS_CANONICAL_ATTENDANCE_TYPE_V1
 
 
