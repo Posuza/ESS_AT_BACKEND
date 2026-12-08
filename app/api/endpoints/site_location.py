@@ -14,7 +14,7 @@ from app.schemas.site_location import (
     SiteLocationResponse,
     SiteLocationUpdate,
 )
-from app.services.site_location import SiteLocationService
+from app.services.site_location import SiteLocationService, location_access, location_assigned
 
 router = APIRouter()
 
@@ -67,6 +67,14 @@ def get_site_locations(
     )
 
 
+@router.get("/{location_id}/management-permissions")
+@authen.employee
+def location_permissions(location_id: int, db: Session = Depends(get_db), actor: Employees = None):
+    row = SiteLocationService.get_site_location_by_id(db, location_id)
+    return {"can_manage": bool(actor.is_active and location_access(db, actor, row)),
+            "is_assigned": location_assigned(db, row.location_code)}
+
+
 @router.get(
     "/{location_id}",
     response_model=SiteLocationResponse,
@@ -104,6 +112,7 @@ def update_site_location(
         payload=payload.model_copy(update={"updated_by": actor.employee_code}),
         actor_code=actor.employee_code,
         can_edit_all=can_edit_all,
+        actor=actor,
     )
 
 
@@ -112,17 +121,18 @@ def update_site_location(
     response_model=SiteLocationResponse,
     status_code=status.HTTP_200_OK,
 )
-@authorize.admin(parameter="admin")
+@authen.employee
 def deactivate_site_location(
     _payload: SiteLocationAction,
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
-    admin: Employees = None,
+    actor: Employees = None,
 ) -> SiteLocationResponse:
     return SiteLocationService.deactivate_site_location(
         db=db,
         location_id=location_id,
-        updated_by=admin.employee_code,
+        updated_by=actor.employee_code,
+        actor=actor,
     )
 
 
@@ -131,17 +141,18 @@ def deactivate_site_location(
     response_model=SiteLocationResponse,
     status_code=status.HTTP_200_OK,
 )
-@authorize.admin(parameter="admin")
+@authen.employee
 def activate_site_location(
     _payload: SiteLocationAction,
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
-    admin: Employees = None,
+    actor: Employees = None,
 ) -> SiteLocationResponse:
     return SiteLocationService.activate_site_location(
         db=db,
         location_id=location_id,
-        updated_by=admin.employee_code,
+        updated_by=actor.employee_code,
+        actor=actor,
     )
 
 
@@ -149,16 +160,17 @@ def activate_site_location(
     "/{location_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
-@authorize.admin(parameter="admin")
+@authen.employee
 def delete_site_location(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
-    admin: Employees = None,
+    actor: Employees = None,
 ) -> Response:
     SiteLocationService.delete_site_location(
         db=db,
         location_id=location_id,
-        updated_by=admin.employee_code,
+        updated_by=actor.employee_code,
+        actor=actor,
     )
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
