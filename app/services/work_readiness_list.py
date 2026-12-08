@@ -134,10 +134,13 @@ def filter_employee_organization(db, query, actor, params):
     options = {}
     effective = {}
     own_department = db.get(Department, actor.department_id) if params.prefer_own_department else None
+    own_field = db.get(Field, actor.field_id) if params.prefer_own_department else None
     for key, column in fields:
         values = sorted(value for value in db.scalars(query.order_by(None).with_only_columns(column).distinct()) if value)
         options[key] = values
         requested = getattr(params, key)
+        if requested is None and key == "field_name" and own_field:
+            requested = own_field.field_name
         if requested is None and key == "department_name" and own_department:
             requested = own_department.department_name
         # A single named option does not mean every authorized employee
