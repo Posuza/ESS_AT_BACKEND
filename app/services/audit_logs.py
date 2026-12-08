@@ -7,7 +7,6 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.db.engine import get_session
-from app.core.reference_validation import commit_with_reference_scope
 from app.models.audit_logs import AuditLog
 from app.schemas.audit_logs import AuditLogCreate
 
@@ -39,7 +38,7 @@ class AuditLogService:
         )
 
         db.add(audit_log)
-        commit_with_reference_scope(db, AuditLog.__table__.name)
+        db.commit()
         db.refresh(audit_log)
 
         return _to_dict(audit_log)
@@ -97,7 +96,7 @@ class AuditLogService:
             )
 
             db.add(audit_log)
-            commit_with_reference_scope(db, AuditLog.__table__.name)
+            db.commit()
             db.refresh(audit_log)
 
             return _to_dict(audit_log)
