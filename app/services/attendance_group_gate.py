@@ -3,6 +3,14 @@ from app.core.table_registry import get_table
 from sqlalchemy import text, select, Table, MetaData, literal
 import json
 from fastapi import HTTPException
+
+# Higher priority wins when multiple effective assignments overlap.
+LOCATION_STATUS_PRIORITY = {'NORMAL': 0, 'TEMPORARY': 1, 'SPECIAL': 2, 'ABNORMAL': 3}
+SUPPORTED_LOCATION_STATUSES = frozenset(LOCATION_STATUS_PRIORITY)
+
+def preferred_location_status(statuses):
+    return max((st for st in statuses if st in SUPPORTED_LOCATION_STATUSES), key=LOCATION_STATUS_PRIORITY.__getitem__, default=None)
+
 QUERY = """SELECT a.assignment_code,s.location_id,a.status FROM at_location_assignment a
 JOIN at_site_location s ON s.location_code=a.location_code
 WHERE a.is_active=1 AND a.is_deleted=0 AND a.start_date<=:day AND a.end_date>=:day
@@ -41,8 +49,8 @@ def group_name(db,employee_code,group_code):
 def resolve_group_assignment(rows,location_id):
     rows=list(rows)
     if not rows: return None
-    abnormal=sorted({code for code,site,st in rows if site==location_id and st=='ABNORMAL'})
-    matches=abnormal or sorted({code for code,site,st in rows if site==location_id and st=='NORMAL'})
+    preferred = preferred_location_status(st for _,site,st in rows if site==location_id)
+    matches=sorted({code for code,site,st in rows if site==location_id and st==preferred}) if preferred is not None else []
     if not matches: raise HTTPException(403,'Location is not permitted by group assignment')
     return matches[0]
 def validate_group_location(db,employee_code,work_date,site):
@@ -53,7 +61,7 @@ def permitted_group_sites(db, employee_code, work_date, selected_group=None):
     from app.models.site_location import SiteLocation
     candidates=selected_group_rows(db, employee_code, work_date, selected_group)
     result=[]
-    for location_id in sorted({site for _,site,st in candidates if st in ('NORMAL','ABNORMAL')}):
+    for location_id in sorted({site for _,site,st in candidates if st in SUPPORTED_LOCATION_STATUSES}):
         site=db.get(SiteLocation,location_id)
         if site is not None and site.is_active and not getattr(site,'is_deleted',False) and site.latitude is not None and site.longitude is not None:
             result.append(site)
@@ -87,10 +95,9 @@ def group_location_statuses(db, employee_code, work_date):
     """Display classification only; never grants permission to punch."""
     result = {}
     for _, site, status in selected_group_rows(db,employee_code,work_date):
-        if status == 'ABNORMAL':
-            result[str(site)] = 'ABNORMAL'
-        elif status == 'NORMAL' and str(site) not in result:
-            result[str(site)] = 'NORMAL'
+        preferred = preferred_location_status((result.get(str(site)), status))
+        if preferred is not None:
+            result[str(site)] = preferred
     return result
 
 
@@ -136,7 +143,7 @@ def validate_selected_shift_location(db, plan, kind, site):
 def group_names_by_location(db,employee_code,work_date):
     result={}
     for row in _group_rows(db,employee_code,work_date):
-        if row.status not in ('NORMAL','ABNORMAL'):
+        if row.status not in SUPPORTED_LOCATION_STATUSES:
             continue
         name=group_name(db,employee_code,row.group_code)
         if name is not None:
@@ -149,6 +156,8 @@ def effective_group_location_payloads(db, employee_code, work_date):
     from app.models.site_location import SiteLocation
     items = {}
     for row in _group_rows(db, employee_code, work_date):
+        if row.status not in SUPPORTED_LOCATION_STATUSES:
+            continue
         site = db.get(SiteLocation, row.location_id)
         if site is None or not site.is_active or getattr(site, 'is_deleted', False):
             continue
@@ -156,8 +165,7 @@ def effective_group_location_payloads(db, employee_code, work_date):
             continue
         item = items.setdefault(row.location_id, dict(group_site_payload(site),
             assignment_status=row.status, group_names=[]))
-        if row.status == 'ABNORMAL':
-            item['assignment_status'] = 'ABNORMAL'
+        item['assignment_status'] = preferred_location_status((item['assignment_status'], row.status))
         name = group_name(db, employee_code, row.group_code)
         if name and name not in item['group_names']:
             item['group_names'].append(name)
@@ -173,6 +181,6 @@ def recorded_location_status(db, employee_code, work_date, site):
     location_id = getattr(site, 'location_id', None)
     if location_id is None:
         return 'UNKNOWN'
-    if any(sid == location_id and st == 'ABNORMAL' for _, sid, st in selected_group_rows(db, employee_code, work_date)):
-        return 'WRONG'
-    return 'NORMAL'
+    preferred = preferred_location_status(st for _, sid, st in selected_group_rows(db, employee_code, work_date) if sid == location_id)
+    # Preserve the historical ABNORMAL -> WRONG recording contract.
+    return 'WRONG' if preferred == 'ABNORMAL' else preferred or 'NORMAL'
