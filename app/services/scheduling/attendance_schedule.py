@@ -108,6 +108,19 @@ def published_plans(db, employee_code, work_date, session_id=None, historical=Fa
             if isinstance(rules,str): rules=json.loads(rules)
             if isinstance(locations,str): locations=json.loads(locations)
             locations=_normalize_location_history(locations)
+            # Older immutable revisions may store the named group only in
+            # location_rules_snapshot, rather than the employee shift object.
+            # Recover only from the same archived revision, never from live
+            # assignments or a different revision.
+            for side in ('checkin', 'checkout'):
+                key = side + '_group_code'
+                if data.get(side + '_location_type') == 'GROUP_ASSIGNMENT' and not data.get(key):
+                    rule = locations.get(side) or {}
+                    if isinstance(rule, dict) and rule.get('type') == 'GROUP_ASSIGNMENT':
+                        group = rule.get('group_code')
+                        if isinstance(group, str) and group.strip():
+                            data[key] = group.strip()
+
         except (ValueError,TypeError,AttributeError):
             raise HTTPException(409,'Employee shift history is invalid')
         def dt(k): return datetime.fromisoformat(str(data[k])) if data.get(k) else None
