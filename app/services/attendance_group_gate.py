@@ -41,8 +41,8 @@ def group_name(db,employee_code,group_code):
 def resolve_group_assignment(rows,location_id):
     rows=list(rows)
     if not rows: return None
-    if any(site==location_id and st=='ABNORMAL' for _,site,st in rows): raise HTTPException(403,'Location denied by group assignment')
-    matches=sorted({code for code,site,st in rows if site==location_id and st=='NORMAL'})
+    abnormal=sorted({code for code,site,st in rows if site==location_id and st=='ABNORMAL'})
+    matches=abnormal or sorted({code for code,site,st in rows if site==location_id and st=='NORMAL'})
     if not matches: raise HTTPException(403,'Location is not permitted by group assignment')
     return matches[0]
 def validate_group_location(db,employee_code,work_date,site):
@@ -52,9 +52,8 @@ def validate_group_location(db,employee_code,work_date,site):
 def permitted_group_sites(db, employee_code, work_date, selected_group=None):
     from app.models.site_location import SiteLocation
     candidates=selected_group_rows(db, employee_code, work_date, selected_group)
-    denied={site for _,site,st in candidates if st=='ABNORMAL'}
     result=[]
-    for location_id in sorted({site for _,site,st in candidates if st=='NORMAL'}-denied):
+    for location_id in sorted({site for _,site,st in candidates if st in ('NORMAL','ABNORMAL')}):
         site=db.get(SiteLocation,location_id)
         if site is not None and site.is_active and not getattr(site,'is_deleted',False) and site.latitude is not None and site.longitude is not None:
             result.append(site)
@@ -72,7 +71,9 @@ def policy_group_sites(db, employee_code, work_date, policy, selected_group=None
             return []
         return permitted_group_sites(db, employee_code, work_date)
     if policy == 'GROUP_ASSIGNMENT':
-        return permitted_shift_group_sites(db, employee_code, work_date, selected_group)
+        if not str(selected_group or '').strip() or group_name(db, employee_code, selected_group) is None:
+            return []
+        return permitted_group_sites(db, employee_code, work_date)
     return []
 
 
@@ -93,14 +94,13 @@ def group_location_statuses(db, employee_code, work_date):
     return result
 
 
-# Named group selection narrows normal permissions; any effective denial still wins.
+# Named group selection remains available for configuration; attendance uses effective assignments.
 def selected_shift_group(plan, kind):
     return ((getattr(plan, 'snapshot', None) or {}).get(kind + '_group_code'))
 
 def selected_group_rows(db, employee_code, work_date, selected_group=None):
     rows=_group_rows(db,employee_code,work_date)
-    codes={row.assignment_code for row in rows if row.group_code==selected_group}
-    return [(row.assignment_code,row.location_id,row.status) for row in rows if selected_group is None or row.status=='ABNORMAL' or row.assignment_code in codes]
+    return [(row.assignment_code,row.location_id,row.status) for row in rows if selected_group is None or row.group_code==selected_group]
 
 def validate_shift_group(db, employee_code, work_date, group_code):
     name=group_name(db,employee_code,group_code)
@@ -120,7 +120,7 @@ def validate_selected_shift_location(db, plan, kind, site):
         raise HTTPException(403, 'Named group is required for this shift')
     if getattr(site, 'location_id', None) not in {s.location_id for s in policy_group_sites(db, plan.employee_code, plan.work_date, policy, group)}:
         raise HTTPException(403, 'No permitted active location for this shift')
-    rows = selected_group_rows(db, plan.employee_code, plan.work_date, group)
+    rows = selected_group_rows(db, plan.employee_code, plan.work_date)
     if not rows:
         raise HTTPException(403, 'No effective group assignment')
     code = resolve_group_assignment(rows, getattr(site,'location_id',None))
@@ -136,7 +136,7 @@ def validate_selected_shift_location(db, plan, kind, site):
 def group_names_by_location(db,employee_code,work_date):
     result={}
     for row in _group_rows(db,employee_code,work_date):
-        if row.status!='NORMAL':
+        if row.status not in ('NORMAL','ABNORMAL'):
             continue
         name=group_name(db,employee_code,row.group_code)
         if name is not None:
@@ -164,3 +164,15 @@ def effective_group_location_payloads(db, employee_code, work_date):
     for item in items.values():
         item['group_names'].sort()
     return list(items.values())
+
+
+def recorded_location_status(db, employee_code, work_date, site):
+    """Use the existing attendance status vocabulary; abnormal assignments are valid punches."""
+    if site is None:
+        return 'UNKNOWN'
+    location_id = getattr(site, 'location_id', None)
+    if location_id is None:
+        return 'UNKNOWN'
+    if any(sid == location_id and st == 'ABNORMAL' for _, sid, st in selected_group_rows(db, employee_code, work_date)):
+        return 'WRONG'
+    return 'NORMAL'
