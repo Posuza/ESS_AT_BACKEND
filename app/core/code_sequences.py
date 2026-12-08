@@ -1,9 +1,8 @@
-"""Backend code allocation; legacy SQLite remains supported until its migration."""
+"""Shared backend code allocation for SQLite and MySQL."""
 import hashlib
 import json
 import os
 from pathlib import Path
-from collections import defaultdict
 from app.core.table_registry import get_table
 from sqlalchemy import event, inspect, select, update, Table, MetaData, func, false, literal
 from fastapi import HTTPException
@@ -53,9 +52,6 @@ def mysql_writer_lock(db):
         raise HTTPException(503, "Attendance writer busy; retry")
     conn.info[LOCK_INFO] = name
 
-def legacy_sqlite(db):
-    return db.get_bind().dialect.name == "sqlite" and inspect(db.connection()).has_table("at_schedule_code_sequence")
-
 def writer_lock(db):
     if db.get_bind().dialect.name == "mysql":
         mysql_writer_lock(db)
@@ -64,12 +60,6 @@ def writer_lock(db):
         db.execute(update(table).where(false()).values(emp_shift_log_code=table.c.emp_shift_log_code))
 
 def next_number(db,key):
-    if legacy_sqlite(db):
-        table=get_table(db,'at_schedule_code_sequence')
-        result=db.execute(update(table).where(table.c.sequence_key==key).values(last_no=table.c.last_no))
-        if result.rowcount != 1:
-            raise HTTPException(409,"Missing code sequence")
-        return db.execute(select(table.c.last_no+1).where(table.c.sequence_key==key)).scalar_one()
     writer_lock(db)
     prefix=key+"-" if key.startswith("D") else key
     sources=[("at_emp_shift","emp_shift_code"),("at_emp_shift_log","emp_shift_code")] if key.startswith("D") else SOURCES[key]
@@ -98,10 +88,9 @@ def install_code_allocation(factory):
             session.info.pop("ess_code_reserved",None)
     @event.listens_for(factory,"before_flush")
     def allocate(session,context,instances):
-        counts=defaultdict(int)
         for instance in session.new:
             table=inspect(instance).mapper.local_table.name
-            if table=="at_site_location" and not legacy_sqlite(session):
+            if table=="at_site_location":
                 if instance.location_code is not None:
                     raise HTTPException(422,"Site code is allocated by the server")
                 instance.location_code=f"SL{next_number(session,'SL'):03d}"
@@ -111,11 +100,5 @@ def install_code_allocation(factory):
             column,prefix=ENTITY_CODES[table]
             if getattr(instance,column,None) is not None:
                 raise HTTPException(422,"Entity codes are allocated by the server")
-            if legacy_sqlite(session):
-                if not counts[prefix]:
-                    counts[prefix]=next_number(session,prefix)
-                n=counts[prefix]
-                counts[prefix]+=1
-            else:
-                n=next_number(session,prefix)
+            n=next_number(session,prefix)
             setattr(instance,column,f"{prefix}{n:06d}")
