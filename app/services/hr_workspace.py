@@ -25,8 +25,8 @@ from app.api.dependencies.authorization.management_scope import visible_manageme
 
 
 def _full_hr_access(db: Session, actor: Employees) -> bool:
-    role = db.get(Role, actor.role_id)
-    return bool(role and role.role_name.strip().lower() in {"admin", "super admin"})
+    from app.api.dependencies.simple_authorize import can_manage_hr
+    return can_manage_hr(db, actor)
 
 
 def protected_company_account(db: Session, target: Employees) -> bool:
@@ -34,9 +34,9 @@ def protected_company_account(db: Session, target: Employees) -> bool:
     return role is None or target.role_id == 90 or role.role_name.strip().lower() in {"admin", "super admin", "hr"}
 
 
-def build_hr_workspace(db: Session, actor: Employees, *, include_self: bool = False) -> dict:
-    full_access = _full_hr_access(db, actor)
-    visible_codes = None if full_access else set(hr_visible_employee_codes(db, actor))
+def build_hr_workspace(db: Session, actor: Employees, *, include_self: bool = False, team_mode: bool = False) -> dict:
+    full_access = not team_mode and _full_hr_access(db, actor)
+    visible_codes = (set(visible_management_employee_codes(db, actor, team_only=True)) if team_mode else None if full_access else set())
     if visible_codes is not None and include_self:
         visible_codes.add(actor.employee_code)
     departments = list(db.scalars(select(Department).order_by(Department.department_name)))
@@ -65,14 +65,14 @@ def build_hr_workspace(db: Session, actor: Employees, *, include_self: bool = Fa
     from app.api.dependencies.simple_authorize import can_update_hr_employee
 
     def can_update(target: Employees) -> bool:
-        return can_update_hr_employee(db, actor, target)
+        return not team_mode and can_update_hr_employee(db, actor, target)
     fields = list(db.scalars(select(OrganizationField).order_by(OrganizationField.field_name)))
     positions = list(db.scalars(select(Position).order_by(Position.position_name)))
     shifts = list(db.scalars(select(ShiftTemplate).where(ShiftTemplate.mark_flag.is_(False)).order_by(ShiftTemplate.shift_template_code)))
     # policies = list(db.scalars(select(PolicyRecord).order_by(PolicyRecord.policy_code))) if full_access else []
     policies = []  # Legacy governance is isolated from the core workspace.
     locations = list(db.scalars(select(SiteLocation).order_by(SiteLocation.location_id)))
-    location_owners = location_owner_codes(db, actor)
+    location_owners = None if full_access else {actor.employee_code, *visible_management_employee_codes(db, actor, team_only=True)}
     if not full_access:
         field_ids = {e.field_id for e in employees}
         department_ids = {e.department_id for e in employees}
