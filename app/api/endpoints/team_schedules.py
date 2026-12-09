@@ -32,7 +32,7 @@ def team_codes(db: Session, actor: Employees) -> set[str]:
 # @authorize.management_scope
 @simple_authorize.team
 def team_workspace(db:Session=Depends(get_db),actor: Employees = None):
-    data=build_hr_workspace(db=db,actor=actor,include_self=True); codes=team_codes(db,actor)
+    data=build_hr_workspace(db=db,actor=actor,include_self=True,team_mode=True); codes=team_codes(db,actor)
     employees=[e for e in data['employees'] if e['employee_code'] in codes]
     return {**data,'employees':employees,
             'fields':[f for f in data['fields'] if any(e['field_id']==f['id'] for e in employees)],
