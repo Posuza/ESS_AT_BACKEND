@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from app.core.table_registry import get_table
 from app.core.at_auditlog import dedicated_history
-from sqlalchemy import BigInteger, select, Table, MetaData, func, literal, or_, and_, insert, update, delete, JSON, Date, DateTime, Time
+from sqlalchemy import Integer, BigInteger, select, Table, MetaData, func, literal, or_, and_, insert, update, delete, JSON, Date, DateTime, Time
 from sqlalchemy.sql import quoted_name
 from sqlalchemy.orm import Session
 from app.api.dependencies import authen
@@ -57,6 +57,8 @@ def typed_values(t,data):
     return result
 
 def history_order(h):
+    if isinstance(h.c.emp_shift_log_code.type, Integer):
+        return (h.c.emp_shift_log_code.desc(),)
     return (func.cast(func.substr(h.c.emp_shift_log_code, 4), BigInteger).desc(), h.c.emp_shift_log_code.desc())
 
 def json_object(value):
@@ -515,14 +517,14 @@ def build(db,p):
     return data,locations
 
 def log(db,actor,code,action,before,after,reason,locations=None,template=None):
-    n=next_number(db,'esl')
     snapshot={'emp_shift':after,'location_rules_snapshot':locations or {},'shift_template_code':template}
     h=table(db,'at_emp_shift_log')
     def payload(value,column):
         if value is None: return None
         serialized=json.dumps(value,ensure_ascii=False,default=str)
         return json.loads(serialized) if isinstance(h.c[column].type,JSON) else serialized
-    db.execute(insert(h).values(emp_shift_log_code=f'esl{n}',emp_shift_code=code,action=action,before_data=payload(before,'before_data'),after_data=payload(snapshot if after is not None else None,'after_data'),change_reason=reason,changed_by=actor.employee_code))
+    key={} if isinstance(h.c.emp_shift_log_code.type,Integer) else {'emp_shift_log_code':f"esl{next_number(db,'esl')}"}
+    db.execute(insert(h).values(**key,emp_shift_code=code,action=action,before_data=payload(before,'before_data'),after_data=payload(snapshot if after is not None else None,'after_data'),change_reason=reason,changed_by=actor.employee_code))
 
 def schedule_intervals(data):
     if data['shift_type'] not in {'WORK','OFF','HOLIDAY'} or not data['planned_start_at']: return []
