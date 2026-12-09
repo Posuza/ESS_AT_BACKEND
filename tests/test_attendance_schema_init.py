@@ -44,6 +44,13 @@ class AttendanceSchemaTests(unittest.TestCase):
         for dialect in ('sqlite', 'mysql'):
             self.assertNotIn('emp_shift_log_code', attendance_metadata(dialect).tables['at_work_readiness'].c)
 
+    def test_redundant_identifiers_removed(self):
+        for dialect in ('sqlite', 'mysql'):
+            md = attendance_metadata(dialect)
+            self.assertNotIn('request_id', md.tables['at_time_checkout'].c)
+            self.assertNotIn('idempotency_key', md.tables['at_action_logs'].c)
+            self.assertIn('action_instance_id', md.tables['at_action_logs'].c)
+
     def test_mysql_ddl_compiles(self):
         metadata = attendance_metadata("mysql")
         self.assertEqual(set(metadata.tables), ATTENDANCE_TABLES)

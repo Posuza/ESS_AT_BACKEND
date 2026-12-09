@@ -160,7 +160,6 @@ class TimeRecordCheckOut(BaseModel):
     )
 
     # Stable retry key supplied by the browser for an individual checkout attempt.
-    request_id: str | None = Field(default=None, min_length=36, max_length=36, pattern=r"^[0-9a-fA-F-]{36}$")
 
     @field_validator("checkout")
     @classmethod

@@ -43,6 +43,5 @@ class TimeCheckout(Base):
     gps_accuracy: Mapped[Decimal | None] = mapped_column(DECIMAL(8, 2))
     checkout_remark: Mapped[str | None] = mapped_column(String(DBConstants.REMARK_LENGTH))
     image_path: Mapped[str | None] = mapped_column(Text().with_variant(LONGTEXT(), "mysql"))
-    request_id: Mapped[str | None] = mapped_column(String(36), unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=text("CURRENT_TIMESTAMP"))
     created_by: Mapped[str] = mapped_column(String(DBConstants.EMPLOYEE_CODE_LENGTH), nullable=False)

@@ -195,5 +195,4 @@ def record_attendance_action(
         target_employee_code=actor_code,
         decision=decision.result,
         details_json=json.dumps(details),
-        idempotency_key=str(uuid4()),
     ))

@@ -131,7 +131,6 @@ def _append_event(
         decision=decision,
         details_json=json.dumps(event_details),
         occurred_at=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f"),
-        idempotency_key=event_id,
     ))
     db.commit()
     return event_id

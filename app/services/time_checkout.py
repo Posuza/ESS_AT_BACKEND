@@ -27,6 +27,13 @@ class TimeCheckoutService:
 
         The parent TimeRecord is locked by TimeRecordService before calling here.
         """
+        from app.core.code_sequences import writer_lock
+        writer_lock(db)
+        record = db.scalar(select(TimeRecord).where(
+            TimeRecord.time_record_code == record.time_record_code
+        ).with_for_update().execution_options(populate_existing=True))
+        if record is None:
+            raise HTTPException(404, "Attendance record not found")
         if record.employee_code != payload.updated_by:
             raise HTTPException(status_code=403, detail="Attendance belongs to another employee")
         if record.is_void:
@@ -43,12 +50,6 @@ class TimeCheckoutService:
         if record.schedule_session_id is None and (latest is None or latest.time_record_id != record.time_record_id):
             raise HTTPException(status_code=409, detail="Refresh and use the latest attendance record")
 
-        if payload.request_id:
-            previous = db.scalar(select(TimeCheckout).where(TimeCheckout.request_id == payload.request_id))
-            if previous is not None:
-                if previous.time_record_id != record.time_record_id:
-                    raise HTTPException(status_code=409, detail="Checkout request ID was already used")
-                return record
 
         # At least one real photo for every new checkout, stored only once in the log.
         photo = payload.images_checkout_1 or payload.images_checkout_2
@@ -66,6 +67,16 @@ class TimeCheckoutService:
         server_now = datetime.now(ZoneInfo("Asia/Bangkok")).replace(tzinfo=None)
         if not window.checkout_open <= server_now <= window.checkout_close:
             raise HTTPException(status_code=403, detail="Checkout is outside the current shift window")
+        # Reject immediate repeat submissions using the actual checkout events.
+        # This is a debounce, not exact request-token idempotency.
+        from datetime import timedelta
+        recent = db.scalar(select(TimeCheckout.time_checkout_code).where(
+            TimeCheckout.time_record_code == record.time_record_code,
+            TimeCheckout.is_deleted == 0,
+            TimeCheckout.created_at >= server_now - timedelta(seconds=10),
+        ).limit(1).with_for_update())
+        if recent is not None:
+            raise HTTPException(409, "Checkout already recorded recently; refresh before retrying")
         new_time = resolve_punch_time(
             TimeRecordService._parse_check_time(payload.checkout, record.work_date),
             record.work_date, window.checkout_open, window.checkout_close,
@@ -127,7 +138,6 @@ class TimeCheckoutService:
             gps_accuracy=payload.gps_accuracy,
             checkout_remark=remark,
             image_path=None,
-            request_id=payload.request_id,
             created_by=payload.updated_by,
         )
         image_path = None
