@@ -32,7 +32,7 @@ from app.services.attendance_window import build_attendance_window, build_plan_w
 from app.services.attendance_window import build_recording_window, build_shift_recording_window
 from app.services.session_attendance import selected_plan
 from app.services.time_record import TimeRecordService
-from app.api.dependencies.authorization.management_scope import can_manage_employee, resolve_management_scope, visible_management_employee_codes
+from app.api.dependencies.authorization.management_scope import can_manage_workspace_employee, resolve_workspace_scope, visible_workspace_employee_codes
 
 router = APIRouter(prefix="/attendance", tags=["attendance"])
 
@@ -44,36 +44,12 @@ def _format_time(value: object | None) -> str | None:
 def _can_read_employee(db: Session, actor: Employees, employee: Employees) -> bool:
     if actor.employee_code == employee.employee_code:
         return True
-    if can_manage_employee(db, actor, employee):
+    if can_manage_workspace_employee(db, actor, employee):
         return True
     role = db.get(Role, actor.role_id)
     if role and role.role_name.strip().lower() in {"hr", "admin", "super admin"}:
         return True
-    action = db.scalar(select(ActionRegistryRecord.action_json).where(
-        ActionRegistryRecord.action_code == "employee.read",
-        ActionRegistryRecord.is_active.is_(True),
-    ))
-    try:
-        definition = json.loads(action) if action else None
-    except (TypeError, ValueError):
-        definition = None
-    if not (
-        isinstance(definition, dict)
-        and definition.get("resource") == "employee"
-        and definition.get("operation") == "read"
-    ):
-        return False
-    assignments, authorities, policies = _active_context(db)
-    return decide(
-        actor=_identity(actor),
-        target=_identity(employee),
-        resource="employee",
-        operation="read",
-        day=datetime.now(ZoneInfo("Asia/Bangkok")).date(),
-        assignments=assignments,
-        authorities=authorities,
-        policies=policies,
-    ).result == "ALLOW"
+    return False  # Legacy dynamic employee.read grants are disconnected.
 
 
 @router.get("/sessions")
@@ -271,39 +247,12 @@ def list_attendance_records(
         raise HTTPException(status_code=422, detail="Schedule view is not available for management scope")
     if include_schedule:
         return list_schedule_aware_records(scope, from_date, to_date, True, db, actor)
-    action = db.scalar(select(ActionRegistryRecord.action_json).where(
-        ActionRegistryRecord.action_code == "employee.read",
-        ActionRegistryRecord.is_active.is_(True),
-    ))
-    try:
-        definition = json.loads(action) if action else None
-    except (TypeError, ValueError):
-        definition = None
-    can_read_staff = scope == "authorized" and (
-        isinstance(definition, dict)
-        and definition.get("resource") == "employee"
-        and definition.get("operation") == "read"
-    )
-    assignments, authorities, policies = _active_context(db) if can_read_staff else ([], {}, {})
-    today = datetime.now(ZoneInfo("Asia/Bangkok")).date()
     visible_codes = [actor.employee_code]
     if scope == "authorized":
-        visible_codes.extend(visible_management_employee_codes(db, actor))
-    role = db.get(Role, actor.role_id)
-    is_hr = scope == "authorized" and role is not None and role.role_name.strip().lower() in {"hr", "admin", "super admin"}
-    if is_hr:
-        visible_codes = list(db.scalars(select(Employees.employee_code).where(Employees.is_active.is_(True))))
-    elif can_read_staff:
-        for target in db.scalars(select(Employees).where(Employees.is_active.is_(True))):
-            if target.employee_code != actor.employee_code and decide(
-                actor=_identity(actor), target=_identity(target),
-                resource="employee", operation="read", day=today,
-                assignments=assignments, authorities=authorities, policies=policies,
-            ).result == "ALLOW":
-                visible_codes.append(target.employee_code)
+        visible_codes.extend(visible_workspace_employee_codes(db, actor, team_only=team_only))
     if scope == "management":
-        visible_codes = visible_management_employee_codes(db, actor, team_only=team_only)
-        if resolve_management_scope(db, actor, team_only=team_only) is None:
+        visible_codes = visible_workspace_employee_codes(db, actor, team_only=team_only)
+        if resolve_workspace_scope(db, actor, team_only=team_only) is None:
             raise HTTPException(status_code=403, detail="No management employee scope")
     visible_codes = list(dict.fromkeys(visible_codes))
     checkin_site = aliased(SiteLocation)
@@ -472,9 +421,9 @@ def list_management_employee_attendance_records(
     actor: Employees = None,
     team_only: bool = False,
 ) -> dict:
-    if resolve_management_scope(db, actor, team_only=team_only) is None:
+    if resolve_workspace_scope(db, actor, team_only=team_only) is None:
         raise HTTPException(status_code=403, detail="No management employee scope")
-    if employee_code != actor.employee_code and employee_code not in visible_management_employee_codes(db, actor, team_only=team_only):
+    if employee_code != actor.employee_code and employee_code not in visible_workspace_employee_codes(db, actor, team_only=team_only):
         raise HTTPException(status_code=403, detail="Employee is outside management scope")
     employee = db.get(Employees, employee_code)
     if employee is None:
@@ -613,7 +562,7 @@ def get_management_attendance_record_detail(
 ) -> dict:
     record = db.get(TimeRecord, time_record_id)
     target = db.get(Employees, record.employee_code) if record else None
-    if target is None or not can_manage_employee(db, actor, target, team_only=team_only):
+    if target is None or not can_manage_workspace_employee(db, actor, target, team_only=team_only):
         raise HTTPException(status_code=403, detail="Attendance record is outside your management scope")
     return get_attendance_record_detail(
         time_record_id=time_record_id, scope="authorized", db=db, actor=actor,
