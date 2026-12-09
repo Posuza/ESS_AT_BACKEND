@@ -236,7 +236,7 @@ class ShiftInput(BaseModel):
     planned_end_time:time|None=None
     employee_code:str=Field(min_length=1,max_length=6)
     work_date:date
-    shift_template_code:str|None=Field(default=None,pattern=r'^sht[0-9]+$')
+    shift_template_code:str|None=Field(default=None,pattern=r'^(?:st|sht)[0-9]+$')
     custom:CustomShift|None=None
     work_mode:Literal['ONSITE','WFH']='ONSITE'
     checkin_location_id:int|None=Field(default=None,gt=0)
@@ -258,7 +258,7 @@ class ScheduleSlotInput(BaseModel):
     adjustment:BulkAdjustment|None=None
     planned_start_time:time|None=None
     planned_end_time:time|None=None
-    shift_template_code:str|None=Field(default=None,pattern=r'^sht[0-9]+$')
+    shift_template_code:str|None=Field(default=None,pattern=r'^(?:st|sht)[0-9]+$')
     custom:CustomShift|None=None
     work_mode:Literal['ONSITE','WFH']='ONSITE'
     checkin_location_id:int|None=Field(default=None,gt=0)
