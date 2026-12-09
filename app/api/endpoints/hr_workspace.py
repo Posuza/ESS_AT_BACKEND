@@ -233,4 +233,4 @@ def update_hr_location(
 
 # Management governance router is composed here to avoid replacing the shared API registry.
 from .hr_governance import router as governance_router
-router.include_router(governance_router)
+# router.include_router(governance_router)  # Legacy governance isolated pending redesign.
