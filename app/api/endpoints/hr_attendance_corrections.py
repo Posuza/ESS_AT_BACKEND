@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 import json
 from uuid import uuid4
+from sqlalchemy import Integer
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from app.core.table_registry import get_table
@@ -53,7 +54,9 @@ def write(db,name,data,filters=None):
     return db.execute(stmt.values(**values))
 
 def audit(db,code,shift,employee,action,before,after,reason,who,t):
-    return write(db,'at_time_record_log',dict(time_record_log_code=uuid4().hex,time_record_code=code,emp_shift_code=shift,employee_code=employee,action=action,before_data=json.dumps(before,default=str) if before is not None else None,after_data=json.dumps(after,default=str),change_reason=reason,changed_by=who,changed_at=t))
+    logs=table(db,'at_time_record_log')
+    key={} if isinstance(logs.c.time_record_log_code.type,Integer) else {'time_record_log_code':uuid4().hex}
+    return write(db,'at_time_record_log',dict(**key,time_record_code=code,emp_shift_code=shift,employee_code=employee,action=action,before_data=json.dumps(before,default=str,ensure_ascii=False) if before is not None else None,after_data=json.dumps(after,default=str,ensure_ascii=False),change_reason=reason,changed_by=who,changed_at=t))
 
 def now():
     return datetime.now(ZoneInfo('Asia/Bangkok')).replace(tzinfo=None)
