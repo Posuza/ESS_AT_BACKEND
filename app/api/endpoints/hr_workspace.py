@@ -68,7 +68,8 @@ class EmployeeHRUpdate(BaseModel):
 @router.get("/workspace")
 @authen.employee
 # @authorize.hr_scope
-@simple_authorize.hr_read
+# @simple_authorize.hr_read
+@simple_authorize.hr
 def workspace(
     db: Session = Depends(get_db),
     actor: Employees = None,
@@ -79,7 +80,8 @@ def workspace(
 @router.get("/employees/{employee_code}")
 @authen.employee
 # @authorize.hr_scope
-@simple_authorize.hr_read
+# @simple_authorize.hr_read
+@simple_authorize.hr
 def hr_employee_detail(
     employee_code: str,
     db: Session = Depends(get_db),
@@ -108,7 +110,7 @@ def hr_employee_detail(
 @router.patch("/employees/{employee_code}")
 @authen.employee
 # @authorize.hr_scope
-@simple_authorize.hr_read
+# @simple_authorize.hr_read
 @simple_authorize.hr
 def update_employee(
     employee_code: str,
@@ -163,7 +165,7 @@ class EmployeeStatusUpdate(BaseModel):
 @router.patch("/employees/{employee_code}/status")
 @authen.employee
 # @authorize.hr_scope
-@simple_authorize.hr_read
+# @simple_authorize.hr_read
 @simple_authorize.hr
 def change_employee_status(
     employee_code: str,
