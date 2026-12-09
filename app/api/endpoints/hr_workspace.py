@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import (
     authen,
     authorize,
+    simple_authorize,
     check_registered_action,
     require_hr_or_admin,
     require_hr_scope,
@@ -66,7 +67,8 @@ class EmployeeHRUpdate(BaseModel):
 
 @router.get("/workspace")
 @authen.employee
-@authorize.hr_scope
+# @authorize.hr_scope
+@simple_authorize.hr_read
 def workspace(
     db: Session = Depends(get_db),
     actor: Employees = None,
@@ -76,7 +78,8 @@ def workspace(
 
 @router.get("/employees/{employee_code}")
 @authen.employee
-@authorize.hr_scope
+# @authorize.hr_scope
+@simple_authorize.hr_read
 def hr_employee_detail(
     employee_code: str,
     db: Session = Depends(get_db),
@@ -104,7 +107,8 @@ def hr_employee_detail(
 
 @router.patch("/employees/{employee_code}")
 @authen.employee
-@authorize.hr_scope
+# @authorize.hr_scope
+@simple_authorize.hr_read
 def update_employee(
     employee_code: str,
     payload: EmployeeHRUpdate,
@@ -155,7 +159,8 @@ class EmployeeStatusUpdate(BaseModel):
 
 @router.patch("/employees/{employee_code}/status")
 @authen.employee
-@authorize.hr_scope
+# @authorize.hr_scope
+@simple_authorize.hr_read
 def change_employee_status(
     employee_code: str,
     payload: EmployeeStatusUpdate,
@@ -184,7 +189,8 @@ def change_employee_status(
 
 @router.post("/locations", status_code=201)
 @authen.employee
-@authorize.hr
+# @authorize.hr
+@simple_authorize.hr
 def create_hr_location(
     payload: SiteLocationBase,
     db: Session = Depends(get_db),
@@ -199,7 +205,8 @@ def create_hr_location(
 
 @router.patch("/locations/{location_id}")
 @authen.employee
-@authorize.hr
+# @authorize.hr
+@simple_authorize.hr
 def update_hr_location(
     location_id: int,
     payload: SiteLocationUpdate,
