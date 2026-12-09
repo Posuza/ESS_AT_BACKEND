@@ -35,8 +35,8 @@ api_router.include_router(attendance_records_router)
 api_router.include_router(attendance_readiness_router)
 api_router.include_router(team_schedules_router)
 api_router.include_router(schedule_planning_router)
-api_router.include_router(attendance_approval_simulation_router)
-api_router.include_router(attendance_time_simulation_router)
+# api_router.include_router(attendance_approval_simulation_router)  # Legacy action-log simulations; isolated from core attendance.
+# api_router.include_router(attendance_time_simulation_router)  # Legacy action-log simulations; isolated from core attendance.
 api_router.include_router(management_overview_router)
 api_router.include_router(management_readiness_router)
 api_router.include_router(hr_workspace_router)
