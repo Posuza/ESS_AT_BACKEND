@@ -144,7 +144,7 @@ def check_history_scope(db,actor,code):
     if not members<=allowed: raise HTTPException(403,'Historical members outside your organizational scope')
 
 def allocate(db,p):
-    return f'{p}{next_number(db,p):03d}'
+    return f'{p}{next_number(db,p)}'
 def reason(s):
     if not s.strip(): raise HTTPException(422,"Reason required")
     return s.strip()
