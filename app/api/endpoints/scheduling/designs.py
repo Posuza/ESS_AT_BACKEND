@@ -26,19 +26,19 @@ def design_data(db,d):
 def get_design(db, actor, mode, id, *, write=False):
     d=db.get(ScheduleDesign,resolve_code(db,"schedule_template",id))
     if d is None: raise HTTPException(404,'Design not found')
-    if write: require_template_owner(db,actor,d.created_by)
-    elif not d.is_active and not can_manage_template(db,actor,d.created_by): raise HTTPException(404,'Design not found')
+    if write: require_template_owner(db,actor,d.created_by,mode=mode)
+    elif not d.is_active and not can_manage_template(db,actor,d.created_by,mode=mode): raise HTTPException(404,'Design not found')
     return d
 
 
 @router.get('/{mode}/designs')
 @authen.employee
 def list_designs(mode:Mode,reusable:bool=False,db:Session=Depends(get_db),actor:Employees = None):
-    require_template_user(actor)
+    access(db,actor,mode)
     q=select(ScheduleDesign).order_by(ScheduleDesign.design_code)
     if reusable: q=q.where(ScheduleDesign.is_active == True)
     else:
-        owners=template_owner_codes(db,actor)
+        owners=template_owner_codes(db,actor,mode=mode)
         if owners is not None: q=q.where((ScheduleDesign.is_active == True) | ScheduleDesign.created_by.in_(owners))
     return [design_data(db,d) for d in db.scalars(q)]
 
@@ -48,7 +48,7 @@ def list_designs(mode:Mode,reusable:bool=False,db:Session=Depends(get_db),actor:
 @dedicated_history
 @authen.employee
 def save_design(mode:Mode,payload:DesignInput,request:Request,schedule_template_code:str|None=None,db:Session=Depends(get_db),actor:Employees = None):
-    require_template_user(actor)
+    access(db,actor,mode)
     d=get_design(db,actor,mode,schedule_template_code,write=True) if schedule_template_code is not None else None
     if d and payload.expected_version!=d.version: raise HTTPException(409,'Design changed; reopen it')
     # Yearly designs also use CUSTOM internally, so distinguish by period type.
@@ -131,7 +131,7 @@ def generate(mode:Mode,payload:GenerateInput,reusable:bool=False,db:Session=Depe
 def delete_design(mode:Mode,schedule_template_code:str,expected_version:int,request:Request,db:Session=Depends(get_db),actor:Employees=None):
     from sqlalchemy import inspect
     from app.models.attendance_schedule import AttendanceSchedule
-    require_template_user(actor)
+    access(db,actor,mode)
     d=get_design(db,actor,mode,schedule_template_code,write=True)
     if d.version != expected_version: raise HTTPException(409,'Design changed; reopen it')
     if inspect(db.connection()).has_table('at_schedule') and db.scalar(select(AttendanceSchedule.schedule_code).where(AttendanceSchedule.source_schedule_template_code==d.schedule_template_code).limit(1)) is not None:
@@ -151,10 +151,10 @@ def delete_design(mode:Mode,schedule_template_code:str,expected_version:int,requ
 @authen.employee
 def manage_shift_template(mode:Mode,shift_id:str,action:str,db:Session=Depends(get_db),actor:Employees=None):
     from app.services.scheduling.shift_template import ShiftTemplateService
-    require_template_user(actor)
+    access(db,actor,mode)
     code=resolve_code(db,'shift_template',shift_id)
     row=ShiftTemplateService.get_shift_by_id(db,code)
-    require_template_owner(db,actor,row.created_by)
+    require_template_owner(db,actor,row.created_by,mode=mode)
     if action not in ('activate','deactivate','delete'):
         raise HTTPException(400,'Invalid action')
     if action in ('delete','deactivate'):
