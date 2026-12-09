@@ -1,6 +1,6 @@
 # ESS_FINAL_SCHEMA_STAGE_V1
 from app.core.table_registry import get_table
-from sqlalchemy import select, insert, update, case, Table, MetaData, inspect, literal, DateTime
+from sqlalchemy import select, insert, update, case, Table, MetaData, inspect, literal, DateTime, Integer
 from uuid import uuid4
 from fastapi import HTTPException
 import json
@@ -39,8 +39,8 @@ def stage_checkin(db, values):
         payload = json.loads(json.dumps({'source': 'PUNCH_SNAPSHOT', 'snapshot': snapshot}, default=str))
         from sqlalchemy import JSON
         if not isinstance(logs.c.after_data.type,JSON):
-            payload=json.dumps(payload)
-        db.execute(insert(logs).values(time_record_log_code=uuid4().hex,time_record_code=record.time_record_code,emp_shift_code=record.emp_shift_code,employee_code=record.employee_code,action='CREATE',after_data=payload,change_reason='Attendance shift snapshot',changed_by=record.created_by,changed_at=datetime.now(ZoneInfo('Asia/Bangkok')).replace(tzinfo=None)))
+            payload=json.dumps(payload, ensure_ascii=False)
+        db.execute(insert(logs).values(**({} if isinstance(logs.c.time_record_log_code.type, Integer) else {'time_record_log_code': uuid4().hex}),time_record_code=record.time_record_code,emp_shift_code=record.emp_shift_code,employee_code=record.employee_code,action='CREATE',after_data=payload,change_reason='Attendance shift snapshot',changed_by=record.created_by,changed_at=datetime.now(ZoneInfo('Asia/Bangkok')).replace(tzinfo=None)))
 
     sync_attendance_lifecycle(db,record.time_record_code)
     return record
