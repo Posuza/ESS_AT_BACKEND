@@ -20,7 +20,9 @@ from app.schemas.site_location import (
 )
 from app.services.site_location import SiteLocationService, location_access, location_assigned, location_owner_codes
 
-router = APIRouter()
+from app.api.dependencies.authorization.workspace_location import location_management_mode
+
+router = APIRouter(dependencies=[Depends(location_management_mode)])
 
 
 @router.post(
