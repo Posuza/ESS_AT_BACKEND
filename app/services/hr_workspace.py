@@ -45,27 +45,32 @@ def build_hr_workspace(db: Session, actor: Employees, *, include_self: bool = Fa
     if visible_codes is not None:
         employee_query = employee_query.where(Employees.employee_code.in_(visible_codes))
     employees = list(db.scalars(employee_query))
-    update_action = db.scalar(select(ActionRegistryRecord).where(ActionRegistryRecord.action_code == "employee.update"))
-    try:
-        update_definition = json.loads(update_action.action_json) if update_action else None
-    except (TypeError, ValueError):
-        update_definition = None
-    update_enabled = bool(update_action and update_action.is_active and update_action.default_approval in {"NONE", "BY_POLICY"} and isinstance(update_definition, dict)
-                          and update_definition.get("resource") == "employee"
-                          and update_definition.get("operation") == "update")
-    assignments, authorities, policy_map = load_active_context(db) if update_enabled else ([], {}, {})
-    editable_fields = {"first_name", "last_name", "department_id", "division_id", "phone_number", "email"}
+    # update_action = db.scalar(select(ActionRegistryRecord).where(ActionRegistryRecord.action_code == "employee.update"))
+    # try:
+    #     update_definition = json.loads(update_action.action_json) if update_action else None
+    # except (TypeError, ValueError):
+    #     update_definition = None
+    # update_enabled = bool(update_action and update_action.is_active and update_action.default_approval in {"NONE", "BY_POLICY"} and isinstance(update_definition, dict)
+    #                       and update_definition.get("resource") == "employee"
+    #                       and update_definition.get("operation") == "update")
+    # assignments, authorities, policy_map = load_active_context(db) if update_enabled else ([], {}, {})
+    # editable_fields = {"first_name", "last_name", "department_id", "division_id", "phone_number", "email"}
+    # def can_update(target: Employees) -> bool:
+    #     if not update_enabled or protected_company_account(db, target) or not target.is_active:
+    #         return False
+    #     verdict = decide(actor=_identity(actor), target=_identity(target), resource="employee", operation="update",
+    #                      day=date.today(), assignments=assignments, authorities=authorities, policies=policy_map,
+    #                      changed_fields=sorted(editable_fields))
+    #     return verdict.result == "ALLOW"
+    from app.api.dependencies.simple_authorize import can_update_hr_employee
+
     def can_update(target: Employees) -> bool:
-        if not update_enabled or protected_company_account(db, target) or not target.is_active:
-            return False
-        verdict = decide(actor=_identity(actor), target=_identity(target), resource="employee", operation="update",
-                         day=date.today(), assignments=assignments, authorities=authorities, policies=policy_map,
-                         changed_fields=sorted(editable_fields))
-        return verdict.result == "ALLOW"
+        return can_update_hr_employee(db, actor, target)
     fields = list(db.scalars(select(OrganizationField).order_by(OrganizationField.field_name)))
     positions = list(db.scalars(select(Position).order_by(Position.position_name)))
     shifts = list(db.scalars(select(ShiftTemplate).where(ShiftTemplate.mark_flag.is_(False)).order_by(ShiftTemplate.shift_template_code)))
-    policies = list(db.scalars(select(PolicyRecord).order_by(PolicyRecord.policy_code))) if full_access else []
+    # policies = list(db.scalars(select(PolicyRecord).order_by(PolicyRecord.policy_code))) if full_access else []
+    policies = []  # Legacy governance is isolated from the core workspace.
     locations = list(db.scalars(select(SiteLocation).order_by(SiteLocation.location_id)))
     location_owners = location_owner_codes(db, actor)
     if not full_access:
