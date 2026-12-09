@@ -29,6 +29,11 @@ def _full_hr_access(db: Session, actor: Employees) -> bool:
     return bool(role and role.role_name.strip().lower() in {"hr", "admin", "super admin"})
 
 
+def protected_company_account(db: Session, target: Employees) -> bool:
+    role = db.get(Role, target.role_id)
+    return role is None or target.role_id == 90 or role.role_name.strip().lower() in {"admin", "super admin", "hr"}
+
+
 def build_hr_workspace(db: Session, actor: Employees, *, include_self: bool = False) -> dict:
     full_access = _full_hr_access(db, actor)
     visible_codes = None if full_access else set(visible_management_employee_codes(db, actor, team_only=True))
@@ -51,7 +56,7 @@ def build_hr_workspace(db: Session, actor: Employees, *, include_self: bool = Fa
     assignments, authorities, policy_map = load_active_context(db) if update_enabled else ([], {}, {})
     editable_fields = {"first_name", "last_name", "department_id", "division_id", "phone_number", "email"}
     def can_update(target: Employees) -> bool:
-        if not update_enabled or target.role_id in {1, 2, 90} or not target.is_active:
+        if not update_enabled or protected_company_account(db, target) or not target.is_active:
             return False
         verdict = decide(actor=_identity(actor), target=_identity(target), resource="employee", operation="update",
                          day=date.today(), assignments=assignments, authorities=authorities, policies=policy_map,

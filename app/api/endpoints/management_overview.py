@@ -21,7 +21,6 @@ from app.models.employees import Employees
 from app.models.positions import Position
 from app.models.fields import Field
 from app.models.route import Route
-from app.models.shift import Shift
 from app.models.site_location import SiteLocation
 from app.services.attendance_schedule import resolve_attendance_plan
 from app.api.dependencies.authorization.management_scope import resolve_management_scope, visible_management_employee_codes
@@ -80,7 +79,6 @@ def get_management_overview(request: Request, work_date: date | None = Query(def
     employees = []
     for row in employee_rows:
         plan = resolve_attendance_plan(db, row["employee_code"], selected_date)
-        shift = db.get(Shift, plan.shift_id) if plan and plan.shift_id is not None else None
         site_ids = set()
         if plan:
             site_ids = {site_id for site_id in (plan.checkin_location_id, plan.checkout_location_id) if site_id is not None}
@@ -94,7 +92,7 @@ def get_management_overview(request: Request, work_date: date | None = Query(def
             "field_name": row["field_name"], "route_name": row["route_name"],
             "position_name": row["position_name"],
             "zone_name": None,
-            "shift_name": (plan.snapshot or {}).get("shift_name") if plan and plan.schedule_session_id is not None else (shift.shift_name if shift else None),
+            "shift_name": (plan.snapshot or {}).get("shift_name") if plan else None,
             "assigned_location_names": site_names,
         })
 

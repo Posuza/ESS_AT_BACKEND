@@ -26,7 +26,7 @@ from app.models.site_location import SiteLocation
 from app.schemas.site_location import SiteLocationBase, SiteLocationCreate, SiteLocationUpdate
 from app.services.site_location import SiteLocationService
 from app.api.dependencies.authorization.management_scope import visible_management_employee_codes
-from app.services.hr_workspace import _full_hr_access, build_hr_workspace
+from app.services.hr_workspace import _full_hr_access, build_hr_workspace, protected_company_account
 
 router = APIRouter(prefix="/hr", tags=["hr_workspace"])
 
@@ -116,7 +116,7 @@ def update_employee(
     if employee is None:
         raise HTTPException(status_code=404, detail="Employee not found")
     _employee_policy_permission(db, actor, employee, "update", set(payload.model_fields_set))
-    if employee.role_id in {1, 2, 90}:
+    if protected_company_account(db, employee):
         raise HTTPException(status_code=403, detail="Privileged employee accounts require a separate approval workflow")
     previous = {field: getattr(employee, field) for field in payload.model_fields_set}
     department = db.get(Department, payload.department_id)
@@ -166,7 +166,7 @@ def change_employee_status(
     employee = db.get(Employees, employee_code)
     if employee is None:
         raise HTTPException(status_code=404, detail="Employee not found")
-    if actor.employee_code == employee_code or employee.role_id in {1, 2, 90}:
+    if actor.employee_code == employee_code or protected_company_account(db, employee):
         raise HTTPException(status_code=403, detail="Cannot change own or privileged account status")
     # The evaluator denies inactive targets. Reactivation needs independent approval.
     if payload.is_active or not employee.is_active:

@@ -7,7 +7,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, literal
 from sqlalchemy.orm import Session, aliased
 
 from app.api.dependencies import authen
@@ -17,11 +17,9 @@ from app.api.dependencies.authorization.evaluator import decide
 from app.api.dependencies.authorization.runtime import _identity
 from app.core import get_db
 from app.models.action_registry import ActionRegistryRecord
-from app.models.attendance_schedule import AttendanceSchedule
 from app.models.employees import Employees
 from app.models.positions import Position
 from app.models.roles import Role
-from app.models.shift import Shift
 from app.models.site_location import SiteLocation
 from app.models.time_record import TimeRecord
 from app.models.time_checkout import TimeCheckout
@@ -182,14 +180,14 @@ def get_attendance_context(
     if plan is None or plan.day_type != 'WORK':
         return response
 
-    schedule = db.get(AttendanceSchedule, plan.schedule_id) if plan.schedule_id else None
+    schedule = None
     response["schedule_code"] = schedule.schedule_code if schedule else None
     response["schedule_name"] = schedule.schedule_name if schedule else None
 
     if plan.snapshot:
         response.update(schedule_code=plan.snapshot["schedule_code"], schedule_name=plan.snapshot["schedule_name"])
     if plan.shift_id is not None:
-        shift = None if plan.snapshot else db.get(Shift, plan.shift_id)
+        shift = None
         if shift is not None or plan.snapshot:
             window = build_recording_window(db, plan) if plan.snapshot else build_shift_recording_window(shift, selected_date)
             normal_window = build_plan_window(db, plan) if plan.snapshot else build_attendance_window(shift, selected_date)
@@ -339,12 +337,12 @@ def list_attendance_records(
             TimeRecord.checkout_remark,
             TimeRecord.checkin_location_type,
             TimeRecord.checkout_location_type,
-            Shift.shift_name.label("shift_name"),
-            Shift.start_time.label("scheduled_start"),
-            Shift.end_time.label("scheduled_end"),
-            Shift.overtime_mode,
-            Shift.overtime_start_time,
-            Shift.overtime_end_time,
+            literal(None).label("shift_name"),
+            literal(None).label("scheduled_start"),
+            literal(None).label("scheduled_end"),
+            literal(None).label("overtime_mode"),
+            literal(None).label("overtime_start_time"),
+            literal(None).label("overtime_end_time"),
             func.coalesce(checkin_site.contract_code, case((TimeRecord.checkin_location_type == "UNSPECIFIED", "UNSPECIFIED"))).label("checkin_location_code"),
             func.coalesce(checkout_site.contract_code, case((TimeRecord.checkout_location_type == "UNSPECIFIED", "UNSPECIFIED"))).label("checkout_location_code"),
             # ESS_ATTENDANCE_LOCATION_NAMES_V1
@@ -353,7 +351,6 @@ def list_attendance_records(
             image_count.label("image_count"),
         )
         .join(Employees, Employees.employee_code == TimeRecord.employee_code)
-        .outerjoin(Shift, Shift.shift_id == TimeRecord.shift_id)
         .outerjoin(checkin_site, checkin_site.location_id == TimeRecord.checkin_location_id)
         .outerjoin(checkout_site, checkout_site.location_id == TimeRecord.checkout_location_id)
         .where(TimeRecord.is_void == 0)
@@ -376,7 +373,7 @@ def list_attendance_records(
     records = []
     for row in rows[:500]:
         record = dict(row)
-        shift = db.get(Shift, row["shift_id"]) if row["shift_id"] is not None else None
+        shift = None
         if row["schedule_session_id"] is not None:
             plan = recorded_attendance_plan(db, row["time_record_id"], row["employee_code"], row["work_date"], row["schedule_session_id"])
             if plan and plan.planned_start_at and plan.planned_end_at:
@@ -524,10 +521,10 @@ def get_attendance_record_detail(
         raise HTTPException(status_code=404, detail="Active attendance record not found")
     archived_plan = recorded_attendance_plan(db, record.time_record_code, record.employee_code, record.work_date, record.schedule_session_id)
     snapshot = archived_plan.snapshot if archived_plan else None
-    shift = db.get(Shift, record.shift_id) if record.shift_id is not None else None
+    shift = None
     position = db.get(Position, employee.position_id) if employee.position_id is not None else None
     schedule_id = record.planned_schedule_id
-    schedule = db.get(AttendanceSchedule, schedule_id) if schedule_id is not None else None
+    schedule = None
     schedule_name = schedule.schedule_name.strip() if schedule and schedule.schedule_name else None
     checkin_site = db.get(SiteLocation, record.checkin_location_id) if record.checkin_location_id else None
     checkout_site = db.get(SiteLocation, record.checkout_location_id) if record.checkout_location_id else None

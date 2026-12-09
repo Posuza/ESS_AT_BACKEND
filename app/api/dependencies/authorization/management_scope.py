@@ -8,16 +8,22 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, or_, select, func
 from sqlalchemy.orm import Session
 
 from app.models.employees import Employees
 from app.models.positions import Position
 from app.models.roles import Role
+from app.models.fields import Field
+from app.models.departments import Department
+from app.models.divisions import Divisions
+from app.models.route import Route
 
 ScopeKind = Literal["ALL", "FIELD", "DEPARTMENT", "DIVISION", "ROUTE"]
 HR_ADMIN_ROLES = {"hr", "admin", "super admin"}
-TEAM_MANAGEMENT_POSITION_IDS = frozenset({1, 2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20})
+# Confirmed company position identities; preserve only previously approved positions.
+TEAM_MANAGEMENT_POSITIONS = {1: "ผู้อำนวยการ", 2: "ผู้จัดการเขต", 3: "หัวหน้างานสายตรวจและประสานงาน", 5: "รองผู้อำนวยการ", 6: "รองผู้จัดการเขต", 7: "ผู้จัดการทั่วไป"}
+TEAM_MANAGEMENT_POSITION_IDS = frozenset(TEAM_MANAGEMENT_POSITIONS)
 
 
 def can_view_hr_workspace(db: Session, actor: Employees) -> bool:
@@ -73,7 +79,7 @@ def resolve_management_scope(db: Session, actor: Employees, *, team_only: bool =
     position = db.get(Position, actor.position_id)
     # Approved GUTS positions retain eligibility. Legacy NULL means AUTO;
     # explicit settings honor the administrator-controlled management flag.
-    if not position or not position.is_active or position.position_id not in TEAM_MANAGEMENT_POSITION_IDS:
+    if not position or not position.is_active or TEAM_MANAGEMENT_POSITIONS.get(position.position_id) != position.position_name.strip():
         return None
     # Shared positions do not store attendance management settings.
     # Preserve existing approved position eligibility and AUTO scope.
@@ -83,6 +89,18 @@ def resolve_management_scope(db: Session, actor: Employees, *, team_only: bool =
     division_id = _valid_id(actor.division_id)
     route_id = _valid_id(actor.routes_id)
     if not field_id or (division_id and not department_id) or (route_id and not division_id):
+        return None
+    field = db.get(Field, field_id)
+    department = db.get(Department, department_id) if department_id else None
+    division = db.get(Divisions, division_id) if division_id else None
+    route = db.get(Route, route_id) if route_id else None
+    if not field or not field.is_active:
+        return None
+    if department_id and (not department or not department.is_active or department.field_id != field_id):
+        return None
+    if division_id and (not division or not division.is_active or division.field_id != field_id or division.department_id != department_id):
+        return None
+    if route_id and (not route or not route.is_active):
         return None
     assigned: ScopeKind = ("ROUTE" if route_id else "DIVISION" if division_id else
                            "DEPARTMENT" if department_id else "FIELD")
@@ -116,7 +134,7 @@ def management_employee_filter(scope: ManagementScope):
     leader = Employees.position_id.in_(
         select(Position.position_id).where(
             Position.is_active.is_(True),
-            Position.position_id.in_(TEAM_MANAGEMENT_POSITION_IDS),
+            or_(*(and_(Position.position_id == key, func.trim(Position.position_name) == name) for key, name in TEAM_MANAGEMENT_POSITIONS.items())),
         )
     )
     ancestors = [

@@ -6,7 +6,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, literal
 from sqlalchemy.orm import Session, aliased
 
 from app.api.dependencies import authen
@@ -15,19 +15,30 @@ from app.api.dependencies.authorization.evaluator import decide
 from app.api.dependencies.authorization.runtime import _identity
 from app.core import get_db
 from app.models.action_registry import ActionRegistryRecord
-from app.models.attendance_schedule import AttendanceSchedule
 from app.models.employees import Employees
 from app.models.positions import Position
-from app.models.shift import Shift
 from app.models.site_location import SiteLocation
 from app.models.time_record import TimeRecord
 from app.models.time_checkout import TimeCheckout
 from app.services.attendance_report_status import attendance_flags
 from app.services.employee_shift_attendance_report import employee_shift_attendance_report
 from app.services.attendance_schedule import AttendancePlan, resolve_attendance_plan
-from app.services.attendance_window import build_attendance_window
+from app.services.attendance_window import build_recording_window
+from app.services.attendance_persistence import recorded_attendance_plan
+from types import SimpleNamespace
+from datetime import time
 
 router = APIRouter(prefix="/attendance", tags=["attendance"])
+
+
+def _snapshot_shift(plan):
+    if not plan or not plan.snapshot or not plan.planned_start_at or not plan.planned_end_at:
+        return None
+    rules = plan.snapshot.get("shift_rules_snapshot") or {}
+    start, end = plan.planned_start_at, plan.planned_end_at
+    def as_time(value):
+        return time.fromisoformat(str(value)) if value else None
+    return SimpleNamespace(shift_name=plan.snapshot.get("shift_name"), start_time=start.time(), end_time=end.time(), crosses_midnight=end.date()>start.date(), grace_in_minutes=int(rules.get("grace_in_minutes") or 0), grace_out_minutes=int(rules.get("grace_out_minutes") or 0), overtime_mode=rules.get("overtime_mode"), overtime_start_time=as_time(rules.get("overtime_start_time")), overtime_end_time=as_time(rules.get("overtime_end_time")))
 
 
 def _format_time(value: object | None) -> str | None:
@@ -167,14 +178,14 @@ def get_attendance_context(
     if plan is None or plan.day_type != 'WORK':
         return response
 
-    schedule = db.get(AttendanceSchedule, plan.schedule_id) if plan.schedule_id else None
+    schedule = None
     response["schedule_code"] = schedule.schedule_code if schedule else None
     response["schedule_name"] = schedule.schedule_name if schedule else None
 
     if plan.shift_id is not None:
-        shift = db.get(Shift, plan.shift_id)
+        shift = _snapshot_shift(plan)
         if shift is not None:
-            window = build_attendance_window(shift, selected_date)
+            window = build_recording_window(db, plan)
             response.update({
                 "shift_name": shift.shift_name,
                 "shift_start": _format_time(shift.start_time),
@@ -319,17 +330,22 @@ def list_attendance_records(
             TimeRecord.checkout_location_type,
             TimeRecord.checkin_location_id,
             TimeRecord.checkout_location_id,
-            Shift.shift_name.label("shift_name"),
-            Shift.start_time.label("scheduled_start"),
-            Shift.end_time.label("scheduled_end"),
-            Shift.overtime_mode,
+            literal(None).label("shift_name"),
+            literal(None).label("scheduled_start"),
+            literal(None).label("scheduled_end"),
+            literal(None).label("overtime_mode"),
+            TimeRecord.emp_shift_code,
+            TimeRecord.planned_start_at,
+            TimeRecord.planned_end_at,
+            TimeRecord.planned_work_mode,
+            TimeRecord.planned_day_type,
+            TimeRecord.planned_overtime_mode,
             func.coalesce(checkin_site.location_name, case((TimeRecord.checkin_location_type == "UNSPECIFIED", "สถานที่นอกระบบ"))).label("checkin_location_name"),
             func.coalesce(checkout_site.location_name, case((TimeRecord.checkout_location_type == "UNSPECIFIED", "สถานที่นอกระบบ"))).label("checkout_location_name"),
             image_count.label("image_count"),
         )
         .join(Employees, Employees.employee_code == TimeRecord.employee_code)
         .outerjoin(Position, Position.position_id == Employees.position_id)
-        .outerjoin(Shift, Shift.shift_id == TimeRecord.shift_id)
         .outerjoin(checkin_site, checkin_site.location_id == TimeRecord.checkin_location_id)
         .outerjoin(checkout_site, checkout_site.location_id == TimeRecord.checkout_location_id)
         .where(TimeRecord.is_void == 0)
@@ -361,7 +377,7 @@ def list_attendance_records(
         key = (assignment_id, schedule_id)
         if key not in schedule_metadata_cache:
             resolved_id = schedule_id
-            schedule = db.get(AttendanceSchedule, resolved_id) if resolved_id is not None else None
+            schedule = None
             name = schedule.schedule_name.strip() if schedule and schedule.schedule_name else None
             fallback_id = resolved_id if resolved_id is not None else assignment_id
             schedule_metadata_cache[key] = {
@@ -373,7 +389,7 @@ def list_attendance_records(
             }
         return schedule_metadata_cache[key]
 
-    def ot_schedule_for(employee_code: str, work_date: date, shift: Shift | None) -> str | None:
+    def ot_schedule_for(employee_code: str, work_date: date, shift: object | None) -> str | None:
         if shift is None or shift.overtime_mode != "FIXED" or not shift.overtime_start_time or not shift.overtime_end_time:
             return None
         key = (employee_code, work_date)
@@ -391,8 +407,11 @@ def list_attendance_records(
     for row in rows[:500]:
         record = dict(row)
         recorded_dates.add(row["work_date"])
-        shift = db.get(Shift, row["shift_id"]) if row["shift_id"] is not None else None
-        plan = plans.get(row["work_date"])
+        plan = recorded_attendance_plan(db, row["time_record_id"], row["employee_code"], row["work_date"], row["emp_shift_code"])
+        shift = _snapshot_shift(plan)
+        record.update(shift_name=shift.shift_name if shift else None, scheduled_start=shift.start_time if shift else (row["planned_start_at"].time() if row["planned_start_at"] else None), scheduled_end=shift.end_time if shift else (row["planned_end_at"].time() if row["planned_end_at"] else None), overtime_mode=shift.overtime_mode if shift else row["planned_overtime_mode"])
+        for key in ("planned_start_at", "planned_end_at", "planned_work_mode", "planned_day_type", "planned_overtime_mode"):
+            record.pop(key, None)
         saved_assignment_id = row["planned_schedule_assign_id"]
         saved_schedule_id = row["planned_schedule_id"]
         metadata = schedule_metadata_for(assignment_id=saved_assignment_id, schedule_id=saved_schedule_id) if saved_assignment_id is not None or saved_schedule_id is not None else schedule_metadata_for(plan)
@@ -404,12 +423,12 @@ def list_attendance_records(
         records.append({
             **record,
             "work_date": str(row["work_date"]),
-            "scheduled_start": str(row["scheduled_start"])[:5] if row["scheduled_start"] else None,
-            "scheduled_end": str(row["scheduled_end"])[:5] if row["scheduled_end"] else None,
+            "scheduled_start": str(record["scheduled_start"])[:5] if record["scheduled_start"] else None,
+            "scheduled_end": str(record["scheduled_end"])[:5] if record["scheduled_end"] else None,
             "ot_schedule": ot_schedule_for(row["employee_code"], row["work_date"], shift),
             "overtime_minutes": 0,
-            "day_type": plan.day_type if plan else "WORK" if shift else None,
-            "work_mode": plan.work_mode if plan else None,
+            "day_type": plan.day_type if plan else row["planned_day_type"],
+            "work_mode": plan.work_mode if plan else row["planned_work_mode"],
             "attendance_flags": flags,
             "late_minutes": late_minutes,
             "early_minutes": early_minutes,
@@ -421,7 +440,7 @@ def list_attendance_records(
     for work_date, plan in plans.items():
         if plan is None or work_date in recorded_dates:
             continue
-        shift = db.get(Shift, plan.shift_id) if plan.shift_id is not None else None
+        shift = _snapshot_shift(plan)
         flags, _, _ = attendance_flags(
             work_date=work_date, shift=shift, checkin=None, checkout=None,
             work_mode=plan.work_mode,
@@ -490,10 +509,11 @@ def get_attendance_record_detail(
 
     if record.is_void:
         raise HTTPException(status_code=404, detail="Active attendance record not found")
-    shift = db.get(Shift, record.shift_id) if record.shift_id is not None else None
+    archived_plan = recorded_attendance_plan(db, record.time_record_id, record.employee_code, record.work_date, record.emp_shift_code)
+    shift = _snapshot_shift(archived_plan)
     position = db.get(Position, employee.position_id) if employee.position_id is not None else None
     schedule_id = record.planned_schedule_id
-    schedule = db.get(AttendanceSchedule, schedule_id) if schedule_id is not None else None
+    schedule = None
     schedule_name = schedule.schedule_name.strip() if schedule and schedule.schedule_name else None
     checkin_site = db.get(SiteLocation, record.checkin_location_id) if record.checkin_location_id else None
     checkout_site = db.get(SiteLocation, record.checkout_location_id) if record.checkout_location_id else None
@@ -523,8 +543,8 @@ def get_attendance_record_detail(
         "work_date": record.work_date.isoformat(),
         "schedule_name": schedule_name or (f"#{schedule_id}" if schedule_id is not None else None),
         "shift_name": shift.shift_name if shift else None,
-        "scheduled_start": _format_time(shift.start_time) if shift else None,
-        "scheduled_end": _format_time(shift.end_time) if shift else None,
+        "scheduled_start": _format_time(shift.start_time) if shift else (_format_time(record.planned_start_at.time()) if record.planned_start_at else None),
+        "scheduled_end": _format_time(shift.end_time) if shift else (_format_time(record.planned_end_at.time()) if record.planned_end_at else None),
         "checkin": record.checkin,
         "checkout": record.checkout,
         "checkin_location_name": checkin_site.location_name if checkin_site else None,
