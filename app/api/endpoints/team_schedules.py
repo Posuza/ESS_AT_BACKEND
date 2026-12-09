@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import (
     authen,
     authorize,
+    simple_authorize,
     ROUTE_ACCESS,
     require_team_scope,
 )
@@ -28,7 +29,8 @@ def team_codes(db: Session, actor: Employees) -> set[str]:
 
 @router.get('/workspace')
 @authen.employee
-@authorize.management_scope
+# @authorize.management_scope
+@simple_authorize.team
 def team_workspace(db:Session=Depends(get_db),actor: Employees = None):
     data=build_hr_workspace(db=db,actor=actor,include_self=True); codes=team_codes(db,actor)
     employees=[e for e in data['employees'] if e['employee_code'] in codes]
@@ -41,7 +43,8 @@ def team_workspace(db:Session=Depends(get_db),actor: Employees = None):
 
 @router.get("/shift-templates", response_model=list[ShiftTemplateResponse])
 @authen.employee
-@authorize.management_scope
+# @authorize.management_scope
+@simple_authorize.team
 def team_shift_templates(limit: int = Query(100, ge=1, le=100), skip: int = Query(0, ge=0), management: bool = Query(False), is_active: bool | None = Query(None), db: Session = Depends(get_db), actor: Employees = None):
     stmt = select(ShiftTemplate).where(ShiftTemplate.mark_flag.is_(False))
     if management:
@@ -65,14 +68,16 @@ def _team_template(db, actor, shift_id, *, write=False):
 
 @router.get("/shift-templates/{shift_id}", response_model=ShiftTemplateResponse)
 @authen.employee
-@authorize.management_scope
+# @authorize.management_scope
+@simple_authorize.team
 def team_template_detail(shift_id: str, db: Session = Depends(get_db), actor: Employees = None):
     return _team_template(db, actor, shift_id)
 
 
 @router.post("/shift-templates", status_code=status.HTTP_201_CREATED, response_model=ShiftTemplateResponse)
 @authen.employee
-@authorize.management_scope
+# @authorize.management_scope
+@simple_authorize.team
 def team_template_create(payload: ShiftTemplateCreate, db: Session = Depends(get_db), actor: Employees = None):
     # ESS_TEMPLATE_LOCATIONS_V1
     from app.api.endpoints.user_location_assignments import check_group
@@ -85,7 +90,8 @@ def team_template_create(payload: ShiftTemplateCreate, db: Session = Depends(get
 
 @router.patch("/shift-templates/{shift_id}", response_model=ShiftTemplateResponse)
 @authen.employee
-@authorize.management_scope
+# @authorize.management_scope
+@simple_authorize.team
 def team_template_update(shift_id: str, payload: ShiftTemplateUpdate, db: Session = Depends(get_db), actor: Employees = None):
     row = _team_template(db, actor, shift_id, write=True)
     from app.api.endpoints.user_location_assignments import check_group
