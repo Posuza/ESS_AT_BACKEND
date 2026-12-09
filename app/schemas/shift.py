@@ -173,7 +173,7 @@ class LegacyShiftCreate(ShiftBase):
 
 
 class ShiftCreate(LegacyShiftCreate):
-    template_id: Annotated[str, Field(pattern=r"^sht[0-9]+$")] | None = Field(default=None, validation_alias=AliasChoices("shift_template_code", "template_id"))
+    template_id: Annotated[str, Field(pattern=r"^(?:st|sht)[0-9]+$")] | None = Field(default=None, validation_alias=AliasChoices("shift_template_code", "template_id"))
 
 
 class ShiftUpdate(BaseModel):
