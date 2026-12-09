@@ -25,7 +25,7 @@ from app.models.divisions import Divisions
 from app.models.site_location import SiteLocation
 from app.schemas.site_location import SiteLocationBase, SiteLocationCreate, SiteLocationUpdate
 from app.services.site_location import SiteLocationService
-from app.api.dependencies.authorization.management_scope import visible_management_employee_codes
+from app.api.dependencies.authorization.management_scope import visible_management_employee_codes, hr_visible_employee_codes
 from app.services.hr_workspace import _full_hr_access, build_hr_workspace, protected_company_account
 
 router = APIRouter(prefix="/hr", tags=["hr_workspace"])
@@ -85,7 +85,7 @@ def hr_employee_detail(
     employee = db.get(Employees, employee_code)
     if employee is None:
         raise HTTPException(status_code=404, detail="Employee not found")
-    if not _full_hr_access(db, actor) and employee_code not in visible_management_employee_codes(db, actor, team_only=True):
+    if not _full_hr_access(db, actor) and employee_code not in hr_visible_employee_codes(db, actor):
         raise HTTPException(status_code=404, detail="Employee not found")
     role = db.get(Role, employee.role_id)
     return {

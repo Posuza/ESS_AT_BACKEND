@@ -21,12 +21,12 @@ from app.models.roles import Role
 from app.models.shift_template import ShiftTemplate
 from app.models.site_location import SiteLocation
 from app.services.site_location import location_owner_codes, location_assigned
-from app.api.dependencies.authorization.management_scope import visible_management_employee_codes
+from app.api.dependencies.authorization.management_scope import visible_management_employee_codes, hr_visible_employee_codes
 
 
 def _full_hr_access(db: Session, actor: Employees) -> bool:
     role = db.get(Role, actor.role_id)
-    return bool(role and role.role_name.strip().lower() in {"hr", "admin", "super admin"})
+    return bool(role and role.role_name.strip().lower() in {"admin", "super admin"})
 
 
 def protected_company_account(db: Session, target: Employees) -> bool:
@@ -36,7 +36,7 @@ def protected_company_account(db: Session, target: Employees) -> bool:
 
 def build_hr_workspace(db: Session, actor: Employees, *, include_self: bool = False) -> dict:
     full_access = _full_hr_access(db, actor)
-    visible_codes = None if full_access else set(visible_management_employee_codes(db, actor, team_only=True))
+    visible_codes = None if full_access else set(hr_visible_employee_codes(db, actor))
     if visible_codes is not None and include_self:
         visible_codes.add(actor.employee_code)
     departments = list(db.scalars(select(Department).order_by(Department.department_name)))

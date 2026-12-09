@@ -24,7 +24,7 @@ HR_ADMIN_ROLES = {"admin", "super admin"}
 HR_DEPARTMENT_ID = 12
 HR_DIVISION_ID = 21
 # Confirmed company position identities; preserve only previously approved positions.
-TEAM_MANAGEMENT_POSITIONS = {1: "ผู้อำนวยการ", 2: "ผู้จัดการเขต", 3: "หัวหน้างานสายตรวจและประสานงาน", 5: "รองผู้อำนวยการ", 6: "รองผู้จัดการเขต", 7: "ผู้จัดการทั่วไป"}
+TEAM_MANAGEMENT_POSITIONS = {1: "ผู้อำนวยการ", 2: "ผู้จัดการเขต", 3: "หัวหน้างานสายตรวจและประสานงาน", 5: "รองผู้อำนวยการ", 6: "รองผู้จัดการเขต", 7: "ผู้จัดการทั่วไป", 9: "ประธานกรรมการ", 10: "กรรมการผู้จัดการ", 11: "รองกรรมการผู้จัดการ", 12: "ผู้ช่วยกรรมการผู้จัดการ", 13: "ผู้จัดการทั่วไป", 14: "ผู้จัดการทั่วไปสายงานบริหาร", 15: "ผู้อำนวยการ", 16: "รองผู้อำนวยการ", 17: "ผู้ช่วยผู้อำนวยการ", 18: "ผู้จัดการ", 19: "รองผู้จัดการ", 20: "หัวหน้างาน"}
 TEAM_MANAGEMENT_POSITION_IDS = frozenset(TEAM_MANAGEMENT_POSITIONS)
 
 
@@ -186,3 +186,13 @@ def visible_management_employee_codes(db: Session, actor: Employees, *, team_onl
 
 def can_manage_employee(db: Session, actor: Employees, target: Employees, *, team_only: bool = False) -> bool:
     return target.employee_code in visible_management_employee_codes(db, actor, team_only=team_only)
+
+
+def hr_visible_employee_codes(db: Session, actor: Employees) -> list[str]:
+    """HR membership permits own HR division reads; team scope remains independent."""
+    codes = set(visible_management_employee_codes(db, actor, team_only=True))
+    if is_hr_member(db, actor):
+        codes.update(db.scalars(select(Employees.employee_code).where(
+            Employees.is_active.is_(True), Employees.field_id == actor.field_id,
+            Employees.department_id == HR_DEPARTMENT_ID, Employees.division_id == HR_DIVISION_ID)))
+    return sorted(codes)
