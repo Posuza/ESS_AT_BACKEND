@@ -185,7 +185,7 @@ def validate_template_groups(db,actor,payload):
     from app.api.endpoints.user_location_assignments import check_group
     for key in ('checkin_group_code','checkout_group_code'):
         code=getattr(payload,key,None)
-        if code: check_group(db,actor,code)
+        if code: check_group(db,actor,code,mode="hr")
 
 def protect_reusable_references(db,code):
     for item in db.scalars(select(ScheduleDesignItem)):
