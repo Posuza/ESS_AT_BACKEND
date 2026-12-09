@@ -4,7 +4,7 @@ Keep the existing code keys and physical column names. These declarations
 register DDL only; live services continue using the shared table registry.
 """
 from sqlalchemy import (
-    Table, Column, String, Text, Integer, Date, DateTime, Index,
+    Table, Column, String, Text, Integer, BigInteger, Date, DateTime, Index,
     CheckConstraint, ForeignKey, text,
 )
 from sqlalchemy.dialects.mysql import LONGTEXT
@@ -75,7 +75,7 @@ emp_shift = Table(
 
 emp_shift_log = Table(
     "at_emp_shift_log", md,
-    code("emp_shift_log_code", primary_key=True),
+    Column("emp_shift_log_code", BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True),
     code("emp_shift_code", nullable=False),
     code("action", 64, nullable=False),
     Column("before_data", payload()), Column("after_data", payload()),
@@ -117,7 +117,7 @@ location_assignment = Table(
 
 location_assignment_log = Table(
     "at_location_assignment_log", md,
-    code("log_code", primary_key=True),
+    Column("log_code", BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True),
     code("entity_code", nullable=False), code("action", 64, nullable=False),
     Column("before_data", payload()), Column("after_data", payload()),
     Column("reason", Text, nullable=False),
@@ -128,7 +128,7 @@ location_assignment_log = Table(
 
 time_record_log = Table(
     "at_time_record_log", md,
-    code("time_record_log_code", primary_key=True),
+    Column("time_record_log_code", BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True),
     Column("time_record_code", String(80), nullable=False),
     code("emp_shift_code", nullable=False),
     code("employee_code", 6, nullable=False),
