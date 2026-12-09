@@ -129,7 +129,7 @@ location_assignment_log = Table(
 time_record_log = Table(
     "at_time_record_log", md,
     code("time_record_log_code", primary_key=True),
-    Column("time_record_code", String(80), ForeignKey("at_time_record.time_record_code"), nullable=False),
+    Column("time_record_code", String(80), nullable=False),
     code("emp_shift_code", nullable=False),
     code("employee_code", 6, nullable=False),
     code("action", 16, nullable=False),

@@ -29,6 +29,17 @@ class AttendanceSchemaTests(unittest.TestCase):
         self.assertEqual(len(checks), 5)
         self.assertTrue(all(c.name.startswith("ck_at_report_export_job_") for c in checks))
 
+    def test_log_tables_have_no_foreign_keys(self):
+        from app.core.schema_init import LOG_TABLES
+        self.assertEqual(len(LOG_TABLES), 5)
+        for dialect in ('sqlite', 'mysql'):
+            metadata = attendance_metadata(dialect)
+            for table in metadata.tables.values():
+                for fk in table.foreign_keys:
+                    self.assertNotIn(table.name, LOG_TABLES)
+                    self.assertNotIn(fk.target_fullname.rsplit('.', 1)[0], LOG_TABLES)
+            self.assertEqual(len(metadata.tables['at_location_assignment'].foreign_keys), 1)
+
     def test_mysql_ddl_compiles(self):
         metadata = attendance_metadata("mysql")
         self.assertEqual(set(metadata.tables), ATTENDANCE_TABLES)

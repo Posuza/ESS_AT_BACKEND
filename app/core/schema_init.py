@@ -28,6 +28,8 @@ APPEND_ONLY = {
     "at_time_record_log": "time_record_log",
 }
 
+LOG_TABLES = frozenset(name for name in ATTENDANCE_TABLES if 'log' in name)
+
 def attendance_metadata(dialect_name):
     missing = ATTENDANCE_TABLES - set(Base.metadata.tables)
     if missing:
@@ -35,6 +37,11 @@ def attendance_metadata(dialect_name):
     metadata = MetaData()
     for name in sorted(ATTENDANCE_TABLES):
         Base.metadata.tables[name].to_metadata(metadata)
+    # History references are plain codes; reject accidental log FK dependencies.
+    for table in metadata.tables.values():
+        for fk in table.foreign_keys:
+            if table.name in LOG_TABLES or fk.target_fullname.rsplit('.', 1)[0] in LOG_TABLES:
+                raise RuntimeError(f'Unexpected log foreign key: {table.name}: {fk.target_fullname}')
     # SQLite does not support MySQL's inline ON UPDATE clause.
     for table in metadata.tables.values():
         for column in table.columns:
