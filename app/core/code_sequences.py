@@ -8,9 +8,9 @@ from sqlalchemy import event, inspect, select, update, Table, MetaData, func, fa
 from fastapi import HTTPException
 
 ENTITY_CODES = {
-    "at_shift_template": ("shift_template_code", "sht"),
-    "at_schedule_template": ("schedule_template_code", "scht"),
-    "at_schedule_template_item": ("schedule_template_item_code", "schti"),
+    "at_shift_template": ("shift_template_code", "st"),
+    "at_schedule_template": ("schedule_template_code", "sct"),
+    "at_schedule_template_item": ("schedule_template_item_code", "sti"),
     "at_time_record": ("time_record_code", "tr"),
     "at_time_checkout": ("time_checkout_code", "tc"),
     "at_work_readiness": ("readiness_code", "wr"),
@@ -23,6 +23,7 @@ SOURCES.update({
     "LL":[("at_location_assignment_log","log_code")],
     "SL":[("at_site_location","location_code")],
 })
+LEGACY_PREFIXES = {"st": "sht", "sct": "scht", "sti": "schti"}
 LOCK_INFO = "ess_code_writer_lock"
 
 def install_mysql_lock_release(engine):
@@ -73,14 +74,16 @@ def next_number(db,key):
     if baseline:
         data=json.loads(Path(baseline).read_text(encoding="utf-8"))
         rows=data["at_site_location_code_sequence"] if key=="SL" else data["at_schedule_code_sequence"]
-        floor=int({str(k):v for k,v in rows}.get("1" if key=="SL" else key,0))
-    metadata=MetaData()
+        baseline_values = {str(k): v for k, v in rows}
+        floor = max(int(baseline_values.get("1" if key=="SL" else key, 0)), int(baseline_values.get(LEGACY_PREFIXES.get(key, key), 0)))
+    prefixes = (prefix, LEGACY_PREFIXES[key]) if key in LEGACY_PREFIXES else (prefix,)
     for table,column in sources:
         field=get_table(db,table).c[column]
-        for value in db.scalars(select(field).where(func.substr(field,1,len(prefix))==prefix).distinct()):
-            suffix=str(value)[len(prefix):]
-            if suffix.isascii() and suffix.isdecimal():
-                floor=max(floor,int(suffix))
+        for candidate in prefixes:
+            for value in db.scalars(select(field).where(func.substr(field,1,len(candidate))==candidate).distinct()):
+                suffix=str(value)[len(candidate):]
+                if suffix.isascii() and suffix.isdecimal():
+                    floor=max(floor,int(suffix))
     cache=db.info.setdefault("ess_code_reserved",{})
     n=max(floor,cache.get(key,0))+1
     cache[key]=n
