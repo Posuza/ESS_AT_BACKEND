@@ -10,7 +10,7 @@ from app.api.endpoints.attendance_records import _can_read_employee
 from app.core import get_db
 from app.core.security.request_actor import extract_actor_employee_code
 from app.models.employees import Employees
-from app.api.dependencies.authorization.management_scope import resolve_management_scope, visible_management_employee_codes
+from app.api.dependencies.authorization.management_scope import resolve_workspace_scope, visible_workspace_employee_codes
 from app.schemas.work_readiness_list import ReadinessListQuery, ReadyEmployeeDayDetail, ReadyEmployeeList, WorkScope
 from app.services.work_readiness_list import build_readiness_day_detail, build_readiness_page, employee_readiness_query, organization_id
 
@@ -22,12 +22,12 @@ def list_team_readiness(request: Request, work_date: date | None = None, db: Ses
     actor = db.get(Employees, extract_actor_employee_code(request))
     if actor is None or not actor.is_active:
         raise HTTPException(status_code=401, detail="Inactive or missing account")
-    scope = resolve_management_scope(db, actor, team_only=team_only)
+    scope = resolve_workspace_scope(db, actor, team_only=team_only)
     if scope is None:
         raise HTTPException(status_code=403, detail="No management employee scope")
     query = employee_readiness_query()
     if scope.kind != "ALL":
-        codes = visible_management_employee_codes(db, actor, team_only=team_only, include_peers=True)
+        codes = visible_workspace_employee_codes(db, actor, team_only=team_only, include_peers=True)
         query = query.where(Employees.employee_code.in_(list(set(codes) | {actor.employee_code})))
     return build_readiness_page(db, query, actor, params, work_date=work_date)
 
@@ -44,9 +44,9 @@ def get_team_readiness_day_detail(
     actor = db.get(Employees, actor_code)
     if actor is None or not actor.is_active:
         raise HTTPException(status_code=401, detail="Inactive or missing account")
-    if resolve_management_scope(db, actor, team_only=team_only) is None:
+    if resolve_workspace_scope(db, actor, team_only=team_only) is None:
         raise HTTPException(status_code=403, detail="No position-based team management scope")
-    if employee_code != actor_code and employee_code not in visible_management_employee_codes(db, actor, team_only=team_only, include_peers=True):
+    if employee_code != actor_code and employee_code not in visible_workspace_employee_codes(db, actor, team_only=team_only, include_peers=True):
         raise HTTPException(status_code=403, detail="Employee is outside your readiness scope")
     target = db.get(Employees, employee_code)
     return build_readiness_day_detail(
