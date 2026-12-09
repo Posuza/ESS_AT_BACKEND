@@ -53,14 +53,14 @@ __all__.append("can_update_hr_employee")
 
 
 def can_manage_hr(db, actor):
-    """HR management requires an explicit HR/admin role and existing HR scope."""
+    """Recognize verified HR organization membership or a system administrator."""
     from app.models.roles import Role
-    from .authorization.management_scope import can_view_hr_workspace
+    from .authorization.management_scope import is_hr_member, HR_ADMIN_ROLES
     if actor is None or not actor.is_active:
         return False
     role = db.get(Role, actor.role_id)
-    return bool(role and role.role_name.strip().lower() in {"hr", "admin", "super admin"}
-                and can_view_hr_workspace(db, actor))
+    return bool((role and role.role_name.strip().lower() in HR_ADMIN_ROLES)
+                or is_hr_member(db, actor))
 
 
 __all__.append("can_manage_hr")
