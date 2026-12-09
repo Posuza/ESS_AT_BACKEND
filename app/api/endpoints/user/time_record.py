@@ -1,7 +1,7 @@
 # app/api/endpoints/time_record.py
 
 from __future__ import annotations
-from app.api.dependencies import authen
+from app.api.dependencies import authen, simple_authorize
 from app.core.at_auditlog import audit_event, dedicated_history
 from app.core.registries.service import at_audit_message as audit_messages
 
@@ -48,10 +48,10 @@ def _require_attendance_action(
     work_date: date,
     resource_id: str,
 ) -> ActionDecision:
-    decision = decide_attendance_action(db, employee, action_code, work_date)
-    record_attendance_action(db, decision, employee.employee_code, work_date, resource_id)
+    # Legacy: decision = decide_attendance_action(db, employee, action_code, work_date)
+    decision = simple_authorize.attendance_action(employee, action_code)
+    # Legacy action-log write: record_attendance_action(db, decision, employee.employee_code, work_date, resource_id)
     if decision.result != "ALLOW":
-        db.commit()
         raise HTTPException(
             status_code=409 if decision.result == "REQUIRE_APPROVAL" else 403,
             detail=decision.reason,
@@ -68,12 +68,13 @@ def _record_failed_attendance_action(
     error: HTTPException,
 ) -> None:
     db.rollback()
-    failed = ActionDecision(
-        "DENY", str(error.detail), decision.action_code,
-        decision.assignment_id, decision.policy_id, decision.authority_id,
-    )
-    record_attendance_action(db, failed, employee.employee_code, work_date, resource_id)
-    db.commit()
+    # failed = ActionDecision(
+    #     "DENY", str(error.detail), decision.action_code,
+    #     decision.assignment_id, decision.policy_id, decision.authority_id,
+    # )
+    # record_attendance_action(db, failed, employee.employee_code, work_date, resource_id)
+    # db.commit()
+    # Request audit middleware records failures; do not write at_action_logs.
 
 
 def _is_open_time_record_not_found(error: HTTPException) -> bool:
@@ -111,7 +112,8 @@ def get_attendance_eligibility(
         TimeRecord.checkout.is_(None),
     ).order_by(TimeRecord.time_record_id.desc()).limit(1))
     for kind in ("checkin", "checkout"):
-        decision = decide_attendance_action(db, current_employee, f"attendance.{kind}", work_date)
+        # Legacy: decision = decide_attendance_action(db, current_employee, f"attendance.{kind}", work_date)
+        decision = simple_authorize.attendance_action(current_employee, f"attendance.{kind}")
         if decision.result != "ALLOW":
             reasons[kind] = "ต้องได้รับอนุมัติก่อน" if decision.result == "REQUIRE_APPROVAL" else "ไม่ได้รับอนุญาตตามนโยบายการลงเวลา"
             continue
