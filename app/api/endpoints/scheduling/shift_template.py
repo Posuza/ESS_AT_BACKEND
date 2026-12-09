@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Path, Query, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import authen
+from app.api.dependencies import authen, simple_authorize
 from app.models.employees import Employees
 from app.models.shift_template import ShiftTemplate
 from app.models.attendance_schedule import ScheduleDesignItem
@@ -25,6 +25,7 @@ router = APIRouter()
     status_code=status.HTTP_201_CREATED,
 )
 @authen.employee
+@simple_authorize.hr
 def create_shift(
     payload: ShiftTemplateCreate,
     db: Session = Depends(get_db),
@@ -45,6 +46,7 @@ def create_shift(
     status_code=status.HTTP_200_OK,
 )
 @authen.employee
+@simple_authorize.hr
 def get_shifts(
     skip: int = Query(DBConstants.DEFAULT_PAGE_SKIP, ge=0),
     limit: int = Query(
@@ -57,7 +59,7 @@ def get_shifts(
     db: Session = Depends(get_db),
     actor: Employees = None,
 ) -> list[ShiftTemplateResponse]:
-    owners=template_owner_codes(db,actor)
+    owners=template_owner_codes(db,actor,mode="hr")
     q=select(ShiftTemplate)
     if not include_deleted or owners is not None: q=q.where(ShiftTemplate.mark_flag.is_(False))
     if owners is not None: q=q.where(or_(ShiftTemplate.is_active.is_(True),ShiftTemplate.created_by.in_(owners)))
@@ -72,6 +74,7 @@ def get_shifts(
     status_code=status.HTTP_200_OK,
 )
 @authen.employee
+@simple_authorize.hr
 def get_shift_by_id(
     shift_id: str = Path(...),
     include_deleted: bool = Query(default=False),
@@ -79,9 +82,9 @@ def get_shift_by_id(
     actor: Employees = None,
 ) -> ShiftTemplateResponse:
     shift_id = resolve_code(db,"shift_template",shift_id)
-    owners=template_owner_codes(db,actor)
+    owners=template_owner_codes(db,actor,mode="hr")
     row=ShiftTemplateService.get_shift_by_id(db,shift_id,include_deleted=include_deleted and owners is None)
-    if not row.is_active and not can_manage_template(db,actor,row.created_by): raise HTTPException(404,'Shift not found')
+    if not row.is_active and not can_manage_template(db,actor,row.created_by,mode="hr"): raise HTTPException(404,'Shift not found')
     return row
 
 
@@ -91,6 +94,7 @@ def get_shift_by_id(
     status_code=status.HTTP_200_OK,
 )
 @authen.employee
+@simple_authorize.hr
 def update_shift(
     payload: ShiftTemplateUpdate,
     shift_id: str = Path(...),
@@ -98,7 +102,7 @@ def update_shift(
     actor: Employees = None,
 ) -> ShiftTemplateResponse:
     shift_id = resolve_code(db,"shift_template",shift_id)
-    require_template_owner(db,actor,ShiftTemplateService.get_shift_by_id(db,shift_id).created_by)
+    require_template_owner(db,actor,ShiftTemplateService.get_shift_by_id(db,shift_id).created_by,mode="hr")
     validate_template_groups(db,actor,payload)
     payload=payload.model_copy(update={'updated_by':actor.employee_code})
     return ShiftTemplateService.update_shift(
@@ -113,6 +117,7 @@ def update_shift(
     status_code=status.HTTP_204_NO_CONTENT,
 )
 @authen.employee
+@simple_authorize.hr
 def delete_shift(
     payload: ShiftAction,
     shift_id: str = Path(...),
@@ -120,7 +125,7 @@ def delete_shift(
     actor: Employees = None,
 ) -> Response:
     shift_id = resolve_code(db,"shift_template",shift_id)
-    require_template_owner(db,actor,ShiftTemplateService.get_shift_by_id(db,shift_id).created_by)
+    require_template_owner(db,actor,ShiftTemplateService.get_shift_by_id(db,shift_id).created_by,mode="hr")
     protect_reusable_references(db,shift_id)
     ShiftTemplateService.delete_shift(
         db=db,
@@ -137,6 +142,7 @@ def delete_shift(
     status_code=status.HTTP_200_OK,
 )
 @authen.employee
+@simple_authorize.hr
 def deactivate_shift(
     payload: ShiftAction,
     shift_id: str = Path(...),
@@ -144,7 +150,7 @@ def deactivate_shift(
     actor: Employees = None,
 ) -> ShiftTemplateResponse:
     shift_id = resolve_code(db,"shift_template",shift_id)
-    require_template_owner(db,actor,ShiftTemplateService.get_shift_by_id(db,shift_id).created_by)
+    require_template_owner(db,actor,ShiftTemplateService.get_shift_by_id(db,shift_id).created_by,mode="hr")
     protect_reusable_references(db,shift_id)
     return ShiftTemplateService.deactivate_shift(
         db=db,
@@ -159,6 +165,7 @@ def deactivate_shift(
     status_code=status.HTTP_200_OK,
 )
 @authen.employee
+@simple_authorize.hr
 def activate_shift(
     payload: ShiftAction,
     shift_id: str = Path(...),
@@ -166,7 +173,7 @@ def activate_shift(
     actor: Employees = None,
 ) -> ShiftTemplateResponse:
     shift_id = resolve_code(db,"shift_template",shift_id)
-    require_template_owner(db,actor,ShiftTemplateService.get_shift_by_id(db,shift_id).created_by)
+    require_template_owner(db,actor,ShiftTemplateService.get_shift_by_id(db,shift_id).created_by,mode="hr")
     return ShiftTemplateService.activate_shift(
         db=db,
         shift_id=shift_id,
