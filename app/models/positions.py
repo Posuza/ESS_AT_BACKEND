@@ -36,14 +36,6 @@ class Position(Base):
         nullable=True,
     )
 
-    position_level: Mapped[int] = mapped_column(
-        Integer, nullable=False, server_default=text("0"), default=0,
-    )
-    is_management: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default=text("0"), default=False,
-    )
-    management_scope: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
-
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

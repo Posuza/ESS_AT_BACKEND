@@ -23,10 +23,8 @@ from app.models import (  # noqa: F401
     ReportExportJob,
     Role,
     Route,
-    Sector,
     SiteLocation,
     TimeRecord,
-    Zone,
 )
 
 

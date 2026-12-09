@@ -21,7 +21,6 @@ from app.models.employees import Employees
 from app.models.positions import Position
 from app.models.fields import Field
 from app.models.route import Route
-from app.models.zone import Zone
 from app.models.shift import Shift
 from app.models.site_location import SiteLocation
 from app.services.attendance_schedule import resolve_attendance_plan
@@ -68,14 +67,13 @@ def get_management_overview(request: Request, work_date: date | None = Query(def
             Employees.field_id,
             Employees.department_id, Employees.division_id, Employees.routes_id,
             Department.department_name, Divisions.division_name, Field.field_name,
-            Route.route_name, Zone.zone_name, Position.position_name,
+            Route.route_name, Position.position_name,
         )
         .outerjoin(Department, Department.department_id == Employees.department_id)
         .outerjoin(Divisions, Divisions.division_id == Employees.division_id)
         .outerjoin(Position, Position.position_id == Employees.position_id)
         .outerjoin(Field, Field.field_id == Employees.field_id)
         .outerjoin(Route, Route.route_id == Employees.routes_id)
-        .outerjoin(Zone, Zone.zone_id == Route.zone_id)
         .where(Employees.is_active.is_(True), Employees.employee_code.in_(visible_codes))
         .order_by(Employees.employee_code)
     ).mappings()
@@ -95,7 +93,7 @@ def get_management_overview(request: Request, work_date: date | None = Query(def
             "department_name": row["department_name"], "division_name": row["division_name"],
             "field_name": row["field_name"], "route_name": row["route_name"],
             "position_name": row["position_name"],
-            "zone_name": row["zone_name"],
+            "zone_name": None,
             "shift_name": (plan.snapshot or {}).get("shift_name") if plan and plan.schedule_session_id is not None else (shift.shift_name if shift else None),
             "assigned_location_names": site_names,
         })

@@ -23,36 +23,6 @@ class Route(Base):
         nullable=False,
     )
 
-    field_id: Mapped[int] = mapped_column(
-        Integer,
-        nullable=False,
-        index=True,
-    )
-
-    department_id: Mapped[int] = mapped_column(
-        Integer,
-        nullable=False,
-        index=True,
-    )
-
-    division_id: Mapped[int] = mapped_column(
-        Integer,
-        nullable=False,
-        index=True,
-    )
-
-    sector_id: Mapped[int] = mapped_column(
-        Integer,
-        nullable=False,
-        index=True,
-    )
-
-    zone_id: Mapped[int] = mapped_column(
-        Integer,
-        nullable=False,
-        index=True,
-    )
-
     is_active: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,

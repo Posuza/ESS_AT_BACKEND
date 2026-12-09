@@ -75,13 +75,9 @@ def resolve_management_scope(db: Session, actor: Employees, *, team_only: bool =
     # explicit settings honor the administrator-controlled management flag.
     if not position or not position.is_active or position.position_id not in TEAM_MANAGEMENT_POSITION_IDS:
         return None
-    configured = position.management_scope
-    if configured == "NONE" or (configured is not None and not position.is_management):
-        return None
-    if configured not in {None, "AUTO", "ALL", "FIELD", "DEPARTMENT", "DIVISION", "ROUTE"}:
-        return None
-    if configured == "ALL":
-        return ManagementScope("ALL", position.position_level)
+    # Shared positions do not store attendance management settings.
+    # Preserve existing approved position eligibility and AUTO scope.
+    configured = None
     field_id = _valid_id(actor.field_id)
     department_id = _valid_id(actor.department_id)
     division_id = _valid_id(actor.division_id)
@@ -98,7 +94,7 @@ def resolve_management_scope(db: Session, actor: Employees, *, team_only: bool =
         return None
     if kind == "ROUTE" and not route_id:
         return None
-    return ManagementScope(kind, position.position_level, field_id, department_id, division_id, route_id)
+    return ManagementScope(kind, 0, field_id, department_id, division_id, route_id)
 
 
 def management_employee_filter(scope: ManagementScope):

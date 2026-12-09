@@ -18,9 +18,6 @@ class PositionService:
             "position_name": row.position_name,
             "is_active": row.is_active,
             "position_detail": row.position_detail,
-            "position_level": row.position_level,
-            "is_management": row.is_management,
-            "management_scope": row.management_scope,
             "created_at": row.created_at,
             "updated_at": row.updated_at,
             "created_by": row.created_by,
@@ -47,9 +44,6 @@ class PositionService:
                 position_name=data["position_name"],
                 is_active=data.get("is_active", True),
                 position_detail=data.get("position_detail"),
-                position_level=data.get("position_level", 0),
-                is_management=data.get("is_management", False),
-                management_scope=data.get("management_scope"),
                 created_by=data["created_by"],
                 updated_by=data["created_by"],
                 created_at=func.now(),
@@ -87,6 +81,8 @@ class PositionService:
         if not updates:
             raise response.error("CLIENT.ER_CLIENT_2001")
 
+        if {"position_level", "is_management", "management_scope"} & updates.keys():
+            raise response.error("CLIENT.ER_CLIENT_2001")
         updates["updated_at"] = func.now()
 
         with get_session() as session:

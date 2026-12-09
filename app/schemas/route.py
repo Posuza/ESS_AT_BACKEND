@@ -47,11 +47,6 @@ class RouteDetailResponse(RouteResponse):
         str_strip_whitespace=True,
     )
 
-    field_id: int = Field(..., gt=0, examples=[1])
-    department_id: int = Field(..., gt=0, examples=[1])
-    division_id: int = Field(..., gt=0, examples=[1])
-    sector_id: int = Field(..., gt=0, examples=[1])
-    zone_id: int = Field(..., gt=0, examples=[1])
 
     created_at: datetime = Field(
         ...,

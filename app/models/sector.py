@@ -5,10 +5,10 @@ from datetime import datetime
 from sqlalchemy import Boolean, DateTime, Integer, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.orm import Base
+from app.core.orm import LegacyBase
 
 
-class Sector(Base):
+class Sector(LegacyBase):
     __tablename__ = "sectors"
 
     sector_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

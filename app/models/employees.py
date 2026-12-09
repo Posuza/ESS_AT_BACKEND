@@ -72,25 +72,19 @@ class Employees(Base):
         nullable=True,
     )
 
-    field_id: Mapped[int] = mapped_column(
-        nullable=False,
-    )
+    field_id: Mapped[int | None] = mapped_column(nullable=True)
 
-    department_id: Mapped[int] = mapped_column(
-        nullable=False,
-    )
+    department_id: Mapped[int | None] = mapped_column(nullable=True)
 
-    division_id: Mapped[int] = mapped_column(
-        nullable=False,
-    )
+    division_id: Mapped[int | None] = mapped_column(nullable=True)
 
-    position_id: Mapped[int] = mapped_column(
-        nullable=False,
-    )
+    position_id: Mapped[int | None] = mapped_column(nullable=True)
 
     routes_id: Mapped[int | None] = mapped_column(
         nullable=True,
     )
+
+    shift_id: Mapped[int | None] = mapped_column(nullable=True)
 
     start_date: Mapped[date | None] = mapped_column(
         Date,

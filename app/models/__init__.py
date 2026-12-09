@@ -17,13 +17,13 @@ from .positions import Position
 from .report_export_job import ReportExportJob
 from .roles import Role
 from .route import Route
-from .sector import Sector
+
 from .shift import Shift
 from .shift_template import ShiftTemplate
 from .site_location import SiteLocation
 from .time_record import TimeRecord
 from .time_checkout import TimeCheckout
-from .zone import Zone
+
 
 __all__ = [
     "ActionRegistryRecord",
@@ -44,13 +44,11 @@ __all__ = [
     "ReportExportJob",
     "Role",
     "Route",
-    "Sector",
     "Shift",
     "ShiftTemplate",
     "SiteLocation",
     "TimeRecord",
     "TimeCheckout",
-    "Zone",
 ]
 
 # Core tables used by reflected services must also be registered for DDL.
