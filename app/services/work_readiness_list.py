@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, literal
 from sqlalchemy.orm import Session
 
 from app.models.departments import Department
@@ -12,11 +12,10 @@ from app.models.employees import Employees
 from app.models.fields import Field
 from app.models.positions import Position
 from app.models.route import Route
-from app.models.shift import Shift
+from app.services.attendance_persistence import recorded_attendance_plan
 from app.models.site_location import SiteLocation
 from app.models.time_record import TimeRecord
 from app.models.work_readiness import WorkReadiness
-from app.models.zone import Zone
 from app.services.work_readiness import BANGKOK, bangkok_now, _work_date
 
 
@@ -35,13 +34,12 @@ def employee_readiness_query():
             Employees.employee_code, Employees.first_name, Employees.last_name,
             Employees.field_id, Employees.department_id, Employees.division_id,
             Field.field_name, Department.department_name, Divisions.division_name,
-            Zone.zone_name, Route.route_name,
+            literal(None).label("zone_name"), Route.route_name,
         )
         .outerjoin(Field, Field.field_id == Employees.field_id)
         .outerjoin(Department, Department.department_id == Employees.department_id)
         .outerjoin(Divisions, Divisions.division_id == Employees.division_id)
         .outerjoin(Route, Route.route_id == Employees.routes_id)
-        .outerjoin(Zone, Zone.zone_id == Route.zone_id)
         .where(Employees.is_active.is_(True))
         .order_by(Employees.employee_code)
     )
@@ -61,10 +59,9 @@ def peer_employee_query(db: Session, actor: Employees, *, only_actor: bool = Fal
             stmt = stmt.where(Employees.department_id == department_id)
         if division_id is not None:
             stmt = stmt.where(Employees.division_id == division_id)
-        route = db.get(Route, actor.routes_id) if actor.routes_id is not None else None
-        zone_id = organization_id(route.zone_id) if route is not None else None
-        if zone_id is not None:
-            stmt = stmt.where(Route.zone_id == zone_id)
+        route_id = organization_id(actor.routes_id)
+        if route_id is not None:
+            stmt = stmt.where(Employees.routes_id == route_id)
     return stmt
 
 
@@ -237,14 +234,15 @@ def build_readiness_day_detail(db: Session, employee_code: str, work_date: date,
         }
 
     def attendance_record(row: TimeRecord) -> dict:
-        shift = db.get(Shift, row.shift_id) if row.shift_id is not None else None
+        plan = recorded_attendance_plan(db, row.time_record_id, row.employee_code, row.work_date, row.emp_shift_code)
+        snapshot = plan.snapshot if plan else None
         checkin_location = location_details(row.checkin_location_id, row.checkin_location_type, "CHECKIN")
         checkout_location = location_details(row.checkout_location_id, row.checkout_location_type, "CHECKOUT")
         return {
             "time_record_id": row.time_record_id,
-            "shift_name": shift.shift_name if shift else None,
-            "scheduled_start": row.planned_start_at.strftime("%H:%M") if row.planned_start_at else shift.start_time.strftime("%H:%M") if shift else None,
-            "scheduled_end": row.planned_end_at.strftime("%H:%M") if row.planned_end_at else shift.end_time.strftime("%H:%M") if shift else None,
+            "shift_name": (snapshot or {}).get("shift_name"),
+            "scheduled_start": row.planned_start_at.strftime("%H:%M") if row.planned_start_at else None,
+            "scheduled_end": row.planned_end_at.strftime("%H:%M") if row.planned_end_at else None,
             "checkin": row.checkin,
             "checkout": row.checkout,
             "checkin_location_name": checkin_location["location_name"] if row.checkin else None,
