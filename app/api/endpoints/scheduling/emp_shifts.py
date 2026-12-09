@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from app.core.table_registry import get_table
 from app.core.at_auditlog import dedicated_history
-from sqlalchemy import select, Table, MetaData, func, literal, or_, and_, insert, update, delete, JSON, Date, DateTime, Time
+from sqlalchemy import BigInteger, select, Table, MetaData, func, literal, or_, and_, insert, update, delete, JSON, Date, DateTime, Time
 from sqlalchemy.sql import quoted_name
 from sqlalchemy.orm import Session
 from app.api.dependencies import authen
@@ -57,7 +57,7 @@ def typed_values(t,data):
     return result
 
 def history_order(h):
-    return (func.length(h.c.emp_shift_log_code).desc(),h.c.emp_shift_log_code.desc())
+    return (func.cast(func.substr(h.c.emp_shift_log_code, 4), BigInteger).desc(), h.c.emp_shift_log_code.desc())
 
 def json_object(value):
     return json.loads(value) if isinstance(value,str) else (value or {})
@@ -236,7 +236,7 @@ class ShiftInput(BaseModel):
     planned_end_time:time|None=None
     employee_code:str=Field(min_length=1,max_length=6)
     work_date:date
-    shift_template_code:str|None=Field(default=None,pattern=r'^sht[0-9]{6,}$')
+    shift_template_code:str|None=Field(default=None,pattern=r'^sht[0-9]+$')
     custom:CustomShift|None=None
     work_mode:Literal['ONSITE','WFH']='ONSITE'
     checkin_location_id:int|None=Field(default=None,gt=0)
@@ -258,7 +258,7 @@ class ScheduleSlotInput(BaseModel):
     adjustment:BulkAdjustment|None=None
     planned_start_time:time|None=None
     planned_end_time:time|None=None
-    shift_template_code:str|None=Field(default=None,pattern=r'^sht[0-9]{6,}$')
+    shift_template_code:str|None=Field(default=None,pattern=r'^sht[0-9]+$')
     custom:CustomShift|None=None
     work_mode:Literal['ONSITE','WFH']='ONSITE'
     checkin_location_id:int|None=Field(default=None,gt=0)
@@ -522,7 +522,7 @@ def log(db,actor,code,action,before,after,reason,locations=None,template=None):
         if value is None: return None
         serialized=json.dumps(value,ensure_ascii=False,default=str)
         return json.loads(serialized) if isinstance(h.c[column].type,JSON) else serialized
-    db.execute(insert(h).values(emp_shift_log_code=f'esl{n:06d}',emp_shift_code=code,action=action,before_data=payload(before,'before_data'),after_data=payload(snapshot if after is not None else None,'after_data'),change_reason=reason,changed_by=actor.employee_code))
+    db.execute(insert(h).values(emp_shift_log_code=f'esl{n}',emp_shift_code=code,action=action,before_data=payload(before,'before_data'),after_data=payload(snapshot if after is not None else None,'after_data'),change_reason=reason,changed_by=actor.employee_code))
 
 def schedule_intervals(data):
     if data['shift_type'] not in {'WORK','OFF','HOLIDAY'} or not data['planned_start_at']: return []
