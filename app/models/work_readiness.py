@@ -13,7 +13,6 @@ class WorkReadiness(Base):
     __table_args__ = (Index("ix_at_work_readiness_employee_date_id", "employee_code", "work_date", "readiness_code"),)
 
     emp_shift_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
-    emp_shift_log_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
     day_item_code = synonym("emp_shift_code")
     schedule_session_id = synonym("emp_shift_code")
     readiness_code: Mapped[str] = mapped_column(String(80), primary_key=True, nullable=False)

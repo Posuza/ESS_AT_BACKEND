@@ -40,6 +40,10 @@ class AttendanceSchemaTests(unittest.TestCase):
                     self.assertNotIn(fk.target_fullname.rsplit('.', 1)[0], LOG_TABLES)
             self.assertEqual(len(metadata.tables['at_location_assignment'].foreign_keys), 1)
 
+    def test_readiness_has_no_history_reference(self):
+        for dialect in ('sqlite', 'mysql'):
+            self.assertNotIn('emp_shift_log_code', attendance_metadata(dialect).tables['at_work_readiness'].c)
+
     def test_mysql_ddl_compiles(self):
         metadata = attendance_metadata("mysql")
         self.assertEqual(set(metadata.tables), ATTENDANCE_TABLES)

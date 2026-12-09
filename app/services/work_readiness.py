@@ -99,7 +99,6 @@ def readiness_status(db: Session, employee_code: str, *, now: datetime | None = 
         "schedule_session_id": session_id,
         "day_code": plan.snapshot.get("day_code") if plan and plan.snapshot else None,
         "emp_shift_code": session_id,
-        "emp_shift_log_code": row.emp_shift_log_code if row else (plan.snapshot.get("emp_shift_log_code") if plan and plan.snapshot else None),
         "day_item_code": session_id,
         "day_item_version": plan.snapshot.get("session_version") if plan and plan.snapshot else None,
         "status": status,
@@ -164,7 +163,6 @@ def set_readiness(
         work_date=work_date,
         status=status,
         emp_shift_code=session_id,
-        emp_shift_log_code=None,  # compatibility field; live readiness has no history dependency
         remark=cleaned if status == "NOT_READY" else None,
         created_at=current,
         created_by=employee_code,
