@@ -14,7 +14,9 @@ from app.core.code_sequences import next_number, writer_lock
 from app.models.employees import Employees
 from app.models.roles import Role
 
-router = APIRouter(prefix="/hr/user-location-assignments", tags=["user location assignments"])
+from app.api.dependencies.authorization.workspace_location import location_management_mode
+
+router = APIRouter(prefix="/hr/user-location-assignments", tags=["user location assignments"], dependencies=[Depends(location_management_mode)])
 def table(db,name):
     cache=db.info.setdefault('location_tables',MetaData())
     return get_table(db,name)
@@ -51,15 +53,20 @@ def put(db,name,values,filters=None):
 # ESS_LOCATION_ORG_SCOPE_V3
 from app.api.dependencies.authorization.management_scope import resolve_management_scope, visible_management_employee_codes
 
-def allowed_team(db, actor):
+def allowed_team(db, actor, *, mode=None):
     if not actor or not actor.is_active:
         raise HTTPException(403, 'Management permission required')
-    scope=resolve_management_scope(db, actor, team_only=False)
+    mode = mode or db.info.get("location_management_mode")
+    if mode == "hr":
+        from app.api.dependencies.simple_authorize import can_manage_hr
+        if not can_manage_hr(db, actor): raise HTTPException(403, "HR management required")
+        return None
+    scope=resolve_management_scope(db, actor, team_only=(mode == "team"))
     if scope is None:
         raise HTTPException(403, 'Management permission required')
     if scope.kind=='ALL': return None
     # Preserve historical memberships while sharing the same team boundary.
-    return set(visible_management_employee_codes(db, actor, include_inactive=True))
+    return set(visible_management_employee_codes(db, actor, team_only=(mode == "team"), include_inactive=True))
 
 def require_hr(db,actor):
     allowed_team(db,actor)
@@ -85,8 +92,8 @@ def assignment_members_for_scope(db,code):
             raise HTTPException(403,'Invalid assignment membership snapshot')
     return members
 
-def group_visible(db,actor,code):
-    allowed=allowed_team(db,actor)
+def group_visible(db,actor,code,*,mode=None):
+    allowed=allowed_team(db,actor,mode=mode)
     if allowed is None: return True
     members=group_members_for_scope(db,code)
     return bool(members) and members<=allowed
@@ -94,8 +101,8 @@ def group_visible(db,actor,code):
 def group_readable(db,actor,code):
     return group_visible(db,actor,code)
 
-def check_group(db,actor,code):
-    if not group_visible(db,actor,code): raise HTTPException(403,'Group outside your organizational scope')
+def check_group(db,actor,code,*,mode=None):
+    if not group_visible(db,actor,code,mode=mode): raise HTTPException(403,'Group outside your organizational scope')
 
 def assignment_visible(db,actor,a):
     allowed=allowed_team(db,actor)
