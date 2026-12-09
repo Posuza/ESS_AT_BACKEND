@@ -267,7 +267,7 @@ def get_latest_attendance_record(
 )
 @authen.employee(parameter="current_employee")
 def get_checkout_history(
-    time_record_id: str = Path(..., pattern=r"^tr[0-9]{6,}$"),
+    time_record_id: str = Path(..., pattern=r"^tr[0-9]+$"),
     db: Session = Depends(get_db),
     current_employee: Employees = None,
 ) -> list[TimeCheckoutResponse]:
@@ -415,7 +415,7 @@ def get_time_record_list_items(
 )
 @authen.employee(parameter="current_employee")
 def get_time_record_by_id(
-    time_record_id: str = Path(..., pattern=r"^tr[0-9]{6,}$"),
+    time_record_id: str = Path(..., pattern=r"^tr[0-9]+$"),
     db: Session = Depends(get_db),
     current_employee: Employees = None,
 ) -> TimeRecordResponse:
@@ -475,7 +475,7 @@ def get_time_records(
 @dedicated_history
 def update_time_record(
     payload: TimeRecordCheckOut,
-    time_record_id: str = Path(..., pattern=r"^tr[0-9]{6,}$"),
+    time_record_id: str = Path(..., pattern=r"^tr[0-9]+$"),
     db: Session = Depends(get_db),
     current_employee: Employees = None,
 ) -> TimeRecordResponse:
