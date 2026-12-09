@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from app.core.table_registry import get_table
 from app.core.at_auditlog import dedicated_history
-from sqlalchemy import select, insert, update, delete, Table, MetaData, Date, DateTime, JSON, func
+from sqlalchemy import Integer, select, insert, update, delete, Table, MetaData, Date, DateTime, JSON, func
 from sqlalchemy.orm import Session
 from app.api.dependencies import authen
 from app.core import get_db
@@ -149,7 +149,9 @@ def reason(s):
     if not s.strip(): raise HTTPException(422,"Reason required")
     return s.strip()
 def audit(db,actor,code,action,before,after,why):
-    put(db,'at_location_assignment_log',dict(log_code=allocate(db,'LL'),entity_code=code,action=action,before_data=json.dumps(before,ensure_ascii=False,default=str) if before is not None else None,after_data=json.dumps(after,ensure_ascii=False,default=str) if after is not None else None,reason=reason(why),changed_by=actor.employee_code))
+    h=table(db,'at_location_assignment_log')
+    key={} if isinstance(h.c.log_code.type,Integer) else {'log_code':allocate(db,'LL')}
+    put(db,'at_location_assignment_log',dict(**key,entity_code=code,action=action,before_data=json.dumps(before,ensure_ascii=False,default=str) if before is not None else None,after_data=json.dumps(after,ensure_ascii=False,default=str) if after is not None else None,reason=reason(why),changed_by=actor.employee_code))
 class Group(BaseModel):
     name:str=Field(min_length=1,max_length=150)
     employee_codes:list[str]=Field(min_length=1,max_length=1000)
