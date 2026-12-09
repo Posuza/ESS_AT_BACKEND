@@ -5,8 +5,8 @@ from sqlalchemy import select
 from app.core.table_registry import get_table
 
 ENTITIES = {
-    "shift_template": ("at_shift_template", "shift_template_code", "sht"),
-    "schedule_template": ("at_schedule_template", "schedule_template_code", "scht"),
+    "shift_template": ("at_shift_template", "shift_template_code", "(?:st|sht)"),
+    "schedule_template": ("at_schedule_template", "schedule_template_code", "(?:sct|scht)"),
 }
 
 def resolve_code(db, entity, value):
