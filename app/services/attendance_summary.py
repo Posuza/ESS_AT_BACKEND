@@ -13,7 +13,7 @@ from app.models.site_location import SiteLocation
 from app.models.time_record import TimeRecord
 from app.schemas.work_readiness_list import ReadinessListQuery
 from app.services.attendance_report_status import attendance_flags
-from app.api.dependencies.authorization.management_scope import resolve_management_scope, visible_management_employee_codes
+from app.api.dependencies.authorization.management_scope import resolve_workspace_scope, visible_workspace_employee_codes
 from app.services.work_readiness_list import employee_readiness_query, filter_employee_organization
 
 
@@ -41,12 +41,12 @@ class AttendanceSummaryQuery(ReadinessListQuery):
 def attendance_summary(db, actor, params, from_date: date, to_date: date, team_only=False):
     if from_date > to_date:
         raise HTTPException(422, "from_date must be on or before to_date")
-    scope = resolve_management_scope(db, actor, team_only=team_only)
+    scope = resolve_workspace_scope(db, actor, team_only=team_only)
     if scope is None:
         raise HTTPException(403, "No management employee scope")
     employees = employee_readiness_query().outerjoin(Position, Position.position_id == Employees.position_id).add_columns(Position.position_name)
     if scope.kind != "ALL":
-        employees = employees.where(Employees.employee_code.in_(visible_management_employee_codes(db, actor, team_only=team_only, include_peers=True)))
+        employees = employees.where(Employees.employee_code.in_(visible_workspace_employee_codes(db, actor, team_only=team_only, include_peers=True)))
     employees, options, effective = filter_employee_organization(db, employees, actor, params)
     allowed_codes = employees.order_by(None).with_only_columns(Employees.employee_code)
     checkin_site, checkout_site = aliased(SiteLocation), aliased(SiteLocation)
