@@ -23,7 +23,7 @@ from app.models.fields import Field
 from app.models.route import Route
 from app.models.site_location import SiteLocation
 from app.services.attendance_schedule import resolve_attendance_plan
-from app.api.dependencies.authorization.management_scope import resolve_management_scope, visible_management_employee_codes
+from app.api.dependencies.authorization.management_scope import resolve_workspace_scope, visible_workspace_employee_codes
 from app.models.roles import Role
 
 router = APIRouter(prefix="/management", tags=["management"])
@@ -56,9 +56,9 @@ def get_management_overview(request: Request, work_date: date | None = Query(def
     today = datetime.now(ZoneInfo("Asia/Bangkok")).date()
     selected_date = work_date or today
     # actor_identity = _identity(actor)
-    if team_only and resolve_management_scope(db, actor, team_only=True) is None:
+    if team_only and resolve_workspace_scope(db, actor, team_only=True) is None:
         raise HTTPException(status_code=403, detail="No position-based team management scope")
-    visible_codes = visible_management_employee_codes(db, actor, team_only=team_only, include_peers=True)
+    visible_codes = visible_workspace_employee_codes(db, actor, team_only=team_only, include_peers=True)
 
     employee_rows = db.execute(
         select(
@@ -126,11 +126,11 @@ def get_management_overview(request: Request, work_date: date | None = Query(def
     #         select(PolicyRecord.policy_code, PolicyRecord.policy_name, PolicyRecord.policy_category, PolicyRecord.status)
     #         .where(PolicyRecord.status == "ACTIVE").order_by(PolicyRecord.policy_code)
     #     ).mappings()]
-    # if resolve_management_scope(db, actor) is None and not can_read_policies:
+    # if resolve_workspace_scope(db, actor) is None and not can_read_policies:
     #     raise HTTPException(status_code=403, detail="No active management read grant")
     can_read_policies = False
     visible_policies = []
-    if resolve_management_scope(db, actor, team_only=team_only) is None:
+    if resolve_workspace_scope(db, actor, team_only=team_only) is None:
         raise HTTPException(status_code=403, detail="No management employee scope")
     return {
         "actor": actor_code, "work_date": selected_date.isoformat(), "capabilities": {"employee_read": bool(employees), "policy_read": can_read_policies},
