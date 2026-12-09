@@ -1,6 +1,5 @@
 # backend/app/services/__init__.py
 
-from .app_setting import AppSettingService
 from .audit_logs import AuditLogService
 from .departments import DepartmentService
 from .divisions import DivisionsService
@@ -14,7 +13,6 @@ from .site_location import SiteLocationService
 from .time_record import TimeRecordService
 
 __all__ = [
-    "AppSettingService",
     "AuditLogService",
     "DepartmentService",
     "DivisionsService",
