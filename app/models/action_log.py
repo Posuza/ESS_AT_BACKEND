@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from sqlalchemy import BigInteger, String, Text, text
+from datetime import datetime
+
+from sqlalchemy import BigInteger, DateTime, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.orm import Base
@@ -23,5 +25,5 @@ class ActionLogRecord(Base):
     target_employee_code: Mapped[str | None] = mapped_column(String(64))
     decision: Mapped[str] = mapped_column(String(32), nullable=False)
     details_json: Mapped[str] = mapped_column(Text, nullable=False)
-    occurred_at: Mapped[str] = mapped_column(String(40), nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+    occurred_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=text("CURRENT_TIMESTAMP"))
     idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False, unique=True)

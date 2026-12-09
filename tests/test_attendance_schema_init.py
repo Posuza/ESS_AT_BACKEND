@@ -15,6 +15,13 @@ class AttendanceSchemaTests(unittest.TestCase):
         finally:
             engine.dispose()
 
+    def test_mysql_timestamp_default_type(self):
+        from sqlalchemy import DateTime
+        metadata = attendance_metadata("mysql")
+        column = metadata.tables["at_action_logs"].c.occurred_at
+        self.assertIsInstance(column.type, DateTime)
+        self.assertIn("occurred_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP", str(CreateTable(column.table).compile(dialect=mysql.dialect())))
+
     def test_mysql_ddl_compiles(self):
         metadata = attendance_metadata("mysql")
         self.assertEqual(set(metadata.tables), ATTENDANCE_TABLES)
