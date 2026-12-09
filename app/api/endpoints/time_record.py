@@ -1,7 +1,7 @@
 # app/api/endpoints/time_record.py
 
 from __future__ import annotations
-from app.api.dependencies import authen
+from app.api.dependencies import authen, simple_authorize
 from app.core.at_auditlog import audit_event, dedicated_history
 from app.core.registries.service import at_audit_message as audit_messages
 
@@ -53,7 +53,9 @@ def _require_attendance_action(
     work_date: date,
     resource_id: str,
 ) -> ActionDecision:
-    decision = decide_attendance_action(db, employee, action_code, work_date)
+    # Legacy dynamic authorization (preserved for redesign):
+    # decision = decide_attendance_action(db, employee, action_code, work_date)
+    decision = simple_authorize.attendance_action(employee, action_code)
     record_attendance_action(db, decision, employee.employee_code, work_date, resource_id)
     if decision.result != "ALLOW":
         db.commit()
@@ -119,7 +121,9 @@ def get_attendance_eligibility(
         db, employee_code, work_date, plan.schedule_session_id if plan else None,
     )
     for kind in ("checkin", "checkout"):
-        decision = decide_attendance_action(db, current_employee, f"attendance.{kind}", work_date)
+        # Legacy dynamic authorization (preserved for redesign):
+        # decision = decide_attendance_action(db, current_employee, f"attendance.{kind}", work_date)
+        decision = simple_authorize.attendance_action(current_employee, f"attendance.{kind}")
         if decision.result != "ALLOW":
             reasons[kind] = "ต้องได้รับอนุมัติก่อน" if decision.result == "REQUIRE_APPROVAL" else "ไม่ได้รับอนุญาตตามนโยบายการลงเวลา"
             continue
