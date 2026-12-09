@@ -56,9 +56,8 @@ def _require_attendance_action(
     # Legacy dynamic authorization (preserved for redesign):
     # decision = decide_attendance_action(db, employee, action_code, work_date)
     decision = simple_authorize.attendance_action(employee, action_code)
-    record_attendance_action(db, decision, employee.employee_code, work_date, resource_id)
+    # Legacy action-log write: record_attendance_action(db, decision, employee.employee_code, work_date, resource_id)
     if decision.result != "ALLOW":
-        db.commit()
         raise HTTPException(
             status_code=409 if decision.result == "REQUIRE_APPROVAL" else 403,
             detail=decision.reason,
@@ -75,12 +74,13 @@ def _record_failed_attendance_action(
     error: HTTPException,
 ) -> None:
     db.rollback()
-    failed = ActionDecision(
-        "DENY", str(error.detail), decision.action_code,
-        decision.assignment_id, decision.policy_id, decision.authority_id,
-    )
-    record_attendance_action(db, failed, employee.employee_code, work_date, resource_id)
-    db.commit()
+    # failed = ActionDecision(
+    #     "DENY", str(error.detail), decision.action_code,
+    #     decision.assignment_id, decision.policy_id, decision.authority_id,
+    # )
+    # record_attendance_action(db, failed, employee.employee_code, work_date, resource_id)
+    # db.commit()
+    # Request audit middleware records failures; do not write at_action_logs.
 
 
 def _is_open_time_record_not_found(error: HTTPException) -> bool:
