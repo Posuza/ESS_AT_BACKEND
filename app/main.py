@@ -54,6 +54,13 @@ async def lifespan(app: FastAPI):
 
     # Base.metadata.create_all(bind=engine)
 
+    if settings.AUTO_CREATE_ATTENDANCE_TABLES:
+        if settings.APP_ENV.lower() != 'development':
+            raise RuntimeError('Automatic attendance initialization is development-only')
+        from app.core.database import engine
+        from app.core.schema_init import initialize_attendance_tables
+        initialize_attendance_tables(engine)
+
     yield
 
 

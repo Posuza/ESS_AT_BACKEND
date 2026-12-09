@@ -45,6 +45,7 @@ class TimeRecord(Base):
     checkout_location_assignment_code: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     __table_args__ = (
+        Index("uq_time_record_session", "emp_shift_code", unique=True),
         Index(
             "ix_time_record_employee_open_lookup",
             "employee_code",

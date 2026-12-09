@@ -16,6 +16,7 @@ class SiteLocation(Base):
     __tablename__ = "at_site_location"
 
     __table_args__ = (
+        Index("ux_site_location_code", "location_code", unique=True),
         Index(
             "ix_site_location_lookup",
             "is_active",

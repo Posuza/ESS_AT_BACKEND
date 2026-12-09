@@ -37,6 +37,7 @@ class Settings(BaseSettings):
 
     DB_DRIVER: str = "sqlite"
     DB_ENGINE: str | None = None
+    AUTO_CREATE_ATTENDANCE_TABLES: bool = False
 
     DB_HOST: str = "127.0.0.1"
     DB_PORT: int = 3306

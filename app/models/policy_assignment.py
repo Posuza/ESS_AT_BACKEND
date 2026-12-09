@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from sqlalchemy import BigInteger, Date, Integer, String, Text
+from sqlalchemy import BigInteger, Date, Integer, String, Text, DateTime, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.orm import Base
@@ -23,3 +23,6 @@ class PolicyAssignmentRecord(Base):
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     assigned_by: Mapped[str] = mapped_column(String(64), nullable=False)
     approved_by: Mapped[str | None] = mapped_column(String(64))
+
+    created_at = mapped_column(DateTime, nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+    updated_at = mapped_column(DateTime, nullable=False, server_default=text("CURRENT_TIMESTAMP"))
