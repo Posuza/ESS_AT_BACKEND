@@ -20,10 +20,24 @@ from app.models.divisions import Divisions
 from app.models.route import Route
 
 ScopeKind = Literal["ALL", "FIELD", "DEPARTMENT", "DIVISION", "ROUTE"]
-HR_ADMIN_ROLES = {"hr", "admin", "super admin"}
+HR_ADMIN_ROLES = {"admin", "super admin"}
+HR_DEPARTMENT_ID = 12
+HR_DIVISION_ID = 21
 # Confirmed company position identities; preserve only previously approved positions.
 TEAM_MANAGEMENT_POSITIONS = {1: "ผู้อำนวยการ", 2: "ผู้จัดการเขต", 3: "หัวหน้างานสายตรวจและประสานงาน", 5: "รองผู้อำนวยการ", 6: "รองผู้จัดการเขต", 7: "ผู้จัดการทั่วไป"}
 TEAM_MANAGEMENT_POSITION_IDS = frozenset(TEAM_MANAGEMENT_POSITIONS)
+
+
+def is_hr_member(db: Session, actor: Employees) -> bool:
+    if not actor.is_active or actor.department_id != HR_DEPARTMENT_ID or actor.division_id != HR_DIVISION_ID:
+        return False
+    department = db.get(Department, HR_DEPARTMENT_ID)
+    division = db.get(Divisions, HR_DIVISION_ID)
+    return bool(department and division and department.is_active and division.is_active
+                and department.department_name.strip() == "ฝ่ายบริหารงานทั่วไป"
+                and division.division_name.strip() == "ส่วนบริหารงานบุคคล"
+                and division.department_id == department.department_id
+                and actor.field_id == department.field_id == division.field_id)
 
 
 def can_view_hr_workspace(db: Session, actor: Employees) -> bool:
@@ -33,6 +47,8 @@ def can_view_hr_workspace(db: Session, actor: Employees) -> bool:
     role = db.get(Role, actor.role_id)
     if role and role.role_name.strip().lower() in HR_ADMIN_ROLES:
         return True
+    if is_hr_member(db, actor):
+        return True
     scope = resolve_management_scope(db, actor, team_only=True)
     if scope is None:
         return False
@@ -40,8 +56,7 @@ def can_view_hr_workspace(db: Session, actor: Employees) -> bool:
         return True
     hr_divisions = list(db.execute(
         select(Employees.field_id, Employees.department_id, Employees.division_id, Employees.routes_id)
-        .join(Role, Role.role_id == Employees.role_id)
-        .where(Role.role_name == "HR", Employees.is_active.is_(True), Employees.division_id.is_not(None))
+        .where(Employees.department_id == HR_DEPARTMENT_ID, Employees.division_id == HR_DIVISION_ID, Employees.is_active.is_(True))
         .distinct()
     ))
     return any(
