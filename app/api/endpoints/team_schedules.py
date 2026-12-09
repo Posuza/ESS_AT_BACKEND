@@ -84,7 +84,7 @@ def team_template_create(payload: ShiftTemplateCreate, db: Session = Depends(get
     for key in ("checkin_group_code", "checkout_group_code"):
         group = getattr(payload, key, None)
         if group:
-            check_group(db, actor, group)
+            check_group(db, actor, group, mode="team")
     return ShiftTemplateService.create_shift(db, payload.model_copy(update={"created_by": actor.employee_code}))
 
 
@@ -98,7 +98,7 @@ def team_template_update(shift_id: str, payload: ShiftTemplateUpdate, db: Sessio
     for key in ("checkin_group_code", "checkout_group_code"):
         group = getattr(payload, key, None)
         if group:
-            check_group(db, actor, group)
+            check_group(db, actor, group, mode="team")
     return ShiftTemplateService.update_shift(db, row.shift_template_code, payload.model_copy(update={"updated_by": actor.employee_code}))
 
 
