@@ -5,10 +5,10 @@ from datetime import date, datetime, time
 from sqlalchemy import Boolean, JSON, FetchedValue, UniqueConstraint, CheckConstraint, Computed, Date, DateTime, Integer, String, Time, text
 from sqlalchemy.orm import Mapped, mapped_column, synonym
 
-from app.core.orm import Base
+from app.core.orm import Base, LegacyBase
 
 
-class AttendanceSchedule(Base):
+class AttendanceSchedule(LegacyBase):
     __tablename__ = "at_schedule"
     __table_args__ = {"implicit_returning": False}
 
@@ -44,7 +44,7 @@ class AttendanceSchedule(Base):
     checkout_location_type: Mapped[str | None] = mapped_column(String(12))
     checkout_location_id: Mapped[int | None] = mapped_column(Integer)
 
-class AttendanceScheduleItem(Base):
+class AttendanceScheduleItem(LegacyBase):
     __tablename__ = "at_schedule_item"
 
     schedule_item_code: Mapped[str] = mapped_column(String(80), primary_key=True, nullable=False)

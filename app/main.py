@@ -24,7 +24,6 @@ from app.models import (  # noqa: F401
     Role,
     Route,
     Sector,
-    Shift,
     SiteLocation,
     TimeRecord,
     Zone,
