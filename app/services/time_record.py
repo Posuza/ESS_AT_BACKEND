@@ -38,7 +38,6 @@ from app.core.error_messages import (
 from app.models.employees import Employees
 
 from app.models.site_location import SiteLocation
-from app.models.shift import Shift
 from app.models.time_record import TimeRecord
 from app.schemas.time_record import (
     TimeRecordCheckIn,
@@ -73,29 +72,7 @@ class TimeRecordService:
             if resolve_punch_time(TimeRecordService._parse_check_time(value, work_date), work_date, opened, closed, TimeRecordService._is_datetime_value(value)) is None:
                 raise HTTPException(400, detail=f"{kind} is outside assigned session window")
             return
-        shift = db.get(Shift, shift_id) if shift_id is not None else None
-        if (
-            shift is None
-            or TimeRecordService._is_deleted_or_inactive(shift)
-            or shift.effective_from > work_date
-            or (shift.effective_to is not None and shift.effective_to < work_date)
-        ):
-            raise HTTPException(status_code=403, detail="No active assigned shift for work date")
-        window = build_shift_recording_window(shift, work_date)
-        opened, closed = (
-            (window.checkin_open, window.checkin_close)
-            if kind == "checkin"
-            else (window.checkout_open, window.checkout_close)
-        )
-        if not opened <= now_local() <= closed:
-            raise HTTPException(403, detail=f"{kind} is outside the current assigned shift window")
-        parsed = TimeRecordService._parse_check_time(value, work_date)
-        matched = resolve_punch_time(
-            parsed, work_date, opened, closed,
-            TimeRecordService._is_datetime_value(value),
-        )
-        if matched is None:
-            raise HTTPException(status_code=400, detail=f"{kind} is outside assigned shift window")
+        raise HTTPException(status_code=403, detail="No active assigned employee shift for work date")
 
     @staticmethod
     def _attendance_shift_id(plan: AttendancePlan | None) -> int:

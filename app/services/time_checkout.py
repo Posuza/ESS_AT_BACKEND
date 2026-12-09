@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 
 from app.core.error_messages import INVALID_TIME_RECORD_UPDATE_DETAIL
 from app.models.time_checkout import TimeCheckout
-from app.models.shift import Shift
 from app.models.time_record import TimeRecord
 from app.schemas.time_record import TimeRecordCheckOut
 from app.services.attendance_schedule import resolve_attendance_plan

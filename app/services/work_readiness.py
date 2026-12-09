@@ -8,7 +8,6 @@ from fastapi import HTTPException
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
-from app.models.shift import Shift
 from app.models.time_record import TimeRecord
 from app.models.work_readiness import WorkReadiness
 from app.services.attendance_schedule import AttendancePlan, resolve_attendance_plan

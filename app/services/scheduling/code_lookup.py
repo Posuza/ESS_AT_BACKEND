@@ -5,13 +5,13 @@ from sqlalchemy import select
 from app.core.table_registry import get_table
 
 ENTITIES = {
-    "shift": ("at_shift", "shift_code", "sh"),
     "shift_template": ("at_shift_template", "shift_template_code", "sht"),
-    "schedule": ("at_schedule", "schedule_code", "sch"),
     "schedule_template": ("at_schedule_template", "schedule_template_code", "scht"),
 }
 
 def resolve_code(db, entity, value):
+    if entity not in ENTITIES:
+        raise HTTPException(422, 'Retired scheduling entity; use current template or employee shift codes')
     table, column, prefix = ENTITIES[entity]
     if not isinstance(value, str) or not re.fullmatch(prefix + r"[0-9]{6,}", value):
         raise HTTPException(422, "Invalid scheduling code")

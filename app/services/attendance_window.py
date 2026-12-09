@@ -49,7 +49,6 @@ def resolve_punch_time(
 
 def build_plan_window(db, plan):
     from fastapi import HTTPException
-    from app.models.shift import Shift
     if plan is None or plan.day_type != 'WORK' or plan.shift_id is None:
         raise HTTPException(403, 'No scheduled working session')
     if plan.schedule_session_id is not None:
@@ -71,10 +70,7 @@ def build_plan_window(db, plan):
             raise HTTPException(409,'Published session has invalid attendance rules')
         a,b,c,d=values
         return AttendanceWindow(start,end,start-timedelta(minutes=a),start+timedelta(minutes=b),end-timedelta(minutes=c),end+timedelta(minutes=d))
-    shift=db.get(Shift,plan.shift_id)
-    if not shift or not shift.is_active or shift.mark_flag or shift.effective_from>plan.work_date or (shift.effective_to and shift.effective_to<plan.work_date):
-        raise HTTPException(403,'No active assigned shift for work date')
-    return build_attendance_window(shift,plan.work_date)
+    raise HTTPException(403, 'No active employee shift for work date')
 
 # ESS_ATTENDANCE_RECORDING_V5
 
