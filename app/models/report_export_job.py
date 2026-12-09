@@ -43,23 +43,23 @@ class ReportExportJob(Base):
                 'expired'
             )
             """,
-            name="ck_report_export_job_status",
+            name="ck_at_report_export_job_status",
         ),
         CheckConstraint(
             "progress_current >= 0",
-            name="ck_report_export_job_progress_current",
+            name="ck_at_report_export_job_progress_current",
         ),
         CheckConstraint(
             "progress_total >= 0",
-            name="ck_report_export_job_progress_total",
+            name="ck_at_report_export_job_progress_total",
         ),
         CheckConstraint(
             "progress_total = 0 OR progress_current <= progress_total",
-            name="ck_report_export_job_progress_range",
+            name="ck_at_report_export_job_progress_range",
         ),
         CheckConstraint(
             "file_size_bytes IS NULL OR file_size_bytes >= 0",
-            name="ck_report_export_job_file_size",
+            name="ck_at_report_export_job_file_size",
         ),
         # Worker ใช้ Index นี้เพื่อหา Job ของแต่ละคิวตามลำดับเวลา
         Index(

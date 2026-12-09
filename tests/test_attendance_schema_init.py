@@ -22,6 +22,13 @@ class AttendanceSchemaTests(unittest.TestCase):
         self.assertIsInstance(column.type, DateTime)
         self.assertIn("occurred_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP", str(CreateTable(column.table).compile(dialect=mysql.dialect())))
 
+    def test_report_constraint_names_are_namespaced(self):
+        from sqlalchemy import CheckConstraint
+        table = attendance_metadata("mysql").tables["at_report_export_job"]
+        checks = [c for c in table.constraints if isinstance(c, CheckConstraint)]
+        self.assertEqual(len(checks), 5)
+        self.assertTrue(all(c.name.startswith("ck_at_report_export_job_") for c in checks))
+
     def test_mysql_ddl_compiles(self):
         metadata = attendance_metadata("mysql")
         self.assertEqual(set(metadata.tables), ATTENDANCE_TABLES)
