@@ -48,7 +48,7 @@ def team_workspace(db:Session=Depends(get_db),actor: Employees = None):
 def team_shift_templates(limit: int = Query(100, ge=1, le=100), skip: int = Query(0, ge=0), management: bool = Query(False), is_active: bool | None = Query(None), db: Session = Depends(get_db), actor: Employees = None):
     stmt = select(ShiftTemplate).where(ShiftTemplate.mark_flag.is_(False))
     if management:
-        owners=template_owner_codes(db,actor)
+        owners=template_owner_codes(db,actor,mode="team")
         if owners is not None: stmt = stmt.where(or_(ShiftTemplate.is_active.is_(True), ShiftTemplate.created_by.in_(owners)))
     else:
         stmt = stmt.where(ShiftTemplate.is_active.is_(True))
@@ -60,8 +60,8 @@ def team_shift_templates(limit: int = Query(100, ge=1, le=100), skip: int = Quer
 def _team_template(db, actor, shift_id, *, write=False):
     code = resolve_code(db, "shift_template", shift_id)
     row = ShiftTemplateService.get_shift_by_id(db, code)
-    if write: require_template_owner(db,actor,row.created_by)
-    elif not row.is_active and not can_manage_template(db,actor,row.created_by):
+    if write: require_template_owner(db,actor,row.created_by,mode="team")
+    elif not row.is_active and not can_manage_template(db,actor,row.created_by,mode="team"):
         raise HTTPException(404, "Shift template not found")
     return row
 
