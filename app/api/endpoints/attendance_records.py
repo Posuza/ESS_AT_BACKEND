@@ -44,12 +44,7 @@ def _format_time(value: object | None) -> str | None:
 def _can_read_employee(db: Session, actor: Employees, employee: Employees) -> bool:
     if actor.employee_code == employee.employee_code:
         return True
-    if can_manage_workspace_employee(db, actor, employee):
-        return True
-    role = db.get(Role, actor.role_id)
-    if role and role.role_name.strip().lower() in {"hr", "admin", "super admin"}:
-        return True
-    return False  # Legacy dynamic employee.read grants are disconnected.
+    return can_manage_workspace_employee(db, actor, employee)
 
 
 @router.get("/sessions")
