@@ -31,7 +31,7 @@ __all__.append("attendance_action")
 def can_update_hr_employee(db, actor, target):
     """Static HR write gate; never expand the existing employee scope."""
     from app.models.roles import Role
-    from .authorization.management_scope import visible_management_employee_codes
+    from .authorization.management_scope import hr_visible_employee_codes
 
     if actor is None or target is None or not actor.is_active or not target.is_active:
         return False
@@ -42,9 +42,25 @@ def can_update_hr_employee(db, actor, target):
     name = role.role_name.strip().lower()
     if target.role_id == 90 or target_role.role_name.strip().lower() in {"admin", "super admin", "hr"}:
         return False
+    if not can_manage_hr(db, actor):
+        return False
     if name in {"admin", "super admin"}:
         return True
-    return name == "hr" and target.employee_code in visible_management_employee_codes(db, actor, team_only=True)
+    return target.employee_code in hr_visible_employee_codes(db, actor)
 
 
 __all__.append("can_update_hr_employee")
+
+
+def can_manage_hr(db, actor):
+    """HR management requires an explicit HR/admin role and existing HR scope."""
+    from app.models.roles import Role
+    from .authorization.management_scope import can_view_hr_workspace
+    if actor is None or not actor.is_active:
+        return False
+    role = db.get(Role, actor.role_id)
+    return bool(role and role.role_name.strip().lower() in {"hr", "admin", "super admin"}
+                and can_view_hr_workspace(db, actor))
+
+
+__all__.append("can_manage_hr")
