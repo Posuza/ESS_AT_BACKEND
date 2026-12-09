@@ -77,6 +77,8 @@ class EmployeeInfo(BaseModel):
     position_id: Optional[int] = None
     can_manage: bool = False
     can_manage_team: bool = False
+    can_manage_hr: bool = False
+    can_view_hr: bool = False  # Compatibility alias for older frontend builds.
 
 
 class LoginResponse(BaseModel):
