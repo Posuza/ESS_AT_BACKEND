@@ -98,7 +98,7 @@ def install_code_allocation(factory):
             if table=="at_site_location":
                 if instance.location_code is not None:
                     raise HTTPException(422,"Site code is allocated by the server")
-                instance.location_code=f"SL{next_number(session,'SL'):03d}"
+                instance.location_code=f"SL{next_number(session,'SL')}"
                 continue
             if table not in ENTITY_CODES:
                 continue
@@ -106,4 +106,4 @@ def install_code_allocation(factory):
             if getattr(instance,column,None) is not None:
                 raise HTTPException(422,"Entity codes are allocated by the server")
             n=next_number(session,prefix)
-            setattr(instance,column,f"{prefix}{n:06d}")
+            setattr(instance,column,f"{prefix}{n}")
