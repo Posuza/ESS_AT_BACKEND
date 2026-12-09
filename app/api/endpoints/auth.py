@@ -1,4 +1,4 @@
-from app.api.dependencies import authen, authorize
+from app.api.dependencies import authen, authorize, simple_authorize
 from app.core.at_auditlog import _extract_request_context, at_auditlog as audit
 from app.core.db.engine import get_db
 from app.core.security.security import create_access_token
@@ -28,7 +28,7 @@ def get_management_capability(
     db: Session = Depends(get_db),
     actor: Employee = None,
 ) -> dict[str, bool]:
-    return {"can_manage": resolve_management_scope(db, actor) is not None, "can_manage_team": resolve_management_scope(db, actor, team_only=True) is not None, "can_view_hr": can_view_hr_workspace(db, actor)}
+    return {"can_manage": resolve_management_scope(db, actor) is not None, "can_manage_team": resolve_management_scope(db, actor, team_only=True) is not None, "can_manage_hr": simple_authorize.can_manage_hr(db, actor), "can_view_hr": simple_authorize.can_manage_hr(db, actor)}
 
 
 # Employee registration
@@ -171,7 +171,8 @@ async def employee_login(
             "position_id": employee_position_id,
             "can_manage": resolve_management_scope(db, employee) is not None,
             "can_manage_team": resolve_management_scope(db, employee, team_only=True) is not None,
-            "can_view_hr": can_view_hr_workspace(db, employee),
+            "can_manage_hr": simple_authorize.can_manage_hr(db, employee),
+            "can_view_hr": simple_authorize.can_manage_hr(db, employee),  # Legacy response alias
             "department_name": department_name,
 
             # เพิ่มสำหรับให้ Frontend รู้ว่า user มีเขต/สายตรวจหรือไม่
