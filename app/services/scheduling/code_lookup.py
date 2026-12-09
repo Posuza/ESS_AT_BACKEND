@@ -13,7 +13,7 @@ def resolve_code(db, entity, value):
     if entity not in ENTITIES:
         raise HTTPException(422, 'Retired scheduling entity; use current template or employee shift codes')
     table, column, prefix = ENTITIES[entity]
-    if not isinstance(value, str) or not re.fullmatch(prefix + r"[0-9]{6,}", value):
+    if not isinstance(value, str) or not re.fullmatch(prefix + r"[0-9]+", value):
         raise HTTPException(422, "Invalid scheduling code")
     t=get_table(db,table)
     result=db.execute(select(t.c[column]).where(t.c[column]==value)).scalar_one_or_none()
