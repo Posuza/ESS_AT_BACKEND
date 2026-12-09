@@ -4,13 +4,13 @@ from typing import Literal, Annotated
 from pydantic import BaseModel, Field, model_validator
 
 class ScheduleItemInput(BaseModel):
-    schedule_template_item_code: str | None = Field(default=None, pattern=r"^schti[0-9]{6,}$")
+    schedule_template_item_code: str | None = Field(default=None, pattern=r"^schti[0-9]+$")
     match_type: Literal["DATE", "WEEKDAY", "CYCLE_DAY"] = "WEEKDAY"
     specific_date: date | None = None
     cycle_week: int | None = Field(default=None, gt=0)
     weekday: int | None = Field(default=None, ge=1, le=7)
     day_type: Literal["WORK", "OFF", "HOLIDAY"]
-    shift_code: Annotated[str, Field(pattern=r"^sht[0-9]{6,}$")] | None = None
+    shift_code: Annotated[str, Field(pattern=r"^sht[0-9]+$")] | None = None
     work_mode: Literal["ONSITE", "WFH"] | None = None
     planned_start_time: time | None = None
     planned_end_time: time | None = None
