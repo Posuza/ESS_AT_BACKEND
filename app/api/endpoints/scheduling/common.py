@@ -8,6 +8,7 @@ from app.api.dependencies import (
     require_hr_or_admin,
     require_team_scope,
 )
+from app.api.dependencies.decorators.simple_authorization import require_hr_management
 from app.api.endpoints import team_schedules as team
 from app.models.fields import Field as FieldModel
 from app.models.departments import Department
@@ -32,19 +33,25 @@ def days(start, end):
 
 
 def access(db,actor,mode):
-    if not actor.is_active: raise HTTPException(403,'Inactive account')
-    if mode=='hr': require_hr_or_admin(db,actor)
-    else: require_team_scope(db,actor)
+    if actor is None or not actor.is_active: raise HTTPException(403,'Inactive account')
+    if mode=='hr':
+        # Legacy: require_hr_or_admin(db,actor)
+        require_hr_management(db,actor)
+    elif mode=='team':
+        require_team_scope(db,actor)
+    else:
+        raise HTTPException(403,'Unknown management mode')
 
 
 def write_access(db,actor,mode):
     access(db,actor,mode)
-    if mode=='hr':
-        check_registered_action(
-            db, actor, actor, code='attendance.schedule_manage',
-            resource='attendance', operation='schedule_manage',
-            organization_wide=True,
-        )
+    # Legacy dynamic authorization is retained for future redesign:
+    # if mode=='hr':
+    #     check_registered_action(
+    #         db, actor, actor, code='attendance.schedule_manage',
+    #         resource='attendance', operation='schedule_manage',
+    #         organization_wide=True,
+    #     )
 
 
 def check_target(db,actor,mode,p):
