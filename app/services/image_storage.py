@@ -124,7 +124,7 @@ class ImageStorageService:
     @staticmethod
     def _validate_time_record_id(time_record_id: str) -> str:
         import re
-        if not isinstance(time_record_id, str) or not re.fullmatch(r"tr[0-9]{6,}", time_record_id):
+        if not isinstance(time_record_id, str) or not re.fullmatch(r"tr[0-9]+", time_record_id):
             raise ImageStorageError("Invalid time record code")
         return time_record_id
 
@@ -437,7 +437,7 @@ class ImageStorageService:
         employee_code = cls._validate_employee_code(employee_code)
         time_record_id = cls._validate_time_record_id(time_record_id)
         import re
-        if not isinstance(checkout_record_id, str) or not re.fullmatch(r"tc[0-9]{6,}", checkout_record_id):
+        if not isinstance(checkout_record_id, str) or not re.fullmatch(r"tc[0-9]+", checkout_record_id):
             raise ImageStorageError("Invalid checkout code")
         image_bytes, extension = cls._decode_base64_image(image_base64)
         directory = (
