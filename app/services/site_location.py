@@ -42,6 +42,8 @@ def location_owner_codes(db, actor):
 
 def location_assigned(db, code):
     t = get_table(db, "at_location_assignment")
+    if 'employee_code' in t.c:
+        return bool(db.scalar(select(exists().where(t.c.location_code==code,t.c.is_active==1))))
     today = datetime.now(ZoneInfo("Asia/Bangkok")).date()
     return bool(db.scalar(select(exists().where(
         t.c.location_code == code, t.c.is_active == 1,

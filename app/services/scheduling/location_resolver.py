@@ -18,6 +18,14 @@ def resolve_location(db, *, employee_code, work_date, shift_type, location_type,
     if str(shift_type).upper() != 'WORK':
         return result('UNRESOLVED', reason='Unknown shift type')
     if kind == 'UNSPECIFIED':
+        from app.services.location_authorization import uses_direct_locations, active_unassigned, now_bangkok
+        from sqlalchemy import inspect
+        if uses_direct_locations(db):
+            if day == now_bangkok().date() and inspect(db.connection()).has_table('at_unassigned_location') and active_unassigned(db,employee_code):
+                return result('UNRESTRICTED')
+            from app.services.location_authorization import regular_sites
+            sites=regular_sites(db,employee_code)
+            return result('RESOLVED',[{'location_id': s['location_id'], 'location_name': s['location_name']} for s in sites]) if sites else result('UNRESOLVED',reason='No active location authorization')
         return result('UNRESTRICTED')
     if kind == 'SPECIFIED':
         t=get_table(db,'at_site_location')

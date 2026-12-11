@@ -656,8 +656,10 @@ class TimeRecordService:
         TimeRecordService._validate_attendance_shift_window(
             db, attendance_shift_id, payload.work_date, payload.checkin, "checkin", plan,
         )
-        checkin_location_type = plan.checkin_location_type if plan is not None else "SPECIFIED"
+        from app.services.location_authorization import punch_location_type, require_outside_permission
+        checkin_location_type = punch_location_type(db, payload.employee_code, plan.checkin_location_type if plan is not None else "SPECIFIED", payload.selected_location_id)
         if checkin_location_type == "UNSPECIFIED":
+            require_outside_permission(db, payload.employee_code)
             if not (payload.checkin_remark or plan.reason) or not (payload.images_checkin_1 or payload.images_checkin_2):
                 raise HTTPException(status_code=400, detail="Unregistered check-in requires a reason and photo")
             site_location = None
@@ -732,7 +734,7 @@ class TimeRecordService:
             group_code = None
         else:
             group_code = validate_group_location(db, payload.employee_code, payload.work_date, site_location)
-            if checkin_location_type in ('GROUP_ASSIGNMENT', 'MULTI_GROUP_ASSIGNMENT'):
+            if getattr(plan, 'checkin_location_type', None) in ('GROUP_ASSIGNMENT', 'MULTI_GROUP_ASSIGNMENT'):
                 from app.services.attendance_group_gate import validate_selected_shift_location
                 group_code = validate_selected_shift_location(db, plan, 'checkin', site_location)
         from app.services.attendance_group_gate import recorded_location_status
@@ -976,8 +978,13 @@ class TimeRecordService:
         TimeRecordService._validate_attendance_shift_window(
             db, attendance_shift_id, work_date, payload.checkout, "checkout",
         )
-        checkout_location_type = plan.checkout_location_type
+        from app.services.location_authorization import punch_location_type, require_outside_permission
+        checkout_location_type = punch_location_type(db, employee_code, plan.checkout_location_type, getattr(payload,'selected_location_id',None))
         if checkout_location_type == "UNSPECIFIED":
+            require_outside_permission(db, employee_code)
+            lat, lng = TimeRecordService._coerce_current_coordinates(payload.current_latitude, payload.current_longitude)
+            if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+                raise HTTPException(400, detail="Invalid GPS coordinates")
             if not (payload.checkout_remark or plan.reason) or not (
                 payload.images_checkout_1 or payload.images_checkout_2
             ):
@@ -993,6 +1000,9 @@ class TimeRecordService:
                 detail=CHECKOUT_LOCATION_NOT_FOUND_DETAIL,
                 location_id=plan.checkout_location_id,
             )
+        from app.services.attendance_group_gate import validate_group_location
+        if site_location is not None:
+            validate_group_location(db, employee_code, work_date, site_location)
         from app.services.attendance_persistence import attendance_type
         time_record = TimeRecord(
             employee_code=employee_code,

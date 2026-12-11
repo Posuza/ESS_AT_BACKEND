@@ -26,6 +26,9 @@ def _group_rows(db, employee_code, work_date):
     metadata=MetaData()
     a=get_table(db,'at_location_assignment')
     s=get_table(db,'at_site_location')
+    if 'employee_code' in a.c:
+        stmt = select(a.c.assignment_code, s.c.location_id, literal('NORMAL').label('status'), literal(None).label('group_code')).select_from(a.join(s,s.c.location_code==a.c.location_code)).where(a.c.employee_code==employee_code,a.c.is_active==1,s.c.is_active==1).order_by(a.c.assignment_code,s.c.location_id)
+        return list(db.execute(stmt))
     g=get_table(db,'at_user_group')
     member=select(literal(1)).where(g.c.group_code==a.c.group_code,g.c.employee_code==employee_code,g.c.is_active==1,g.c.is_deleted==0).exists()
     stmt=select(a.c.assignment_code,s.c.location_id,a.c.status,a.c.group_code,a.c.employee_snapshot).select_from(a.join(s,s.c.location_code==a.c.location_code)).where(a.c.is_active==1,a.c.is_deleted==0,a.c.start_date<=work_date,a.c.end_date>=work_date,member).order_by(a.c.assignment_code,s.c.location_id)
@@ -43,6 +46,8 @@ def _group_rows(db, employee_code, work_date):
     return result
 
 def group_name(db,employee_code,group_code):
+    from app.services.location_authorization import uses_direct_locations
+    if uses_direct_locations(db): return None
     g=get_table(db,'at_user_group')
     return db.scalar(select(g.c.group_name).where(g.c.group_code==group_code,g.c.employee_code==employee_code,g.c.is_active==1,g.c.is_deleted==0))
 
@@ -54,7 +59,11 @@ def resolve_group_assignment(rows,location_id):
     if not matches: raise HTTPException(403,'Location is not permitted by group assignment')
     return matches[0]
 def validate_group_location(db,employee_code,work_date,site):
-    return resolve_group_assignment(selected_group_rows(db,employee_code,work_date),getattr(site,'location_id',None))
+    rows = selected_group_rows(db,employee_code,work_date)
+    from app.services.location_authorization import uses_direct_locations
+    if uses_direct_locations(db) and not rows:
+        raise HTTPException(403,'No active employee location assignment')
+    return resolve_group_assignment(rows,getattr(site,'location_id',None))
 
 
 def permitted_group_sites(db, employee_code, work_date, selected_group=None):
@@ -105,9 +114,15 @@ def selected_shift_group(plan, kind):
 
 def selected_group_rows(db, employee_code, work_date, selected_group=None):
     rows=_group_rows(db,employee_code,work_date)
-    return [(row.assignment_code,row.location_id,row.status) for row in rows if selected_group is None or row.group_code==selected_group]
+    from app.services.location_authorization import uses_direct_locations
+    return [(row.assignment_code,row.location_id,row.status) for row in rows if uses_direct_locations(db) or selected_group is None or row.group_code==selected_group]
 
 def validate_shift_group(db, employee_code, work_date, group_code):
+    from app.services.location_authorization import uses_direct_locations
+    if uses_direct_locations(db):
+        if not permitted_group_sites(db,employee_code,work_date):
+            raise HTTPException(422,'Employee has no permitted active location')
+        return 'Employee assignments'
     name=group_name(db,employee_code,group_code)
     if name is None:
         raise HTTPException(422, 'Selected group is not available to this employee')
