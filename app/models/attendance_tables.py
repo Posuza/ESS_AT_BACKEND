@@ -83,48 +83,10 @@ emp_shift_log = Table(
     Index("ix_emp_shift_log_shift", "emp_shift_code", "changed_at", "emp_shift_log_code"),
 )
 
-user_group = Table(
-    "at_user_group", md,
-    code("group_code", 64, primary_key=True),
-    code("group_name", 255, nullable=False),
-    code("employee_code", 6, primary_key=True),
-    flag("is_active", 1), flag("is_deleted", 0),
-    code("created_by", 6, nullable=False), now("created_at"),
-    code("updated_by", 6), dt("updated_at"),
-    CheckConstraint("length(trim(group_name))>0"),
-    CheckConstraint("is_active IN (0,1) AND is_deleted IN (0,1)"),
-    Index("ix_reduced_group_employee", "employee_code"),
-)
+from app.models.location_redesign import regular, unassigned
 
-location_assignment = Table(
-    "at_location_assignment", md,
-    code("assignment_code", 80, primary_key=True),
-    code("group_code", 64, nullable=False),
-    Column("location_code", String(32), ForeignKey("at_site_location.location_code"), primary_key=True),
-    Column("start_date", Date, nullable=False),
-    Column("end_date", Date, nullable=False),
-    code("status", 32, nullable=False, server_default=text("'NORMAL'")),
-    flag("is_active", 1), flag("is_deleted", 0),
-    code("created_by", 6, nullable=False), now("created_at"),
-    code("updated_by", 6), dt("updated_at"),
-    Column("employee_snapshot", payload(), nullable=False),
-    CheckConstraint("end_date>=start_date"),
-    CheckConstraint("length(trim(status))>0"),
-    CheckConstraint("is_active IN (0,1) AND is_deleted IN (0,1) AND NOT(is_active=1 AND is_deleted=1)"),
-    CheckConstraint("json_valid(employee_snapshot) AND upper(json_type(employee_snapshot))='ARRAY'"),
-    Index("ix_reduced_assignment_dates", "start_date", "end_date", "is_active", "is_deleted"),
-)
-
-location_assignment_log = Table(
-    "at_location_assignment_log", md,
-    Column("log_code", BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True),
-    code("entity_code", nullable=False), code("action", 64, nullable=False),
-    Column("before_data", payload()), Column("after_data", payload()),
-    Column("reason", Text, nullable=False),
-    code("changed_by", 6, nullable=False), now("changed_at"),
-    CheckConstraint("length(trim(reason))>0"),
-    Index("ix_ula_log", "entity_code", "changed_at"),
-)
+location_assignment = regular.to_metadata(md)
+unassigned_location = unassigned.to_metadata(md)
 
 time_record_log = Table(
     "at_time_record_log", md,
