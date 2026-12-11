@@ -76,12 +76,11 @@ def get_site_locations(
         return locations
     owners = location_owner_codes(db, _actor) if _actor.is_active else set()
     assignment = get_table(db, "at_location_assignment")
-    today = datetime.now(ZoneInfo("Asia/Bangkok")).date()
-    assigned = set(db.scalars(select(assignment.c.location_code).where(
-        assignment.c.location_code.in_([row.location_code for row in locations]),
-        assignment.c.is_active == 1, assignment.c.is_deleted == 0,
-        assignment.c.end_date >= today,
-    ).distinct()).all())
+    filters = [assignment.c.location_code.in_([row.location_code for row in locations]), assignment.c.is_active == 1]
+    if "employee_code" not in assignment.c:
+        today = datetime.now(ZoneInfo("Asia/Bangkok")).date()
+        filters.extend([assignment.c.is_deleted == 0, assignment.c.end_date >= today])
+    assigned = set(db.scalars(select(assignment.c.location_code).where(*filters).distinct()).all())
     return [SiteLocationResponse.model_validate(row).model_copy(update={
         "can_manage": bool(_actor.is_active and (owners is None or row.created_by in owners)),
         "is_assigned": row.location_code in assigned,
