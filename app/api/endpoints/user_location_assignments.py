@@ -551,3 +551,21 @@ def direct_outside_cancel(code:str,db:Session=Depends(get_db),actor:Employees=No
     put(db,'at_unassigned_location',dict(is_active=0,updated_by=actor.employee_code,updated_at=now_bangkok()),dict(unassigned_location_code=code))
     after=next(r for r in outside_rows(db) if r['unassigned_location_code']==code)
     direct_log(db,actor,before['employee_code'],'CANCEL_OUTSIDE',before,after); db.commit(); return after
+
+@router.get('/direct/status')
+@authen.employee
+def direct_status(db:Session=Depends(get_db),actor:Employees=None):
+    require_hr(db,actor)
+    return {"ready": 'at_unassigned_location' in inspect(db.connection()).get_table_names() and 'employee_code' in table(db,'at_location_assignment').c}
+
+@router.get('/direct/history/{employee_code}')
+@authen.employee
+def direct_history(employee_code:str,db:Session=Depends(get_db),actor:Employees=None):
+    check_members(db,actor,[employee_code]); direct_schema(db)
+    result=[]
+    for row in db.scalars(select(AuditLog).where(AuditLog.action.like('%"domain": "location_authorization"%')).order_by(AuditLog.log_id.desc())):
+        try: event=json.loads(row.action)
+        except (ValueError,TypeError): continue
+        if event.get('domain')=='location_authorization' and event.get('employee_code')==employee_code:
+            result.append(dict(event,log_id=row.log_id,changed_by=row.employee_code,changed_at=row.timestamp))
+    return result
