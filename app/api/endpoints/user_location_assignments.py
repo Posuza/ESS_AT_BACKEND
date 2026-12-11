@@ -444,3 +444,110 @@ def create_group_with_rules(payload:CreateGroupWithRules,db:Session=Depends(get_
         audit(db,actor,code,'CREATE_ASSIGNMENT',None,assignment(db,code),payload.reason)
     db.commit()
     return result
+
+
+# Direct authorization API. Enabled only after target schema is installed.
+from app.services.location_authorization import now_bangkok, authorization_status
+from app.models.audit_logs import AuditLog
+from sqlalchemy import inspect
+from uuid import uuid4
+
+def direct_schema(db):
+    names = set(inspect(db.connection()).get_table_names())
+    if 'at_unassigned_location' not in names or 'employee_code' not in table(db,'at_location_assignment').c:
+        raise HTTPException(409, 'Direct location schema migration required')
+
+def direct_log(db, actor, employee, action, before, after):
+    event = json.dumps(dict(domain='location_authorization', employee_code=employee, action=action, before=before, after=after), ensure_ascii=False, default=str)
+    if len(event.encode('utf-8')) > 60000:
+        raise HTTPException(422, 'Audit entry too large')
+    db.add(AuditLog(employee_code=actor.employee_code, user_name=actor.employee_code, ip_address='UNKNOWN', action=event))
+
+class DirectLocations(BaseModel):
+    location_codes: list[str] = Field(max_length=500)
+
+class OutsideGrant(BaseModel):
+    expires_at: datetime
+    reason: str = Field(min_length=1,max_length=1000)
+
+def direct_expiry(payload):
+    expiry = payload.expires_at
+    if expiry.tzinfo is not None:
+        expiry = expiry.astimezone(ZoneInfo('Asia/Bangkok')).replace(tzinfo=None)
+    if expiry <= now_bangkok() or not payload.reason.strip():
+        raise HTTPException(422,'Future expiry and reason required')
+    return expiry
+
+@router.get('/direct/assignments')
+@authen.employee
+def direct_assignments(db:Session=Depends(get_db),actor:Employees=None):
+    allowed=allowed_team(db,actor); direct_schema(db)
+    return [r for r in read(db,'at_location_assignment') if allowed is None or r['employee_code'] in allowed]
+
+@router.put('/direct/assignments/{employee_code}')
+@dedicated_history
+@authen.employee
+def direct_save(employee_code:str,payload:DirectLocations,db:Session=Depends(get_db),actor:Employees=None):
+    check_members(db,actor,[employee_code]); direct_schema(db); writer_lock(db)
+    validate_employees(db,[employee_code])
+    codes=set(payload.location_codes); validate_locations(db,sorted(codes))
+    before=read(db,'at_location_assignment',filters=dict(employee_code=employee_code))
+    existing={r['location_code']:r for r in before}
+    for code in sorted(codes | set(existing)):
+        enabled=int(code in codes)
+        if code in existing:
+            if existing[code]['is_active']!=enabled:
+                put(db,'at_location_assignment',dict(is_active=enabled,updated_by=actor.employee_code,updated_at=now_bangkok()),dict(assignment_code=existing[code]['assignment_code']))
+        elif enabled:
+            put(db,'at_location_assignment',dict(assignment_code='LA'+uuid4().hex,employee_code=employee_code,location_code=code,is_active=1,created_by=actor.employee_code,created_at=now_bangkok()))
+    after=read(db,'at_location_assignment',filters=dict(employee_code=employee_code))
+    if before!=after: direct_log(db,actor,employee_code,'SET_LOCATIONS',before,after)
+    db.commit(); return after
+
+def outside_rows(db):
+    return [dict(r,effective_status=authorization_status(dict(r,expires_at=datetime.fromisoformat(r['expires_at'])))) for r in read(db,'at_unassigned_location')]
+
+@router.get('/direct/unassigned')
+@authen.employee
+def direct_outside_list(db:Session=Depends(get_db),actor:Employees=None):
+    allowed=allowed_team(db,actor); direct_schema(db)
+    return [r for r in outside_rows(db) if allowed is None or r['employee_code'] in allowed]
+
+@router.post('/direct/unassigned/{employee_code}')
+@dedicated_history
+@authen.employee
+def direct_outside_create(employee_code:str,payload:OutsideGrant,db:Session=Depends(get_db),actor:Employees=None):
+    check_members(db,actor,[employee_code]); direct_schema(db); writer_lock(db)
+    validate_employees(db,[employee_code]); expiry=direct_expiry(payload)
+    from app.services.location_authorization import active_unassigned
+    if active_unassigned(db,employee_code): raise HTTPException(409,'Active authorization already exists')
+    code='UL'+uuid4().hex
+    put(db,'at_unassigned_location',dict(unassigned_location_code=code,employee_code=employee_code,expires_at=expiry,reason=payload.reason.strip(),is_active=1,created_by=actor.employee_code,created_at=now_bangkok()))
+    after=next(r for r in outside_rows(db) if r['unassigned_location_code']==code)
+    direct_log(db,actor,employee_code,'CREATE_OUTSIDE',None,after); db.commit(); return after
+
+def outside_editable(db,actor,code):
+    direct_schema(db); writer_lock(db)
+    row=next((r for r in outside_rows(db) if r['unassigned_location_code']==code),None)
+    if row is None: raise HTTPException(404,'Authorization not found')
+    check_members(db,actor,[row['employee_code']])
+    if row['effective_status']!='ACTIVE': raise HTTPException(409,'Authorization is read only')
+    return row
+
+@router.put('/direct/unassigned/{code}')
+@dedicated_history
+@authen.employee
+def direct_outside_update(code:str,payload:OutsideGrant,db:Session=Depends(get_db),actor:Employees=None):
+    before=outside_editable(db,actor,code)
+    put(db,'at_unassigned_location',dict(expires_at=direct_expiry(payload),reason=payload.reason.strip(),updated_by=actor.employee_code,updated_at=now_bangkok()),dict(unassigned_location_code=code))
+    after=next(r for r in outside_rows(db) if r['unassigned_location_code']==code)
+    direct_log(db,actor,before['employee_code'],'UPDATE_OUTSIDE',before,after); db.commit(); return after
+
+@router.post('/direct/unassigned/{code}/cancel')
+@dedicated_history
+@authen.employee
+def direct_outside_cancel(code:str,db:Session=Depends(get_db),actor:Employees=None):
+    before=outside_editable(db,actor,code)
+    put(db,'at_unassigned_location',dict(is_active=0,updated_by=actor.employee_code,updated_at=now_bangkok()),dict(unassigned_location_code=code))
+    after=next(r for r in outside_rows(db) if r['unassigned_location_code']==code)
+    direct_log(db,actor,before['employee_code'],'CANCEL_OUTSIDE',before,after); db.commit(); return after
