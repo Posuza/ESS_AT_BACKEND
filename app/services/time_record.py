@@ -415,10 +415,12 @@ class TimeRecordService:
     @staticmethod
     def _validate_plan_location(db, plan, kind, latitude, longitude, selected_location_id=None):
         from types import SimpleNamespace
-        if getattr(plan, kind + '_location_type', None) in ('GROUP_ASSIGNMENT','MULTI_GROUP_ASSIGNMENT'):
+        from app.services.location_authorization import uses_direct_locations
+        planned_mode = getattr(plan, kind + '_location_type', None)
+        if planned_mode in ('GROUP_ASSIGNMENT','MULTI_GROUP_ASSIGNMENT') or (plan is not None and planned_mode == 'UNSPECIFIED' and uses_direct_locations(db)):
             from app.services.attendance_group_gate import policy_group_sites
             actual_lat,actual_lng=TimeRecordService._coerce_current_coordinates(latitude,longitude)
-            policy = getattr(plan, kind + '_location_type')
+            policy = 'GROUP_ASSIGNMENT' if planned_mode == 'UNSPECIFIED' else planned_mode
             group = (plan.snapshot or {}).get(kind + '_group_code')
             sites = policy_group_sites(db, plan.employee_code, plan.work_date, policy, group)
             if selected_location_id is not None:

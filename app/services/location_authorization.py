@@ -72,6 +72,6 @@ def punch_location_type(db, employee_code, planned_type, selected_location_id):
         from sqlalchemy import inspect
         if inspect(db.connection()).has_table("at_unassigned_location") and active_unassigned(db, employee_code) is not None:
             return "UNSPECIFIED"
-    if planned_type == "UNSPECIFIED" and selected_location_id is not None:
+    if planned_type == "UNSPECIFIED" and (selected_location_id is not None or regular_sites(db, employee_code)):
         return "GROUP_ASSIGNMENT"
     return planned_type
