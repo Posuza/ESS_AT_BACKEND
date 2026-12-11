@@ -7,9 +7,9 @@ from app.services.location_authorization import authorization_status, punch_loca
 class LocationAuthorizationTests(unittest.TestCase):
     def test_status(self):
         now = datetime(2026, 12, 11, 10)
-        self.assertEqual(authorization_status({"is_active":1,"expires_at":now+timedelta(seconds=1)},now),"ACTIVE")
-        self.assertEqual(authorization_status({"is_active":1,"expires_at":now-timedelta(seconds=1)},now),"EXPIRED")
-        self.assertEqual(authorization_status({"is_active":0,"expires_at":now+timedelta(days=1)},now),"CANCELLED")
+        self.assertEqual(authorization_status({"is_active":1,"effective_from":now-timedelta(days=2),"effective_to":now+timedelta(seconds=1)},now),"ACTIVE")
+        self.assertEqual(authorization_status({"is_active":1,"effective_from":now-timedelta(days=2),"effective_to":now-timedelta(seconds=1)},now),"EXPIRED")
+        self.assertEqual(authorization_status({"is_active":0,"effective_from":now-timedelta(days=2),"effective_to":now+timedelta(days=1)},now),"CANCELLED")
 
     @patch("app.services.location_authorization.uses_direct_locations", return_value=True)
     def test_selected_location_does_not_bypass_geofence(self, direct):

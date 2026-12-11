@@ -64,7 +64,7 @@ def migrate(path, apply=False):
             UNIQUE(employee_code,location_code))""")
         db.execute("""CREATE TABLE at_unassigned_location (
             unassigned_location_code VARCHAR(80) PRIMARY KEY NOT NULL,
-            employee_code VARCHAR(6) NOT NULL, expires_at DATETIME NOT NULL,
+            employee_code VARCHAR(6) NOT NULL, effective_from DATETIME NOT NULL, effective_to DATETIME NOT NULL,
             reason TEXT NOT NULL CHECK(length(trim(reason))>0),
             is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0,1)),
             created_by VARCHAR(6) NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -88,7 +88,7 @@ def migrate(path, apply=False):
             db.execute("DROP TABLE "+name)
         db.execute("ALTER TABLE at_location_assignment_new RENAME TO at_location_assignment")
         db.execute("CREATE INDEX ix_location_assignment_employee ON at_location_assignment(employee_code,is_active)")
-        db.execute("CREATE INDEX ix_unassigned_employee_expiry ON at_unassigned_location(employee_code,is_active,expires_at)")
+        db.execute("CREATE INDEX ix_unassigned_employee_effective ON at_unassigned_location(employee_code,is_active,effective_from,effective_to)")
         if db.execute("PRAGMA integrity_check").fetchone()[0]!="ok" or db.execute("PRAGMA foreign_key_check").fetchone():
             raise ValueError("Integrity check failed")
         db.commit()

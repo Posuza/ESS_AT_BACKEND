@@ -30,21 +30,23 @@ def active_unassigned(db, employee_code, now=None):
     stmt = select(table).where(
         table.c.employee_code == employee_code,
         table.c.is_active == 1,
-        table.c.created_at <= now,
-        table.c.expires_at >= now,
-    ).order_by(table.c.expires_at.desc(), table.c.unassigned_location_code)
+        table.c.effective_from <= now,
+        table.c.effective_to >= now,
+    ).order_by(table.c.effective_to.desc(), table.c.unassigned_location_code)
     return db.execute(stmt).mappings().first()
 
 def authorization_status(record, now=None):
     now = now if now is not None else now_bangkok()
     if not record["is_active"]:
         return "CANCELLED"
-    if record["expires_at"] < now:
+    if record["effective_to"] < now:
         return "EXPIRED"
+    if record["effective_from"] > now:
+        return "UPCOMING"
     return "ACTIVE"
 
 def can_edit_unassigned(record, now=None):
-    return authorization_status(record, now) == "ACTIVE"
+    return authorization_status(record, now) in ("ACTIVE", "UPCOMING")
 
 
 def uses_direct_locations(db):

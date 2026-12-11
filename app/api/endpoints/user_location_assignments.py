@@ -455,6 +455,8 @@ def direct_schema(db):
     names = set(inspect(db.connection()).get_table_names())
     if 'at_unassigned_location' not in names or 'employee_code' not in table(db,'at_location_assignment').c:
         raise HTTPException(409, 'Direct location schema migration required')
+    if not {'effective_from','effective_to'}.issubset(table(db,'at_unassigned_location').c.keys()):
+        raise HTTPException(503, 'Effective location period migration required')
     if 'at_location_assignment_log' not in names or 'entity_type' not in table(db,'at_location_assignment_log').c:
         raise HTTPException(503, 'Dedicated location history migration required')
 
@@ -473,16 +475,39 @@ class DirectLocations(BaseModel):
     location_codes: list[str] = Field(max_length=500)
 
 class OutsideGrant(BaseModel):
-    expires_at: datetime
+    effective_from: datetime
+    effective_to: datetime
     reason: str = Field(min_length=1,max_length=1000)
 
-def direct_expiry(payload):
-    expiry = payload.expires_at
-    if expiry.tzinfo is not None:
-        expiry = expiry.astimezone(ZoneInfo('Asia/Bangkok')).replace(tzinfo=None)
-    if expiry <= now_bangkok() or not payload.reason.strip():
-        raise HTTPException(422,'Future expiry and reason required')
-    return expiry
+def local_datetime(value):
+    if value.tzinfo is not None:
+        return value.astimezone(ZoneInfo('Asia/Bangkok')).replace(tzinfo=None)
+    return value
+
+def direct_period(payload, before=None):
+    now = now_bangkok()
+    start = local_datetime(payload.effective_from)
+    end = local_datetime(payload.effective_to)
+    if before is not None and before['effective_status']=='ACTIVE':
+        original = datetime.fromisoformat(before['effective_from'])
+        if start != original:
+            raise HTTPException(422,'Active effective start cannot change')
+    else:
+        if start < now.replace(second=0,microsecond=0):
+            raise HTTPException(422,'Effective start cannot be in the past')
+        if start < now: start = now
+    if end <= max(start,now) or not payload.reason.strip():
+        raise HTTPException(422,'Valid effective period and reason required')
+    return start,end
+
+def ensure_no_overlap(db,employee,start,end,exclude=None):
+    t=table(db,'at_unassigned_location')
+    stmt=select(t.c.unassigned_location_code).where(
+        t.c.employee_code==employee,t.c.is_active==1,
+        t.c.effective_from<=end,t.c.effective_to>=start)
+    if exclude is not None: stmt=stmt.where(t.c.unassigned_location_code!=exclude)
+    if db.execute(stmt.limit(1)).first():
+        raise HTTPException(409,'Overlapping outside authorization already exists')
 
 @router.get('/direct/assignments')
 @authen.employee
@@ -511,7 +536,7 @@ def direct_save(employee_code:str,payload:DirectLocations,db:Session=Depends(get
     db.commit(); return after
 
 def outside_rows(db):
-    return [dict(r,effective_status=authorization_status(dict(r,expires_at=datetime.fromisoformat(r['expires_at'])))) for r in read(db,'at_unassigned_location')]
+    return [dict(r,effective_status=authorization_status(dict(r,effective_from=datetime.fromisoformat(r['effective_from']),effective_to=datetime.fromisoformat(r['effective_to'])))) for r in read(db,'at_unassigned_location')]
 
 @router.get('/direct/unassigned')
 @authen.employee
@@ -524,11 +549,10 @@ def direct_outside_list(db:Session=Depends(get_db),actor:Employees=None):
 @authen.employee
 def direct_outside_create(employee_code:str,payload:OutsideGrant,db:Session=Depends(get_db),actor:Employees=None):
     check_members(db,actor,[employee_code]); direct_schema(db); writer_lock(db)
-    validate_employees(db,[employee_code]); expiry=direct_expiry(payload)
-    from app.services.location_authorization import active_unassigned
-    if active_unassigned(db,employee_code): raise HTTPException(409,'Active authorization already exists')
+    validate_employees(db,[employee_code]); start,end=direct_period(payload)
+    ensure_no_overlap(db,employee_code,start,end)
     code='UL'+uuid4().hex
-    put(db,'at_unassigned_location',dict(unassigned_location_code=code,employee_code=employee_code,expires_at=expiry,reason=payload.reason.strip(),is_active=1,created_by=actor.employee_code,created_at=now_bangkok()))
+    put(db,'at_unassigned_location',dict(unassigned_location_code=code,employee_code=employee_code,effective_from=start,effective_to=end,reason=payload.reason.strip(),is_active=1,created_by=actor.employee_code,created_at=now_bangkok()))
     after=next(r for r in outside_rows(db) if r['unassigned_location_code']==code)
     direct_log(db,actor,employee_code,'CREATE_OUTSIDE',None,after); db.commit(); return after
 
@@ -537,7 +561,7 @@ def outside_editable(db,actor,code):
     row=next((r for r in outside_rows(db) if r['unassigned_location_code']==code),None)
     if row is None: raise HTTPException(404,'Authorization not found')
     check_members(db,actor,[row['employee_code']])
-    if row['effective_status']!='ACTIVE': raise HTTPException(409,'Authorization is read only')
+    if row['effective_status'] not in ('ACTIVE','UPCOMING'): raise HTTPException(409,'Authorization is read only')
     return row
 
 @router.put('/direct/unassigned/{code}')
@@ -545,7 +569,9 @@ def outside_editable(db,actor,code):
 @authen.employee
 def direct_outside_update(code:str,payload:OutsideGrant,db:Session=Depends(get_db),actor:Employees=None):
     before=outside_editable(db,actor,code)
-    put(db,'at_unassigned_location',dict(expires_at=direct_expiry(payload),reason=payload.reason.strip(),updated_by=actor.employee_code,updated_at=now_bangkok()),dict(unassigned_location_code=code))
+    start,end=direct_period(payload,before)
+    ensure_no_overlap(db,before['employee_code'],start,end,code)
+    put(db,'at_unassigned_location',dict(effective_from=start,effective_to=end,reason=payload.reason.strip(),updated_by=actor.employee_code,updated_at=now_bangkok()),dict(unassigned_location_code=code))
     after=next(r for r in outside_rows(db) if r['unassigned_location_code']==code)
     direct_log(db,actor,before['employee_code'],'UPDATE_OUTSIDE',before,after); db.commit(); return after
 
