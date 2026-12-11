@@ -449,7 +449,6 @@ def create_group_with_rules(payload:CreateGroupWithRules,db:Session=Depends(get_
 # Direct authorization API. Enabled only after target schema is installed.
 from app.services.location_authorization import now_bangkok, authorization_status
 from sqlalchemy import inspect
-from uuid import uuid4
 
 def direct_schema(db):
     names = set(inspect(db.connection()).get_table_names())
@@ -530,7 +529,7 @@ def direct_save(employee_code:str,payload:DirectLocations,db:Session=Depends(get
             if existing[code]['is_active']!=enabled:
                 put(db,'at_location_assignment',dict(is_active=enabled,updated_by=actor.employee_code,updated_at=now_bangkok()),dict(assignment_code=existing[code]['assignment_code']))
         elif enabled:
-            put(db,'at_location_assignment',dict(assignment_code='LA'+uuid4().hex,employee_code=employee_code,location_code=code,is_active=1,created_by=actor.employee_code,created_at=now_bangkok()))
+            put(db,'at_location_assignment',dict(assignment_code=allocate(db,'LA'),employee_code=employee_code,location_code=code,is_active=1,created_by=actor.employee_code,created_at=now_bangkok()))
     after=read(db,'at_location_assignment',filters=dict(employee_code=employee_code))
     if before!=after: direct_log(db,actor,employee_code,'SET_LOCATIONS',before,after)
     db.commit(); return after
@@ -551,7 +550,7 @@ def direct_outside_create(employee_code:str,payload:OutsideGrant,db:Session=Depe
     check_members(db,actor,[employee_code]); direct_schema(db); writer_lock(db)
     validate_employees(db,[employee_code]); start,end=direct_period(payload)
     ensure_no_overlap(db,employee_code,start,end)
-    code='UL'+uuid4().hex
+    code=allocate(db,'UL')
     put(db,'at_unassigned_location',dict(unassigned_location_code=code,employee_code=employee_code,effective_from=start,effective_to=end,reason=payload.reason.strip(),is_active=1,created_by=actor.employee_code,created_at=now_bangkok()))
     after=next(r for r in outside_rows(db) if r['unassigned_location_code']==code)
     direct_log(db,actor,employee_code,'CREATE_OUTSIDE',None,after); db.commit(); return after

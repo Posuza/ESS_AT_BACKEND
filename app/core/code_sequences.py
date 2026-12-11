@@ -20,6 +20,7 @@ SOURCES.update({
     "esl":[("at_emp_shift_log","emp_shift_log_code")],
     "UG":[("at_user_group","group_code"),("at_location_assignment_log","entity_code")],
     "LA":[("at_location_assignment","assignment_code"),("at_location_assignment_log","entity_code")],
+    "UL":[("at_unassigned_location","unassigned_location_code"),("at_location_assignment_log","entity_code")],
     "LL":[("at_location_assignment_log","log_code")],
     "SL":[("at_site_location","location_code")],
 })
