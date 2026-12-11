@@ -15,7 +15,7 @@ log = logging.getLogger(__name__)
 
 ATTENDANCE_TABLES = frozenset("""
 at_action_logs at_action_registry at_auditlog at_authority
-at_emp_shift at_emp_shift_log at_location_assignment at_unassigned_location
+at_emp_shift at_emp_shift_log at_location_assignment at_unassigned_location at_location_assignment_log
 at_policies at_policy_assignments at_report_export_job
 at_schedule_template at_schedule_template_item at_shift_template
 at_site_location at_time_checkout at_time_record at_time_record_log
@@ -23,6 +23,7 @@ at_work_readiness
 """.split())
 
 APPEND_ONLY = {
+    "at_location_assignment_log": "direct_location_log",
     "at_emp_shift_log": "emp_shift_log",
     "at_time_record_log": "time_record_log",
 }

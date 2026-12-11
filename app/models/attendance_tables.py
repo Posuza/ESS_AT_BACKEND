@@ -103,3 +103,16 @@ time_record_log = Table(
     Index("ix_time_record_log_shift", "emp_shift_code", "changed_at"),
     Index("ix_time_record_log_record", "time_record_code", "changed_at"),
 )
+
+location_assignment_log = Table(
+    "at_location_assignment_log", md,
+    Column("log_code", BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True),
+    code("employee_code", 6, nullable=False),
+    code("entity_code", nullable=False),
+    code("entity_type", 32, nullable=False),
+    code("action", 64, nullable=False),
+    Column("before_data", payload()), Column("after_data", payload()),
+    code("changed_by", 6, nullable=False), dt("changed_at", nullable=False),
+    Index("ix_location_history_employee", "employee_code", "changed_at", "log_code"),
+    Index("ix_location_history_entity", "entity_type", "entity_code", "changed_at", "log_code"),
+)

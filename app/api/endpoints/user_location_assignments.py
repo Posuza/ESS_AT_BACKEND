@@ -448,7 +448,6 @@ def create_group_with_rules(payload:CreateGroupWithRules,db:Session=Depends(get_
 
 # Direct authorization API. Enabled only after target schema is installed.
 from app.services.location_authorization import now_bangkok, authorization_status
-from app.models.audit_logs import AuditLog
 from sqlalchemy import inspect
 from uuid import uuid4
 
@@ -456,13 +455,20 @@ def direct_schema(db):
     names = set(inspect(db.connection()).get_table_names())
     if 'at_unassigned_location' not in names or 'employee_code' not in table(db,'at_location_assignment').c:
         raise HTTPException(409, 'Direct location schema migration required')
+    if 'at_location_assignment_log' not in names or 'entity_type' not in table(db,'at_location_assignment_log').c:
+        raise HTTPException(503, 'Dedicated location history migration required')
 
 def direct_log(db, actor, employee, action, before, after):
-    event = json.dumps(dict(domain='location_authorization', employee_code=employee, action=action, before=before, after=after), ensure_ascii=False, default=str)
-    if len(event.encode('utf-8')) > 60000:
-        raise HTTPException(422, 'Audit entry too large')
-    db.add(AuditLog(employee_code=actor.employee_code, user_name=actor.employee_code, ip_address='UNKNOWN', action=event))
-
+    outside = action.endswith("_OUTSIDE")
+    entity = (after or before or {}).get("unassigned_location_code") if outside else employee
+    t = table(db, "at_location_assignment_log")
+    db.execute(insert(t).values(
+        employee_code=employee, entity_code=entity,
+        entity_type="UNASSIGNED" if outside else "REGULAR",
+        action=action, before_data=json.dumps(before,ensure_ascii=False,default=str) if before is not None else None,
+        after_data=json.dumps(after,ensure_ascii=False,default=str) if after is not None else None,
+        changed_by=actor.employee_code, changed_at=now_bangkok()))
+    
 class DirectLocations(BaseModel):
     location_codes: list[str] = Field(max_length=500)
 
@@ -560,12 +566,20 @@ def direct_status(db:Session=Depends(get_db),actor:Employees=None):
 
 @router.get('/direct/history/{employee_code}')
 @authen.employee
-def direct_history(employee_code:str,db:Session=Depends(get_db),actor:Employees=None):
+def direct_history(employee_code:str, before_id:int|None=None, entity_type:str|None=None, entity_code:str|None=None, db:Session=Depends(get_db),actor:Employees=None):
     check_members(db,actor,[employee_code]); direct_schema(db)
+    t=table(db,'at_location_assignment_log')
+    stmt=select(t).where(t.c.employee_code==employee_code)
+    if before_id is not None: stmt=stmt.where(t.c.log_code<before_id)
+    if entity_type is not None:
+        if entity_type not in ('REGULAR','UNASSIGNED'): raise HTTPException(422,'Invalid history type')
+        stmt=stmt.where(t.c.entity_type==entity_type)
+    if entity_code is not None: stmt=stmt.where(t.c.entity_code==entity_code)
     result=[]
-    for row in db.scalars(select(AuditLog).where(AuditLog.action.like('%"domain": "location_authorization"%')).order_by(AuditLog.log_id.desc())):
-        try: event=json.loads(row.action)
-        except (ValueError,TypeError): continue
-        if event.get('domain')=='location_authorization' and event.get('employee_code')==employee_code:
-            result.append(dict(event,log_id=row.log_id,changed_by=row.employee_code,changed_at=row.timestamp))
-    return result
+    for row in db.execute(stmt.order_by(t.c.log_code.desc()).limit(101)).mappings():
+        item=dict(row)
+        for source,target in (('before_data','before'),('after_data','after')):
+            value=item.pop(source)
+            item[target]=json.loads(value) if value else None
+        result.append(item)
+    return {"items":result[:100],"next_before_id":result[99]["log_code"] if len(result)>100 else None}
