@@ -114,5 +114,6 @@ location_assignment_log = Table(
     Column("before_data", payload()), Column("after_data", payload()),
     code("changed_by", 6, nullable=False), dt("changed_at", nullable=False),
     Index("ix_location_history_employee", "employee_code", "changed_at", "log_code"),
+    Index("ix_location_history_employee_cursor", "employee_code", "log_code"),
     Index("ix_location_history_entity", "entity_type", "entity_code", "changed_at", "log_code"),
 )
