@@ -170,6 +170,33 @@ def calendar_page(mode:Mode, start:date, end:date, page:int=1, size:int=10,
     return dict(**totals,**dates,page=page,employees=page_people,rows=rows,options=options,effective_filters=effective_filters)
 
 
+@router.get('/team/daily-schedule')
+@authen.employee
+def team_daily_schedule(start:date, end:date, employee_code:str|None=None,
+                        db:Session=Depends(get_db), actor:Employees=None):
+    """Read one team employee's daily shifts; never infer leave or swaps from gaps."""
+    access(db,actor,'team')
+    if not 0 <= (end-start).days <= 30:
+        raise HTTPException(422,'Choose a range of 1–31 days')
+    codes=team_codes(db,actor)
+    target=employee_code or actor.employee_code
+    if target not in codes:
+        raise HTTPException(403,'Employee outside your team')
+    e=Employees.__table__
+    employees=rows(db,select(e.c.employee_code,e.c.first_name,e.c.last_name)
+        .where(e.c.employee_code.in_(sorted(codes)),e.c.is_active==1)
+        .order_by(e.c.employee_code))
+    if not any(person['employee_code']==target for person in employees):
+        raise HTTPException(404,'Active employee not found')
+    s=table(db,'at_emp_shift')
+    records=rows(db,select(s.c.emp_shift_code,s.c.work_date,s.c.shift_type,s.c.shift_name,
+        s.c.planned_start_at,s.c.planned_end_at,s.c.remark,
+        lock_expression(db,s).label(quoted_name('locked',True)))
+        .where(s.c.employee_code==target,s.c.work_date.between(start,end),s.c.status=='ACTIVE')
+        .order_by(s.c.work_date,s.c.planned_start_at,s.c.emp_shift_code))
+    return dict(employee_code=target,employees=employees,rows=records)
+
+
 @router.get('/{mode}/employee-shifts/{code}')
 @authen.employee
 def get_shift(mode:Mode, code:str, db:Session=Depends(get_db), actor:Employees=None):
