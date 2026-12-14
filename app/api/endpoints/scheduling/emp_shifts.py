@@ -190,10 +190,22 @@ def team_daily_schedule(start:date, end:date, employee_code:str|None=None,
         raise HTTPException(404,'Active employee not found')
     s=table(db,'at_emp_shift')
     records=rows(db,select(s.c.emp_shift_code,s.c.work_date,s.c.shift_type,s.c.shift_name,
-        s.c.planned_start_at,s.c.planned_end_at,s.c.remark,
+        s.c.planned_start_at,s.c.planned_end_at,s.c.remark,s.c.updated_at,
         lock_expression(db,s).label(quoted_name('locked',True)))
         .where(s.c.employee_code==target,s.c.work_date.between(start,end),s.c.status=='ACTIVE')
         .order_by(s.c.work_date,s.c.planned_start_at,s.c.emp_shift_code))
+    # Optional structured schedule exceptions; older databases remain readable.
+    from sqlalchemy import inspect
+    if records and inspect(db.connection()).has_table('at_emp_shift_adjustment'):
+        adj=table(db,'at_emp_shift_adjustment')
+        details=rows(db,select(adj).where(adj.c.emp_shift_code.in_([r['emp_shift_code'] for r in records])))
+        by_code={item['emp_shift_code']:item for item in details}
+        for record in records:
+            item=by_code.get(record['emp_shift_code'])
+            if item:
+                # Ignore stale adjustment metadata after a canonical shift edit.
+                if str(item['shift_updated_at']) == str(record.get('updated_at')):
+                    record['adjustment']=item
     return dict(employee_code=target,employees=employees,rows=records)
 
 
