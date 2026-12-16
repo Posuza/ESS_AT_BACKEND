@@ -22,6 +22,21 @@ def next_code(db, table, key, prefix):
              and v[len(prefix):].isdigit()), default=0)
     return f"{prefix}{n+1}"
 
+def ensure_schedule_unused(db, employee, *, days=None, from_date=None):
+    """Protect recorded schedule identity even when an old adjustment has no usage flag."""
+    for name in ("at_time_record", "at_work_readiness"):
+        t = get_table(db, name)
+        stmt = select(t.c.employee_code).where(t.c.employee_code == employee)
+        if days is not None:
+            stmt = stmt.where(t.c.work_date.in_(days))
+        elif from_date is not None:
+            stmt = stmt.where(t.c.work_date >= from_date)
+        else:
+            raise ValueError("Schedule protection requires a date scope")
+        # Cancelled records and readiness history also preserve their schedule identity.
+        if db.execute(stmt.limit(1)).first():
+            raise HTTPException(409, "Schedule has attendance or readiness history; use a future date")
+
 def calendar_create(db, payload, actor):
     writer_lock(db)
     t = get_table(db,"at_calendar_item")
@@ -61,6 +76,7 @@ def assignment_create(db,payload,actor):
         raise HTTPException(409,"Inactive group")
     if payload.effective_at.date() < now().date():
         raise HTTPException(409,"Retroactive assignment changes are not supported")
+    ensure_schedule_unused(db,payload.employee_code,from_date=payload.effective_at.date())
     rows = db.execute(select(a).where(a.c.employee_code == payload.employee_code)).mappings().all()
     if any(dt(r["effective_at"]) >= payload.effective_at for r in rows):
         raise HTTPException(409,"Assignment must follow existing versions")
@@ -107,6 +123,7 @@ def validate_adjustment(db,payload,allowed_employees=None):
         if day < now().date():
             raise HTTPException(409,"Retroactive adjustments are not supported")
         dates[code] = day
+    ensure_schedule_unused(db,employee,days=set(dates.values()))
     for code,start,end in ((payload.from_calendar_item_code,payload.from_start_at,payload.from_end_at),
                            (payload.to_calendar_item_code,payload.to_start_at,payload.to_end_at)):
         if start and (start.date()!=dates[code] or (end-start).total_seconds()>86400):
@@ -212,6 +229,7 @@ def adjustment_cancel(db,code,reason,actor,allowed_employees=None):
         if day <= now().date():
             raise HTTPException(409,"Only future unused adjustments may be cancelled")
         dates.add(day)
+    ensure_schedule_unused(db,employee,days=dates)
     try:
         result = db.execute(delete(t).where(t.c.adjustment_code==code,t.c.is_used==0))
         if result.rowcount != 1:
@@ -254,6 +272,7 @@ def adjustment_update(db,code,payload,actor,allowed_employees=None):
         if day <= now().date():
             raise HTTPException(409,"Only future unused adjustments may be edited")
         days.add(day)
+    ensure_schedule_unused(db,employee,days=days)
     siblings = db.execute(select(t).where(t.c.assignment_code==old["assignment_code"],
         t.c.adjustment_code!=code,
         or_(t.c.from_calendar_item_code.in_(keys),t.c.to_calendar_item_code.in_(keys)))).mappings().all()

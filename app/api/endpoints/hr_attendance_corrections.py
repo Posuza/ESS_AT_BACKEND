@@ -309,6 +309,11 @@ def hr_location_values(db, employee, day, p, d, previous=None):
         old_same=previous and previous.get(d+'_location_type')==kind and previous.get(d+'_location_assignment_code')==assignment
         if not assignment or (not old_same and assignment not in {a['assignment_code'] for a in hr_assignment_options(db,employee,day)}):
             raise HTTPException(422,'Valid employee location assignment required')
+        if not old_same:
+            options=hr_assignment_options(db,employee,day)
+            matched=next((a for a in options if a['assignment_code']==assignment),None)
+            if matched and 'location_id' in matched and p.location_id!=matched['location_id']:
+                raise HTTPException(422,'Selected site must match the direct employee location assignment')
     elif assignment is not None: raise HTTPException(422,'Assignment requires GROUP_ASSIGNMENT')
     if p.location_id is not None and not read(db,'at_site_location','location_id',dict(location_id=p.location_id)): raise HTTPException(422,'Invalid actual location')
     if (p.lat is None)!=(p.lng is None) or (p.lat is not None and not (-90<=p.lat<=90 and -180<=p.lng<=180)): raise HTTPException(422,'Invalid coordinate pair')
