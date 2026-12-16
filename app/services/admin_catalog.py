@@ -18,7 +18,7 @@ from app.models.policy_assignment import PolicyAssignmentRecord
 from app.models.positions import Position
 from app.models.roles import Role
 from app.models.route import Route
-from app.models.shift_template import ShiftTemplate
+from app.core.table_registry import get_table
 from app.schemas.admin_catalog import AdminCatalogSection
 
 
@@ -160,13 +160,9 @@ def get_catalog_rows(db: Session, section: AdminCatalogSection) -> list[dict]:
 
 
 def get_admin_workspace_data(db: Session, actor_code: str) -> dict:
+    shift_table = get_table(db,"at_group_shift")
     shifts = [dict(row) for row in db.execute(
-        select(
-            ShiftTemplate.shift_id, ShiftTemplate.shift_name, ShiftTemplate.shift_code,
-            cast(ShiftTemplate.start_time, String).label("start_time"),
-            cast(ShiftTemplate.end_time, String).label("end_time"), ShiftTemplate.is_active,
-            ShiftTemplate.effective_from, ShiftTemplate.effective_to,
-        ).where(ShiftTemplate.mark_flag.is_(False)).order_by(ShiftTemplate.shift_id).limit(500)
+        select(shift_table).order_by(shift_table.c.group_shift_code).limit(500)
     ).mappings()]
     return {
         "actor": actor_code,

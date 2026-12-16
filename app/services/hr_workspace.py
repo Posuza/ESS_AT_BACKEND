@@ -18,7 +18,7 @@ from app.models.fields import Field as OrganizationField
 from app.models.policy import PolicyRecord
 from app.models.positions import Position
 from app.models.roles import Role
-from app.models.shift_template import ShiftTemplate
+from app.core.table_registry import get_table
 from app.models.site_location import SiteLocation
 from app.services.site_location import location_owner_codes, location_assigned
 from app.api.dependencies.authorization.management_scope import visible_management_employee_codes, hr_visible_employee_codes
@@ -68,7 +68,11 @@ def build_hr_workspace(db: Session, actor: Employees, *, include_self: bool = Fa
         return not team_mode and can_update_hr_employee(db, actor, target)
     fields = list(db.scalars(select(OrganizationField).order_by(OrganizationField.field_name)))
     positions = list(db.scalars(select(Position).order_by(Position.position_name)))
-    shifts = list(db.scalars(select(ShiftTemplate).where(ShiftTemplate.mark_flag.is_(False)).order_by(ShiftTemplate.shift_template_code)))
+    # The team workspace is scoped to employees; canonical catalogs have their own access rules.
+    shifts = []
+    if full_access:
+        shift_table = get_table(db,"at_group_shift")
+        shifts = [dict(row) for row in db.execute(select(shift_table).order_by(shift_table.c.group_shift_code)).mappings()]
     # policies = list(db.scalars(select(PolicyRecord).order_by(PolicyRecord.policy_code))) if full_access else []
     policies = []  # Legacy governance is isolated from the core workspace.
     locations = list(db.scalars(select(SiteLocation).order_by(SiteLocation.location_id)))
@@ -90,24 +94,7 @@ def build_hr_workspace(db: Session, actor: Employees, *, include_self: bool = Fa
         "departments": [{"id": d.department_id, "name": d.department_name, "field_id": d.field_id} for d in departments if d.is_active],
         "divisions": [{"id": d.division_id, "name": d.division_name, "department_id": d.department_id} for d in divisions if d.is_active],
         "positions": [{"id": p.position_id, "name": p.position_name} for p in positions],
-        "shifts": [{"id": s.shift_code, "shift_code": s.shift_code, "shift_template_code": s.shift_template_code, "template_id": s.shift_template_code, "name": s.shift_name, "code": s.shift_code,
-                    "start": str(s.start_time)[:5], "end": str(s.end_time)[:5], "is_active": bool(s.is_active),
-                    # ESS_TEMPLATE_LOCATIONS_V1
-                    "checkin_location_type": s.checkin_location_type, "checkin_location_id": s.checkin_location_id, "checkin_group_code": s.checkin_group_code, "checkout_location_type": s.checkout_location_type, "checkout_location_id": s.checkout_location_id, "checkout_group_code": s.checkout_group_code,
-                    "shift_type": s.shift_type, "crosses_midnight": bool(s.crosses_midnight), "break_minutes": s.break_minutes,
-                    "break_start_time": str(s.break_start_time)[:5] if s.break_start_time else None,
-                    "break_end_time": str(s.break_end_time)[:5] if s.break_end_time else None,
-                    "work_minutes": s.work_minutes, "grace_in_minutes": s.grace_in_minutes, "grace_out_minutes": s.grace_out_minutes,
-                    "checkin_open_before_minutes": s.checkin_open_before_minutes, "checkin_open_after_minutes": s.checkin_open_after_minutes,
-                    "checkout_open_before_minutes": s.checkout_open_before_minutes, "checkout_open_after_minutes": s.checkout_open_after_minutes,
-                    "overtime_mode": s.overtime_mode,
-                    "overtime_start_time": str(s.overtime_start_time)[:5] if s.overtime_start_time else None,
-                    "overtime_end_time": str(s.overtime_end_time)[:5] if s.overtime_end_time else None,
-                    "effective_from": s.effective_from.isoformat() if s.effective_from else None,
-                    "effective_to": s.effective_to.isoformat() if s.effective_to else None,
-                    "created_by": s.created_by, "updated_by": s.updated_by,
-                    "created_at": s.created_at.isoformat() if s.created_at else None,
-                    "updated_at": s.updated_at.isoformat() if s.updated_at else None} for s in shifts],
+        "shifts": shifts,
         "schedules": [],
         "assignments": [],
         "overrides": [],

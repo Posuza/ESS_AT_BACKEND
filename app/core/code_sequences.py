@@ -8,9 +8,6 @@ from sqlalchemy import event, inspect, select, update, Table, MetaData, func, fa
 from fastapi import HTTPException
 
 ENTITY_CODES = {
-    "at_shift_template": ("shift_template_code", "st"),
-    "at_schedule_template": ("schedule_template_code", "sct"),
-    "at_schedule_template_item": ("schedule_template_item_code", "sti"),
     "at_time_record": ("time_record_code", "tr"),
     "at_time_checkout": ("time_checkout_code", "tc"),
     "at_work_readiness": ("readiness_code", "wr"),
@@ -69,7 +66,9 @@ def writer_lock(db):
 def next_number(db,key):
     writer_lock(db)
     prefix=key+"-" if key.startswith("D") else key
-    sources=[("at_emp_shift","emp_shift_code"),("at_emp_shift_log","emp_shift_code")] if key.startswith("D") else SOURCES[key]
+    if key.startswith("D") or key in LEGACY_PREFIXES:
+        raise HTTPException(410, "Legacy schedule code allocation retired")
+    sources=SOURCES[key]
     floor=0
     baseline=os.environ.get("ESS_CODE_HIGHWATER_FILE")
     if baseline:
