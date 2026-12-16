@@ -22,7 +22,7 @@ def selected_plan(db, employee, day=None, session_id=None, now=None):
         plan=resolve_attendance_plan(db,employee,day,session_id=session_id)
         if plan is None: raise HTTPException(409,'Published session is no longer available for this employee/date')
         return plan
-    days=[day] if day is not None else [now.date()-timedelta(days=1),now.date()]
+    days=[day] if day is not None else [now.date()-timedelta(days=1),now.date(),now.date()+timedelta(days=1)]
     plans=[p for d in days for p in published_plans(db,employee,d)]
     candidates=[]
     for p in plans:

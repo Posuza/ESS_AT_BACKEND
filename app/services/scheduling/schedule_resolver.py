@@ -187,6 +187,7 @@ def resolve_schedule(db, employee_code: str, work_date: date):
         "assignment_code": assignment["assignment_code"],
         "employee_group_code": group["employee_group_code"],
         "calendar_item_code": code, "group_shift_code": item["group_shift_code"],
+        "duration_type": int(shift["duration_type"]) if shift else (48 if any(b.date()>work_date for a,b in work+overtime) else 24),
         "base_day_type": item["day_type"],
         "day_type": "WORK" if work or overtime else (
             item["day_type"] if not changes else "OFF"),

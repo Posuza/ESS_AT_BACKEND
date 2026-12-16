@@ -169,6 +169,8 @@ def group_plans(resolved, employee_code, work_date):
             "shift_rules_snapshot":{"overtime_mode":resolved["ot_type"]},
             "location_rules_snapshot":{},
             "attendance_rules_configured":False}
+    from app.services.attendance_window import group_window_snapshot
+    data.update(group_window_snapshot(work_date, periods, fixed, resolved["duration_type"]))
     return [plan_from_snapshot(data,employee_code,work_date)]
 
 

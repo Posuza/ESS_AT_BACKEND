@@ -47,6 +47,28 @@ def resolve_punch_time(
     return next((candidate for candidate in candidates if opened <= candidate <= closed), None)
 
 
+PRE_CHECKIN_MINUTES = 180
+
+
+def group_window_snapshot(work_date, periods, overtime, duration_type):
+    """Calendar day boundary, not a duration measured from the first punch."""
+    from fastapi import HTTPException
+    if not periods:
+        return {"attendance_rules_configured": False}
+    if duration_type not in (24,48):
+        raise HTTPException(409,"Invalid calendar attendance duration")
+    start = datetime.fromisoformat(periods[0]["start_at"])
+    end = datetime.fromisoformat(periods[-1]["end_at"])
+    cutoff = datetime.combine(work_date, datetime.min.time()) + timedelta(hours=duration_type)
+    if end > cutoff or any(datetime.fromisoformat(p["end_at"]) > cutoff for p in overtime):
+        raise HTTPException(409,"Scheduled work or fixed overtime exceeds calendar attendance period")
+    opened = min([start]+[datetime.fromisoformat(p["start_at"]) for p in overtime]) - timedelta(minutes=PRE_CHECKIN_MINUTES)
+    closed = cutoff - timedelta(microseconds=1)
+    return {"attendance_rules_configured": True,
+            "checkin_open_at": opened.isoformat(), "checkin_close_at": closed.isoformat(),
+            "checkout_open_at": opened.isoformat(), "checkout_close_at": closed.isoformat()}
+
+
 def build_plan_window(db, plan):
     from fastapi import HTTPException
     if plan is None or plan.day_type != 'WORK' or plan.shift_id is None:
@@ -89,7 +111,10 @@ def expand_recording_window(normal):
 
 
 def build_recording_window(db, plan):
-    return expand_recording_window(build_plan_window(db, plan))
+    normal = build_plan_window(db, plan)
+    if (plan.snapshot or {}).get("assignment_code"):
+        return normal
+    return expand_recording_window(normal)
 
 
 def build_shift_recording_window(shift, work_date):
