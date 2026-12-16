@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from types import SimpleNamespace
 
@@ -16,7 +16,9 @@ from app.models.site_location import SiteLocation
 from app.models.time_record import TimeRecord
 from app.services.attendance_report_status import attendance_flags
 from app.services.attendance_window import recording_cutoff
-from app.services.attendance_overtime import calculate_overtime_minutes
+from app.services.attendance_overtime import recorded_overtime_minutes
+from app.services.scheduling.attendance_schedule import published_plans
+from app.services.attendance_persistence import recorded_attendance_plan
 
 
 def _stamp(value: object | None) -> datetime | None:
@@ -29,12 +31,18 @@ def _clock(value: object | None) -> str | None:
 
 
 def employee_shift_attendance_report(db: Session, employee: Employees, from_date: date, to_date: date) -> dict:
-    shift_table=get_table(db,'at_emp_shift')
-    shifts=[dict(row) for row in db.execute(select(shift_table).where(
-        shift_table.c.employee_code==employee.employee_code,
-        shift_table.c.work_date.between(from_date,to_date),
-        shift_table.c.status=='ACTIVE'
-    ).order_by(shift_table.c.work_date,shift_table.c.planned_start_at,shift_table.c.emp_shift_code)).mappings()]
+    shifts = []
+    for offset in range((to_date-from_date).days+1):
+        day = from_date+timedelta(days=offset)
+        for plan in published_plans(db,employee.employee_code,day):
+            data = dict(plan.snapshot or {})
+            data.setdefault("work_mode",plan.work_mode)
+            data.setdefault("grace_in_minutes",0)
+            data.setdefault("grace_out_minutes",0)
+            data.setdefault("checkin_open_at",None)
+            data.setdefault("break_start_at",None)
+            data.setdefault("break_end_at",None)
+            shifts.append(data)
     punches = list(db.scalars(select(TimeRecord).where(
         TimeRecord.is_active == 1, TimeRecord.is_deleted == 0,
         TimeRecord.employee_code == employee.employee_code,
@@ -69,6 +77,21 @@ def employee_shift_attendance_report(db: Session, employee: Employees, from_date
             record = by_shift.get(shift["emp_shift_code"])
         if record:
             linked.add(record.time_record_id)
+            frozen = recorded_attendance_plan(db,record.time_record_code,record.employee_code,record.work_date,record.emp_shift_code)
+            if frozen and frozen.snapshot:
+                shift = dict(frozen.snapshot)
+                shift.setdefault("work_mode",frozen.work_mode)
+                shift.setdefault("grace_in_minutes",0)
+                shift.setdefault("grace_out_minutes",0)
+                shift.setdefault("checkin_open_at",None)
+                shift.setdefault("break_start_at",None)
+                shift.setdefault("break_end_at",None)
+                shift.setdefault("shift_name",None)
+                shift.setdefault("overtime_mode",None)
+                shift.setdefault("overtime_start_at",None)
+                shift.setdefault("overtime_end_at",None)
+            else:
+                shift = None
         if shift is None and record is None:
             continue
         day = date.fromisoformat(str(shift["work_date"])) if shift else record.work_date
@@ -90,11 +113,11 @@ def employee_shift_attendance_report(db: Session, employee: Employees, from_date
             checkin=record.checkin if record else None,
             checkout=record.checkout if record else None,
             work_mode=work_mode,
-            recording_closes_at=recording_cutoff(end, _stamp(shift.get("checkin_close_at")), _stamp(shift.get("checkout_close_at"))) if shift and end and day_type == "WORK" else None,
+            recording_closes_at=_stamp(shift.get("checkout_close_at")) if shift and day_type == "WORK" else None,
         ) if day_type == "WORK" or record else ([], 0, 0)
         if record:
             status = "MISSING_CHECKIN" if not record.checkin else "OPEN" if not record.checkout else "RECORDED"
-        elif day_type in {"OFF", "HOLIDAY"}:
+        elif day_type in {"OFF", "HOLIDAY", "REST"}:
             status = day_type
         else:
             status = "MISSING_PUNCH" if "MISSING_PUNCH" in flags else "UPCOMING"
@@ -105,15 +128,7 @@ def employee_shift_attendance_report(db: Session, employee: Employees, from_date
             overtime_mode = record.planned_overtime_mode
             overtime_start = record.planned_overtime_start_at
             overtime_end = record.planned_overtime_end_at
-        overtime_minutes = calculate_overtime_minutes(
-            work_date=day, checkin=record.checkin if record else None,
-            checkout=record.checkout if record else None,
-            shift_start=start.time() if start else None,
-            shift_end=end.time() if end else None,
-            overtime_mode=overtime_mode,
-            overtime_start=overtime_start.time() if overtime_start else None,
-            overtime_end=overtime_end.time() if overtime_end else None,
-        ) if record and day_type == "WORK" else 0
+        overtime_minutes = recorded_overtime_minutes(db,record,shift) if record else 0
         rows.append({
             "time_record_id": record.time_record_id if record else None,
             "can_create_attendance": bool(shift and not record and shift["shift_type"]=="WORK" and shift["emp_shift_code"] not in reserved and (eligible_at:=_stamp(shift["checkin_open_at"] or shift["planned_start_at"])) and eligible_at<=local_now),
