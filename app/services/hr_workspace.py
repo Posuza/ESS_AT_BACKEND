@@ -72,7 +72,8 @@ def build_hr_workspace(db: Session, actor: Employees, *, include_self: bool = Fa
     shifts = []
     if full_access:
         shift_table = get_table(db,"at_group_shift")
-        shifts = [dict(row) for row in db.execute(select(shift_table).order_by(shift_table.c.group_shift_code)).mappings()]
+        from app.services.scheduling.schedule_resolver import shift_catalog_row
+        shifts = [shift_catalog_row(row) for row in db.execute(select(shift_table).order_by(shift_table.c.group_shift_code)).mappings()]
     # policies = list(db.scalars(select(PolicyRecord).order_by(PolicyRecord.policy_code))) if full_access else []
     policies = []  # Legacy governance is isolated from the core workspace.
     locations = list(db.scalars(select(SiteLocation).order_by(SiteLocation.location_id)))

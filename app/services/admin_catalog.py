@@ -160,8 +160,9 @@ def get_catalog_rows(db: Session, section: AdminCatalogSection) -> list[dict]:
 
 
 def get_group_shifts(db: Session) -> list[dict]:
+    from app.services.scheduling.schedule_resolver import shift_catalog_row
     shift_table = get_table(db,"at_group_shift")
-    return [dict(row) for row in db.execute(
+    return [shift_catalog_row(row) for row in db.execute(
         select(shift_table).order_by(shift_table.c.group_shift_code)
     ).mappings()]
 

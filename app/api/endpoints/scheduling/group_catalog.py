@@ -10,6 +10,7 @@ from app.core.table_registry import get_table
 from app.models.employees import Employees
 from app.api.endpoints.team_schedules import team_codes
 from .common import Mode, access
+from app.services.scheduling.schedule_resolver import shift_catalog_row
 
 router = APIRouter()
 Resource = Literal["employee-groups", "group-shifts", "calendar-items",
@@ -58,4 +59,4 @@ def list_catalog(mode: Mode, resource: Resource,
     else:
         stmt = stmt.order_by(*t.primary_key.columns)
     rows = db.execute(stmt.offset(offset).limit(limit)).mappings().all()
-    return [dict(row) for row in rows]
+    return [shift_catalog_row(row) if resource == 'group-shifts' else dict(row) for row in rows]

@@ -27,6 +27,14 @@ def clock(value):
         raise HTTPException(409, "Invalid shift clock") from exc
 
 
+def shift_catalog_row(row):
+    """Stable HH:MM:SS clocks for both MySQL TIME and SQLite TIME."""
+    data = dict(row)
+    for key in ("plan_check_in", "plan_check_out"):
+        data[key] = clock(data[key]).isoformat()
+    return data
+
+
 def subtract(periods, start, end):
     if start is None or end is None or end <= start:
         raise HTTPException(409, "Invalid adjustment interval")
