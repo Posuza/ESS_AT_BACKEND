@@ -58,6 +58,16 @@ def audit(db,code,shift,employee,action,before,after,reason,who,t):
     key={} if isinstance(logs.c.time_record_log_code.type,Integer) else {'time_record_log_code':uuid4().hex}
     return write(db,'at_time_record_log',dict(**key,time_record_code=code,emp_shift_code=shift,employee_code=employee,action=action,before_data=json.dumps(before,default=str,ensure_ascii=False) if before is not None else None,after_data=json.dumps(after,default=str,ensure_ascii=False),change_reason=reason,changed_by=who,changed_at=t))
 
+def recorded_plan(db,record):
+    return recorded_attendance_plan(db,record['time_record_code'],record['employee_code'],
+        date.fromisoformat(str(record['work_date'])),record['emp_shift_code'])
+
+def require_recorded_work(db,record):
+    plan=recorded_plan(db,record)
+    if not plan or plan.day_type!='WORK':
+        raise HTTPException(409,'Recorded WORK snapshot required')
+    return plan
+
 def now():
     return datetime.now(ZoneInfo('Asia/Bangkok')).replace(tzinfo=None)
 
@@ -84,8 +94,32 @@ class Correction(BaseModel):
 @router.get('/employees/{employee_code}')
 def list_sessions(employee_code: str, from_date: date, to_date: date, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_management)):
     if to_date < from_date or (to_date-from_date).days > 92: raise HTTPException(422,'Select at most 93 days')
-    s=table(db,'at_emp_shift'); r=table(db,'at_time_record')
-    result=rows(db,select(*(s.c[k] for k in 'emp_shift_code work_date shift_name shift_type planned_start_at planned_end_at'.split()),*(r.c[k] for k in 'time_record_code checkin checkout'.split()),case((or_(r.c.time_record_code.is_(None),r.c.is_active==1),0),else_=1).label('is_void'),*(r.c[k] for k in 'is_active is_deleted updated_at checkin_remark checkout_remark'.split())).select_from(s.outerjoin(r,r.c.emp_shift_code==s.c.emp_shift_code)).where(s.c.employee_code==employee_code,s.c.status=='ACTIVE',s.c.work_date.between(from_date,to_date)).order_by(s.c.work_date,s.c.planned_start_at,s.c.emp_shift_code))
+    result=[]
+    r=table(db,'at_time_record')
+    records=rows(db,select(r).where(r.c.employee_code==employee_code,r.c.work_date.between(from_date,to_date)))
+    by_code={record['emp_shift_code']:record for record in records if record['emp_shift_code']}
+    seen=set()
+    def append(data,record):
+        item={key:data.get(key) for key in ('emp_shift_code','work_date','shift_name','shift_type','planned_start_at','planned_end_at')}
+        for key in ('time_record_code','checkin','checkout','is_active','is_deleted','updated_at','checkin_remark','checkout_remark'):
+            item[key]=record.get(key) if record else None
+        item['is_void']=int(bool(record and not record['is_active']))
+        result.append(item)
+    for offset in range((to_date-from_date).days+1):
+        day=from_date+timedelta(days=offset)
+        for plan in published_plans(db,employee_code,day):
+            record=by_code.get(plan.schedule_session_id)
+            data=plan.snapshot
+            if record:
+                frozen=recorded_plan(db,record)
+                data=frozen.snapshot if frozen else data
+                seen.add(record['time_record_code'])
+            append(data,record)
+    for record in records:
+        if record['time_record_code'] in seen: continue
+        frozen=recorded_plan(db,record)
+        append(frozen.snapshot if frozen else dict(record,shift_type=record.get('planned_day_type')),record)
+    result.sort(key=lambda item:(str(item['work_date']),str(item['planned_start_at'] or '')))
     for item in result: item["void_enabled"] = void_enabled()
     return result
 
@@ -132,11 +166,11 @@ def lifecycle(shift_code: str, body: LifecycleCorrection, db: Session=Depends(ge
     try:
         # Same writer-lock mechanism as correct(); no sequence is consumed.
         writer_lock(db)
-        r=table(db,'at_time_record'); s=table(db,'at_emp_shift')
-        found=rows(db,select(*(r.c[k] for k in 'time_record_code emp_shift_code employee_code checkin checkout updated_at updated_by'.split()),case((r.c.is_active==1,0),else_=1).label('is_void'),r.c.is_active,r.c.is_deleted,s.c.status.label('shift_status'),s.c.shift_type,s.c.employee_code.label('shift_employee')).select_from(r.join(s,s.c.emp_shift_code==r.c.emp_shift_code)).where(r.c.emp_shift_code==shift_code))
+        found=read(db,'at_time_record',filters=dict(emp_shift_code=shift_code))
         if len(found)!=1: raise HTTPException(409,'Exactly one linked attendance record required')
         old=found[0]
-        if old['shift_employee']!=old['employee_code']: raise HTTPException(409,'Employee/shift mismatch')
+        old['is_void']=int(not old['is_active'])
+        require_recorded_work(db,old)
         if any(old[k]!=v for k,v in [('time_record_code',body.expected_record_code),('is_void',body.expected_is_void),('checkin',body.expected_checkin),('checkout',body.expected_checkout),('updated_at',body.expected_updated_at)]):
             raise HTTPException(409,'Record changed. Reload before continuing.')
         if old['is_deleted']: raise HTTPException(409,'Record already deleted')
@@ -157,7 +191,9 @@ def lifecycle(shift_code: str, body: LifecycleCorrection, db: Session=Depends(ge
 
 # ESS_HR_EVIDENCE_OT_V1
 from types import SimpleNamespace
-from app.services.attendance_overtime import calculate_overtime_minutes
+from app.services.attendance_overtime import calculate_snapshot_overtime_minutes
+from app.services.attendance_persistence import recorded_attendance_plan
+from app.services.scheduling.attendance_schedule import published_plans
 from app.services.attendance_report_status import attendance_flags
 
 
@@ -196,23 +232,34 @@ class AttendancePreview(BaseModel):
 
 @router.post('/shifts/{shift_code}/preview')
 def preview_attendance(shift_code: str, body: AttendancePreview, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_management)):
-    s=table(db,'at_emp_shift'); r=table(db,'at_time_record')
-    aliases={'checkin':'actual_checkin','checkout':'actual_checkout','planned_start_at':'recorded_plan_start','planned_end_at':'recorded_plan_end','planned_work_mode':'recorded_work_mode','planned_overtime_mode':'recorded_ot_mode','planned_overtime_start_at':'recorded_ot_start','planned_overtime_end_at':'recorded_ot_end'}
-    found=rows(db,select(s,r.c.time_record_code,*(r.c[k].label(v) for k,v in aliases.items())).select_from(s.join(r,(r.c.emp_shift_code==s.c.emp_shift_code)&(r.c.employee_code==s.c.employee_code))).where(s.c.emp_shift_code==shift_code,s.c.status=='ACTIVE',s.c.shift_type=='WORK',r.c.is_active==1,r.c.is_deleted==0,r.c.time_record_code==body.expected_record_code))
-    if len(found)!=1: raise HTTPException(409,'Existing active attendance required')
-    row=found[0]; day=date.fromisoformat(str(row['work_date']))
+    record,_,_=full_snapshot(db,shift_code)
+    if not record['is_active'] or record['is_deleted'] or record['time_record_code']!=body.expected_record_code:
+        raise HTTPException(409,'Existing active attendance required')
+    frozen=require_recorded_work(db,record)
+    if body.plan is not None:
+        raise HTTPException(422,'Change schedule authorization through scheduling, not attendance correction')
+    day=date.fromisoformat(str(record['work_date']))
+    row=dict(record,actual_checkin=record['checkin'],actual_checkout=record['checkout'],
+        grace_in_minutes=(frozen.snapshot or {}).get('grace_in_minutes',0),
+        grace_out_minutes=(frozen.snapshot or {}).get('grace_out_minutes',0))
     ci,co=stamp(body.checkin),stamp(body.checkout)
     if not ci or (co and (co<ci or co-ci>timedelta(hours=48))): raise HTTPException(422,'Invalid attendance interval')
     if ci.date()<day-timedelta(days=1) or ci.date()>day+timedelta(days=1) or (co and co.date()>day+timedelta(days=2)):
         raise HTTPException(422,'Timestamp outside shift date range')
     def parse(value): return datetime.fromisoformat(str(value)) if value else None
-    original_plan=dict(planned_start_at=row['recorded_plan_start'] or row['planned_start_at'],planned_end_at=row['recorded_plan_end'] or row['planned_end_at'],planned_work_mode=row['recorded_work_mode'] or row['work_mode'],planned_overtime_mode=row['recorded_ot_mode'] if row['recorded_ot_mode'] is not None else row['overtime_mode'],planned_overtime_start_at=row['recorded_ot_start'] if row['recorded_ot_mode'] is not None else row['overtime_start_at'],planned_overtime_end_at=row['recorded_ot_end'] if row['recorded_ot_mode'] is not None else row['overtime_end_at'])
-    proposed_plan=hr_plan_values(body.plan,day) if body.plan is not None else original_plan
+    original_plan={k:record.get(k) for k in ('planned_start_at','planned_end_at','planned_work_mode','planned_overtime_mode','planned_overtime_start_at','planned_overtime_end_at')}
+    proposed_plan=original_plan
     def calculate(a,b,p):
         start=parse(p['planned_start_at']);end=parse(p['planned_end_at']);ot_start=parse(p['planned_overtime_start_at']);ot_end=parse(p['planned_overtime_end_at'])
         rule=SimpleNamespace(start_time=start.time(),end_time=end.time(),crosses_midnight=end.date()>start.date(),grace_in_minutes=row['grace_in_minutes'] or 0,grace_out_minutes=row['grace_out_minutes'] or 0) if start and end else None
         flags,late,early=attendance_flags(work_date=day,shift=rule,checkin=a,checkout=b,work_mode=p['planned_work_mode'])
-        minutes=calculate_overtime_minutes(work_date=day,checkin=a,checkout=b,shift_start=start.time() if start else None,shift_end=end.time() if end else None,overtime_mode=p['planned_overtime_mode'],overtime_start=ot_start.time() if ot_start else None,overtime_end=ot_end.time() if ot_end else None)
+        snapshot=frozen.snapshot or {}
+        if not snapshot.get('assignment_code'):
+            mode=p['planned_overtime_mode']
+            snapshot={'ot_type':'FLEXIBLE' if mode=='ADDITIONAL' else mode,
+                'flexible_ot_start_at':p['planned_end_at'],
+                'overtime_periods':[{'start_at':p['planned_overtime_start_at'],'end_at':p['planned_overtime_end_at']}] if ot_start and ot_end else []}
+        minutes=calculate_snapshot_overtime_minutes(work_date=day,checkin=a,checkout=b,snapshot=snapshot)
         return dict(flags=flags,late_minutes=late,early_minutes=early,overtime_minutes=minutes)
     return dict(overtime_mode=proposed_plan['planned_overtime_mode'],overtime_start_at=proposed_plan['planned_overtime_start_at'],overtime_end_at=proposed_plan['planned_overtime_end_at'],original=calculate(row['actual_checkin'],row['actual_checkout'],original_plan),proposed=calculate(ci.isoformat(sep=' '),co.isoformat(sep=' ') if co else None,proposed_plan))
 
@@ -239,6 +286,9 @@ LOCATION_STATES={'NORMAL','WRONG','UNKNOWN'}
 def hr_assignment_options(db, employee, day):
     t=table(db,'at_location_assignment')
     day=date.fromisoformat(str(day)[:10])
+    if 'employee_code' in t.c:
+        site=table(db,'at_site_location')
+        return rows(db,select(t.c.assignment_code,site.c.location_id).select_from(t.join(site,t.c.location_code==site.c.location_code)).where(t.c.employee_code==employee,t.c.is_active==1,site.c.is_active==1).order_by(t.c.assignment_code))
     candidates=rows(db,select(t.c.assignment_code,t.c.group_code,t.c.start_date,t.c.end_date,t.c.employee_snapshot).where(t.c.is_active==1,t.c.is_deleted==0,t.c.start_date<=day,t.c.end_date>=day).order_by(t.c.assignment_code))
     result={}
     for row in candidates:
@@ -314,8 +364,8 @@ def full_correct(shift_code: str, body: FullCorrection, db: Session=Depends(get_
         writer_lock(db) # serialize SQLite writers without consuming IDs
         r,events,final=full_snapshot(db,shift_code)
         if not r['is_active'] or r['is_deleted'] or full_version(r,events)!=body.expected_version: raise HTTPException(409,'Record changed or cancelled; reload')
-        s=read(db,'at_emp_shift',filters=dict(emp_shift_code=shift_code,status='ACTIVE',shift_type='WORK'))
-        if len(s)!=1 or s[0]['employee_code']!=r['employee_code']: raise HTTPException(409,'Active linked WORK shift required')
+        require_recorded_work(db,r)
+        if body.plan is not None: raise HTTPException(422,'Change schedule authorization through scheduling, not attendance correction')
         a,b=stamp(body.checkin.timestamp),stamp(body.checkout.timestamp if body.checkout else r['checkout'])
         if not a or (b and (b<a or b-a>timedelta(hours=48))): raise HTTPException(422,'Invalid attendance interval')
         day=date.fromisoformat(str(r['work_date']))
@@ -396,10 +446,14 @@ def active_punches(db,employee):
     t=table(db,'at_time_record')
     return rows(db,select(t.c.work_date,t.c.checkin,t.c.checkout).where(t.c.employee_code==employee,t.c.is_active==1,t.c.is_deleted==0,t.c.checkin.is_not(None)))
 
-def hr_create_context(db, shift_code):
-    found=read(db,'at_emp_shift',filters=dict(emp_shift_code=shift_code,status='ACTIVE',shift_type='WORK'))
-    if len(found)!=1: raise HTTPException(409,'Active WORK shift required')
-    s=found[0]; day=date.fromisoformat(str(s['work_date']))
+def hr_create_context(db, shift_code, employee_code=None, work_date=None):
+    if not employee_code or not work_date:
+        raise HTTPException(422,'employee_code and work_date are required for virtual schedule creation')
+    day=work_date
+    plan=resolve_attendance_plan(db,employee_code,day,session_id=shift_code)
+    if not plan or plan.day_type!='WORK' or not plan.snapshot:
+        raise HTTPException(409,'Active WORK schedule required')
+    s=dict(plan.snapshot,work_mode=plan.work_mode)
     earliest=s['checkin_open_at'] or s['planned_start_at']
     if day>now().date() or not earliest or datetime.fromisoformat(str(earliest))>now(): raise HTTPException(422,'Shift is not yet eligible for attendance')
     if read(db,'at_time_record','time_record_code',dict(emp_shift_code=shift_code)): raise HTTPException(409,'Attendance already exists, including deleted history')
@@ -409,8 +463,8 @@ def hr_create_context(db, shift_code):
     return s,r,full_version(s,[plan.snapshot])
 
 @router.get('/shifts/{shift_code}/create')
-def hr_create_detail(shift_code: str, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_management)):
-    s,r,version=hr_create_context(db,shift_code)
+def hr_create_detail(shift_code: str, employee_code: str, work_date: date, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_management)):
+    s,r,version=hr_create_context(db,shift_code,employee_code,work_date)
     return dict(record=r,version=version,checkout_editable=True,final_checkout_code=None,locations=read(db,'at_site_location','location_id location_name latitude longitude is_active',order=('location_name',)),assignments=hr_assignment_options(db,r['employee_code'],r['work_date']))
 
 def hr_create_punch(db,s,p,d,ts):
@@ -419,13 +473,13 @@ def hr_create_punch(db,s,p,d,ts):
 
 @router.post('/shifts/{shift_code}/create')
 @dedicated_history
-def hr_create_attendance(shift_code: str, body: HRCreateAttendance, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_management)):
+def hr_create_attendance(shift_code: str, body: HRCreateAttendance, employee_code: str, work_date: date, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_management)):
     saved=[]
     try:
         reason=body.reason.strip()
         if len(reason)<3: raise HTTPException(422,'Creation reason required')
         writer_lock(db)
-        s,r,version=hr_create_context(db,shift_code)
+        s,r,version=hr_create_context(db,shift_code,employee_code,work_date)
         if version!=body.expected_version: raise HTTPException(409,'Shift changed; reload')
         day=date.fromisoformat(r['work_date']);a=stamp(body.checkin.timestamp);b=stamp(body.checkout.timestamp) if body.checkout else None
         if not a or (b and (b<a or b-a>timedelta(hours=48))): raise HTTPException(422,'Invalid attendance interval')
@@ -442,7 +496,7 @@ def hr_create_attendance(shift_code: str, body: HRCreateAttendance, db: Session=
                 if end and end<start: end+=timedelta(days=1)
             except (ValueError,TypeError): raise HTTPException(409,'Existing attendance time requires reconciliation')
             if start<(b or datetime.max) and (end or datetime.max)>a: raise HTTPException(409,'Attendance overlaps another record')
-        if body.plan:r.update(hr_plan_values(body.plan,day))
+        if body.plan is not None: raise HTTPException(422,'Change schedule authorization through scheduling, not attendance correction')
         r.update(hr_create_punch(db,s,body.checkin,'checkin',ci))
         out=hr_create_punch(db,s,body.checkout,'checkout',co) if b else None
         if body.checkout and not b: raise HTTPException(422,'Checkout timestamp required')
