@@ -1,8 +1,9 @@
 """Atomic calendar, assignment and adjustment creation. No legacy table access."""
 import json
+from uuid import uuid4
 from datetime import datetime, time
 from fastapi import HTTPException
-from sqlalchemy import select, insert, update, delete, or_
+from sqlalchemy import select, insert, update, delete, or_, Integer
 from app.core.table_registry import get_table
 from app.core.code_sequences import writer_lock
 from app.models.employees import Employees
@@ -280,7 +281,9 @@ def adjustment_history(db,code,action,before,after,actor,reason):
     h = get_table(db,"at_emp_shift_log")
     def encode(value):
         return json.dumps(dict(value),ensure_ascii=False,default=str,sort_keys=True) if value is not None else None
-    db.execute(insert(h).values(emp_shift_code=code,action=f"ADJUSTMENT_{action}",
+    # Rebuilt databases use explicit text keys; fresh deployments may use integer identity.
+    key = {} if isinstance(h.c.emp_shift_log_code.type, Integer) else {"emp_shift_log_code": uuid4().hex}
+    db.execute(insert(h).values(**key,emp_shift_code=code,action=f"ADJUSTMENT_{action}",
         before_data=encode(before),after_data=encode(after),change_reason=reason,
         changed_by=actor,changed_at=now()))
 
