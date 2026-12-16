@@ -29,8 +29,8 @@ def create_shift(payload: GroupShiftCreate, db: Session = Depends(get_db), actor
     return shift_create(db, payload, actor.employee_code)
 
 
-from app.schemas.group_scheduling import CalendarCreate, AssignmentCreate, AdjustmentCreate
-from app.services.scheduling.calendar_assignment import calendar_create, assignment_create, adjustment_create
+from app.schemas.group_scheduling import CalendarCreate, CalendarBulkCreate, CalendarUpdate, AssignmentCreate, AdjustmentCreate
+from app.services.scheduling.calendar_assignment import calendar_create, calendar_bulk_create, calendar_update, assignment_create, adjustment_create
 from app.api.endpoints.team_schedules import team_codes
 from .common import Mode
 
@@ -39,6 +39,20 @@ from .common import Mode
 def create_calendar(payload: CalendarCreate, db: Session = Depends(get_db), actor: Employees = None):
     write_access(db,actor,"hr")
     return calendar_create(db,payload,actor.employee_code)
+
+@router.post("/hr/catalog/calendar-items/bulk", status_code=201)
+@authen.employee
+def create_calendar_bulk(payload: CalendarBulkCreate, db: Session = Depends(get_db), actor: Employees = None):
+    write_access(db,actor,"hr")
+    return calendar_bulk_create(db,payload.items,actor.employee_code)
+
+
+@router.put("/hr/catalog/calendar-items/{code}")
+@authen.employee
+def update_calendar(code: str, payload: CalendarUpdate, db: Session = Depends(get_db), actor: Employees = None):
+    write_access(db,actor,"hr")
+    return calendar_update(db,code,payload,actor.employee_code)
+
 
 @router.post("/hr/catalog/employee-group-assignments", status_code=201)
 @authen.employee

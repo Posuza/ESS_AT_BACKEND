@@ -53,6 +53,22 @@ class CalendarCreate(Input):
             raise ValueError("Working days require a shift; off days must omit it")
         return self
 
+class CalendarBulkCreate(Input):
+    items: list[CalendarCreate] = Field(min_length=1, max_length=366)
+
+    @model_validator(mode="after")
+    def unique_days(self):
+        keys = [(item.employee_group_code, item.work_date) for item in self.items]
+        if len(keys) != len(set(keys)):
+            raise ValueError("Duplicate group/calendar dates")
+        return self
+
+
+class CalendarUpdate(CalendarCreate):
+    # Compare the original row to prevent overwriting another HR user's edit.
+    expected: CalendarCreate
+
+
 class AssignmentCreate(Input):
     employee_code: str = Field(min_length=1, max_length=80)
     employee_group_code: str = Field(min_length=1, max_length=80)

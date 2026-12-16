@@ -37,18 +37,36 @@ def ensure_schedule_unused(db, employee, *, days=None, from_date=None):
         if db.execute(stmt.limit(1)).first():
             raise HTTPException(409, "Schedule has attendance or readiness history; use a future date")
 
-def calendar_create(db, payload, actor):
-    writer_lock(db)
-    t = get_table(db,"at_calendar_item")
-    g = get_table(db,"at_employee_group")
-    s = get_table(db,"at_group_shift")
-    v = payload.model_dump()
+def calendar_members(db, group_code, day):
+    a = get_table(db, "at_employee_group_assignment")
+    stamp = datetime.combine(day, time.min)
+    return set(db.scalars(select(a.c.employee_code).where(
+        a.c.employee_group_code == group_code,
+        a.c.is_active == 1,
+        a.c.effective_at <= stamp,
+        or_(a.c.terminated_at.is_(None), a.c.terminated_at > stamp)
+    )))
+
+
+def calendar_guard(db, payload, *, existing=None):
+    if payload.work_date < now().date():
+        raise HTTPException(409, "Past calendar dates are immutable")
+    if existing is not None and payload.work_date <= now().date():
+        raise HTTPException(409, "Only future calendar dates may be edited")
+    g = get_table(db, "at_employee_group")
+    s = get_table(db, "at_group_shift")
     if not one(db,g,"employee_group_code",payload.employee_group_code)["is_active"]:
         raise HTTPException(409,"Inactive group")
-    if db.execute(select(t.c.calendar_item_code).where(
-        t.c.employee_group_code == payload.employee_group_code,
-        t.c.work_date == payload.work_date)).first():
-        raise HTTPException(409,"Calendar day already exists")
+    if existing is not None:
+        adj = get_table(db,"at_emp_shift_adjustment")
+        code = existing["calendar_item_code"]
+        if db.execute(select(adj.c.adjustment_code).where(or_(
+            adj.c.from_calendar_item_code == code,
+            adj.c.to_calendar_item_code == code)).limit(1)).first():
+            raise HTTPException(409,"Calendar date has individual adjustments")
+    members = calendar_members(db,payload.employee_group_code,payload.work_date)
+    for employee in members:
+        ensure_schedule_unused(db,employee,days={payload.work_date})
     if payload.group_shift_code:
         shift = one(db,s,"group_shift_code",payload.group_shift_code)
         if not shift["is_active"] or shift["work_period"] != payload.day_type.removeprefix("WORK_"):
@@ -56,12 +74,70 @@ def calendar_create(db, payload, actor):
         if dt(shift["effective_at"]).date() > payload.work_date or (
             shift["terminated_at"] and dt(shift["terminated_at"]).date() <= payload.work_date):
             raise HTTPException(409,"Shift not effective")
-        db.execute(update(s).where(s.c.group_shift_code == payload.group_shift_code).values(
+    return members
+
+
+def mark_calendar_shift(db, code, actor):
+    if code:
+        s = get_table(db,"at_group_shift")
+        db.execute(update(s).where(s.c.group_shift_code == code).values(
             is_used=1,updated_by=actor,updated_at=now()))
-    v["calendar_item_code"] = next_code(db,t,"calendar_item_code","CI")
-    db.execute(insert(t).values(**v))
-    db.commit()
-    return v
+
+
+def calendar_bulk_create(db, items, actor):
+    """All-or-nothing creation. Existing dates are never overwritten."""
+    writer_lock(db)
+    t = get_table(db,"at_calendar_item")
+    created, affected = [], set()
+    try:
+        for payload in items:
+            members = calendar_guard(db,payload)
+            if db.execute(select(t.c.calendar_item_code).where(
+                t.c.employee_group_code == payload.employee_group_code,
+                t.c.work_date == payload.work_date)).first():
+                raise HTTPException(409,f"Calendar day already exists: {payload.work_date}")
+            v = payload.model_dump()
+            v["calendar_item_code"] = next_code(db,t,"calendar_item_code","CI")
+            db.execute(insert(t).values(**v))
+            mark_calendar_shift(db,payload.group_shift_code,actor)
+            affected.update((employee,payload.work_date) for employee in members)
+            created.append(v)
+        # Validate after staging the complete batch, including adjacent days.
+        for employee,day in sorted(affected):
+            resolve_schedule(db,employee,day)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return created
+
+
+def calendar_create(db, payload, actor):
+    return calendar_bulk_create(db,[payload],actor)[0]
+
+
+def calendar_update(db, code, payload, actor):
+    writer_lock(db)
+    t = get_table(db,"at_calendar_item")
+    try:
+        old = one(db,t,"calendar_item_code",code)
+        expected = payload.expected.model_dump()
+        if any(old[key] != value for key,value in expected.items()):
+            raise HTTPException(409,"Calendar changed. Reload before editing.")
+        if old["employee_group_code"] != payload.employee_group_code or old["work_date"] != payload.work_date:
+            raise HTTPException(422,"Calendar group and date cannot change")
+        members = calendar_guard(db,payload,existing=old)
+        values = payload.model_dump(exclude={"expected"})
+        db.execute(update(t).where(t.c.calendar_item_code==code).values(**values))
+        mark_calendar_shift(db,payload.group_shift_code,actor)
+        for employee in sorted(members):
+            resolve_schedule(db,employee,payload.work_date)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return {**values,"calendar_item_code":code}
+
 
 def assignment_create(db,payload,actor):
     writer_lock(db)
