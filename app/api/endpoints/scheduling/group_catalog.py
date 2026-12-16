@@ -1,0 +1,61 @@
+"""Read canonical scheduling configuration using existing HR/team authorization."""
+from datetime import date
+from typing import Literal
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from app.api.dependencies import authen
+from app.core import get_db
+from app.core.table_registry import get_table
+from app.models.employees import Employees
+from app.api.endpoints.team_schedules import team_codes
+from .common import Mode, access
+
+router = APIRouter()
+Resource = Literal["employee-groups", "group-shifts", "calendar-items",
+                   "employee-group-assignments", "emp-shift-adjustments"]
+TABLES = {
+    "employee-groups": "at_employee_group",
+    "group-shifts": "at_group_shift",
+    "calendar-items": "at_calendar_item",
+    "employee-group-assignments": "at_employee_group_assignment",
+    "emp-shift-adjustments": "at_emp_shift_adjustment",
+}
+
+@router.get("/{mode}/catalog/{resource}")
+@authen.employee
+def list_catalog(mode: Mode, resource: Resource,
+                 employee_code: str | None = None,
+                 employee_group_code: str | None = None,
+                 start: date | None = None, end: date | None = None,
+                 offset: int = Query(0, ge=0),
+                 limit: int = Query(100, ge=1, le=1000),
+                 db: Session = Depends(get_db), actor: Employees = None):
+    access(db, actor, mode)
+    if mode == "team" and resource not in ("employee-group-assignments", "emp-shift-adjustments"):
+        raise HTTPException(403, "Use scoped resolved schedules for team calendar")
+    t = get_table(db, TABLES[resource])
+    stmt = select(t)
+    if resource in ("employee-group-assignments", "emp-shift-adjustments"):
+        a = get_table(db, "at_employee_group_assignment")
+        owner = t.c.employee_code if resource == "employee-group-assignments" else a.c.employee_code
+        if resource == "emp-shift-adjustments":
+            stmt = stmt.join(a, t.c.assignment_code == a.c.assignment_code)
+        if mode == "team":
+            stmt = stmt.where(owner.in_(team_codes(db, actor)))
+        if employee_code is not None:
+            stmt = stmt.where(owner == employee_code)
+    if employee_group_code is not None and "employee_group_code" in t.c:
+        stmt = stmt.where(t.c.employee_group_code == employee_group_code)
+    if resource == "calendar-items":
+        if start and end and start > end:
+            raise HTTPException(422, "Invalid date range")
+        if start:
+            stmt = stmt.where(t.c.work_date >= start)
+        if end:
+            stmt = stmt.where(t.c.work_date <= end)
+        stmt = stmt.order_by(t.c.work_date, t.c.calendar_item_code)
+    else:
+        stmt = stmt.order_by(*t.primary_key.columns)
+    rows = db.execute(stmt.offset(offset).limit(limit)).mappings().all()
+    return [dict(row) for row in rows]
