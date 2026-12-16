@@ -119,15 +119,15 @@ def sync_attendance_lifecycle(db,record_code):
     """Replace former SQLite punch-usage and parent lifecycle triggers in the write transaction."""
     db.flush()
     records=get_table(db,'at_time_record')
-    shifts=get_table(db,'at_emp_shift')
     events=get_table(db,'at_time_checkout')
     parent=db.execute(select(records).where(records.c.time_record_code==record_code)).mappings().one()
     if parent['checkout'] is not None and parent['checkin'] is None:
         raise HTTPException(409,'Checkout requires check-in')
     if parent['emp_shift_code'] is not None:
-        shift=db.execute(select(shifts).where(shifts.c.emp_shift_code==parent['emp_shift_code'])).mappings().one_or_none()
-        if not shift or shift['employee_code']!=parent['employee_code'] or str(shift['work_date'])!=str(parent['work_date']) or shift['shift_type']!='WORK' or shift['status']!='ACTIVE':
-            raise HTTPException(409,'Attendance requires an active matching WORK shift')
+        day = date.fromisoformat(str(parent['work_date']))
+        plan = recorded_attendance_plan(db,record_code,parent['employee_code'],day,parent['emp_shift_code'])
+        if not plan or plan.day_type != 'WORK':
+            raise HTTPException(409,'Attendance requires a matching recorded WORK snapshot')
         day=date.fromisoformat(str(parent['work_date']))
         def parse(value):
             if value is None: return None
@@ -141,9 +141,42 @@ def sync_attendance_lifecycle(db,record_code):
             co+=timedelta(days=1)
         if ci and co and co<ci:
             raise HTTPException(409,'Checkout precedes check-in')
-        values={}
-        for key,value in [('checkin_used_at',ci),('checkout_used_at',co)]:
-            values[key]=value if value is None or isinstance(shifts.c[key].type,DateTime) else value.isoformat(sep=' ')
-        db.execute(update(shifts).where(shifts.c.emp_shift_code==parent['emp_shift_code']).values(**values))
+        if ci and not parent['is_deleted'] and parent['is_active']:
+            mark_group_schedule_used(db,plan.snapshot or {},parent['employee_code'])
     if parent['is_deleted'] or not parent['is_active']:
         db.execute(update(events).where(events.c.time_record_code==record_code).values(is_active=0,is_deleted=1 if parent['is_deleted'] else events.c.is_deleted))
+
+
+def mark_group_schedule_used(db,snapshot,employee_code):
+    """Lock only the canonical records captured by a successful attendance write.
+
+    No separate commit: rollback of the punch rolls back these usage flags.
+    Older snapshots have no canonical assignment identity and are left intact.
+    """
+    assignment_code = snapshot.get("assignment_code")
+    if not assignment_code:
+        return
+    assignments = get_table(db,"at_employee_group_assignment")
+    assignment = db.execute(select(assignments).where(
+        assignments.c.assignment_code==assignment_code,
+        assignments.c.employee_code==employee_code)).mappings().one_or_none()
+    if assignment is None:
+        raise HTTPException(409,"Recorded group assignment is missing")
+    db.execute(update(assignments).where(
+        assignments.c.assignment_code==assignment_code).values(is_used=1))
+    shift_code = snapshot.get("group_shift_code")
+    if shift_code:
+        shifts = get_table(db,"at_group_shift")
+        if db.execute(select(shifts.c.group_shift_code).where(
+            shifts.c.group_shift_code==shift_code)).scalar_one_or_none() is None:
+            raise HTTPException(409,"Recorded group shift is missing")
+        db.execute(update(shifts).where(shifts.c.group_shift_code==shift_code).values(is_used=1))
+    codes = set(snapshot.get("adjustment_codes") or [])
+    if codes:
+        adjustments = get_table(db,"at_emp_shift_adjustment")
+        criteria = (adjustments.c.assignment_code==assignment_code,
+                    adjustments.c.adjustment_code.in_(codes))
+        found = set(db.scalars(select(adjustments.c.adjustment_code).where(*criteria)))
+        if found != codes:
+            raise HTTPException(409,"Recorded adjustment is missing")
+        db.execute(update(adjustments).where(*criteria).values(is_used=1))

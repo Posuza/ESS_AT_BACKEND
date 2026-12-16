@@ -55,9 +55,11 @@ def punch_plan(db, employee, day, session_id):
 
 def record_plan(db, record):
     if record.schedule_session_id is not None:
-        plan = resolve_attendance_plan(db, record.employee_code, record.work_date, session_id=record.emp_shift_code)
+        from app.services.attendance_persistence import recorded_attendance_plan
+        plan = recorded_attendance_plan(db, record.time_record_code, record.employee_code,
+                                        record.work_date, record.emp_shift_code)
         if plan is None or plan.day_type != 'WORK':
-            raise HTTPException(409, 'Attendance requires an active matching WORK shift')
+            raise HTTPException(409, 'Attendance requires a matching recorded WORK snapshot')
         return plan
     # Never silently attach an old attendance record to a new session.
     if published_plans(db,record.employee_code,record.work_date):
