@@ -114,6 +114,8 @@ def validate_adjustment(db,payload,allowed_employees=None):
     base = resolve_schedule(db,employee,dates[payload.from_calendar_item_code])
     if not base or base["assignment_code"] != payload.assignment_code:
         raise HTTPException(409,"Assignment cannot be resolved")
+    if payload.adjustment_type in ("OT_CHANGE","OT_CANCEL") and payload.from_start_at is None and base["ot_type"] != "FLEXIBLE":
+        raise HTTPException(409,"An existing flexible OT configuration is required")
     if payload.adjustment_type == "OFF_DAY_SWAP":
         # Both future dates are resolved; historical worked date is untouched.
         # Require a prior day swap (or its correction) that granted this day off.
@@ -126,7 +128,7 @@ def validate_adjustment(db,payload,allowed_employees=None):
                 (t.c.adjustment_type == "DAY_SWAP") & (t.c.from_calendar_item_code == source),
                 (t.c.adjustment_type == "OFF_DAY_SWAP") & (t.c.to_calendar_item_code == source),
             ))).mappings().all()
-        if not prior or base["work_periods"] or base["overtime_periods"]:
+        if not prior or base["work_periods"] or base["ot_type"] != "NONE":
             raise HTTPException(409,"No remaining swapped day-off entitlement")
         # The reinstated interval must match a previous removal on that date.
         if not any(
@@ -136,7 +138,7 @@ def validate_adjustment(db,payload,allowed_employees=None):
             for row in prior):
             raise HTTPException(409,"Restored work must match original swapped interval")
         target = resolve_schedule(db,employee,dates[payload.to_calendar_item_code])
-        if not target or target["assignment_code"] != payload.assignment_code or target["overtime_periods"] or target["work_periods"] != [
+        if not target or target["assignment_code"] != payload.assignment_code or target["ot_type"] != "NONE" or target["work_periods"] != [
             {"start_at":payload.to_start_at.isoformat(),"end_at":payload.to_end_at.isoformat()}]:
             raise HTTPException(409,"Replacement day must be a complete working day without OT")
     elif payload.from_start_at:

@@ -46,7 +46,7 @@ def combine(periods):
     return result
 
 
-def apply_adjustments(code, work, overtime, adjustments):
+def apply_adjustments(code, work, overtime, adjustments, *, flexible=False, return_mode=False):
     """Apply each adjustment to the result of its predecessors."""
     work, overtime = list(work), list(overtime)
     # OT changes apply in creation order, so existing added OT can be changed.
@@ -69,22 +69,30 @@ def apply_adjustments(code, work, overtime, adjustments):
         if target and kind in {"DAY_SWAP", "TIME_SWAP", "SHIFT_SWAP", "TIME_CHANGE"}:
             work = combine(work + [(dt(row["to_start_at"]), dt(row["to_end_at"]))])
         if source and kind == "OFF_DAY_SWAP":
-            if work or overtime:
+            if work or overtime or flexible:
                 raise HTTPException(409, "Original day off is no longer available")
             work = combine([(dt(row["from_start_at"]), dt(row["from_end_at"]))])
         if target and kind == "OFF_DAY_SWAP":
             a,b = dt(row["to_start_at"]),dt(row["to_end_at"])
-            if work != [(a,b)] or overtime:
+            if work != [(a,b)] or overtime or flexible:
                 raise HTTPException(409, "Replacement day must be a complete working day without OT")
             work = []
         if source and kind in {"OT_CHANGE", "OT_CANCEL"}:
             a, b = dt(row["from_start_at"]), dt(row["from_end_at"])
-            if not a or not b or not any(x <= a and b <= y for x,y in overtime):
+            if flexible and a is None and b is None:
+                flexible = False
+            elif not a or not b or not any(x <= a and b <= y for x,y in overtime):
                 raise HTTPException(409, "Source overtime interval is not available")
-            overtime = subtract(overtime, a, b)
+            else:
+                overtime = subtract(overtime, a, b)
         if target and kind in {"OT_ADD", "OT_CHANGE"}:
-            if row["ot_mode"] != "FIXED":
-                raise HTTPException(409, "Flexible overtime requires a separate calculation rule")
+            if row["ot_mode"] == "FLEXIBLE":
+                if flexible or overtime or row["ot_duration"] is not None or row["to_start_at"] is not None or row["to_end_at"] is not None:
+                    raise HTTPException(409, "Flexible OT cannot coexist with fixed OT or a duration limit")
+                flexible = True
+                continue
+            if row["ot_mode"] != "FIXED" or flexible:
+                raise HTTPException(409, "Invalid or conflicting overtime mode")
             a, b = dt(row["to_start_at"]), dt(row["to_end_at"])
             if not a or not b or (b-a).total_seconds() != int(row["ot_duration"] or 0)*60:
                 raise HTTPException(409, "Invalid fixed overtime duration")
@@ -93,6 +101,10 @@ def apply_adjustments(code, work, overtime, adjustments):
     overtime = combine(overtime)
     if any(a < d and c < b for a,b in work for c,d in overtime):
         raise HTTPException(409, "Overtime overlaps working interval")
+    if flexible and not work:
+        raise HTTPException(409, "Flexible OT requires a working period")
+    if return_mode:
+        return work, overtime, "FLEXIBLE" if flexible else ("FIXED" if overtime else "NONE")
     return work, overtime
 
 
@@ -128,6 +140,7 @@ def resolve_schedule(db, employee_code: str, work_date: date):
     code = item["calendar_item_code"]
     work, overtime = [], []
     shift = None
+    flexible = False
     if item["day_type"] in {"WORK_FULL", "WORK_HALF_FIRST", "WORK_HALF_SECOND"}:
         shift = db.execute(select(shifts).where(
             shifts.c.group_shift_code == item["group_shift_code"])).mappings().first()
@@ -153,6 +166,10 @@ def resolve_schedule(db, employee_code: str, work_date: date):
             if minutes <= 0:
                 raise HTTPException(409, "Invalid fixed overtime duration")
             overtime = [(b,b+timedelta(minutes=minutes))]
+        elif shift["ot_type"] == "FLEXIBLE":
+            if shift["ot_duration"] is not None:
+                raise HTTPException(409, "Flexible OT must not have a duration limit")
+            flexible = True
         elif shift["ot_type"] != "NONE":
             raise HTTPException(409, "Unsupported base overtime mode")
     elif item["day_type"] not in {"OFF","HOLIDAY"} or item["group_shift_code"]:
@@ -162,7 +179,7 @@ def resolve_schedule(db, employee_code: str, work_date: date):
         or_(adjustments.c.from_calendar_item_code == code,
             adjustments.c.to_calendar_item_code == code)
     ).order_by(adjustments.c.adjustment_code)).mappings().all()
-    work, overtime = apply_adjustments(code, work, overtime, changes)
+    work, overtime, ot_type = apply_adjustments(code, work, overtime, changes, flexible=flexible, return_mode=True)
     def intervals(values):
         return [{"start_at":a.isoformat(), "end_at":b.isoformat()} for a,b in values]
     return {
@@ -174,6 +191,9 @@ def resolve_schedule(db, employee_code: str, work_date: date):
         "day_type": "WORK" if work or overtime else (
             item["day_type"] if not changes else "OFF"),
         "work_periods": intervals(work), "overtime_periods": intervals(overtime),
+        "ot_type": ot_type,
+        "ot_duration": sum(int((b-a).total_seconds()//60) for a,b in overtime) if ot_type == "FIXED" else None,
+        "flexible_ot_start_at": work[-1][1].isoformat() if ot_type == "FLEXIBLE" else None,
         "adjustment_codes": [r["adjustment_code"] for r in changes],
         "source": "ADJUSTMENT" if changes else "CALENDAR",
         "attendance_rules_configured": False,

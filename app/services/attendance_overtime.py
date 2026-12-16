@@ -21,7 +21,7 @@ def calculate_overtime_minutes(
     overtime_start: time | None,
     overtime_end: time | None,
 ) -> int:
-    if not checkin or not checkout or not shift_start or not shift_end or overtime_mode not in {"FIXED", "ADDITIONAL"}:
+    if not checkin or not checkout or not shift_start or not shift_end or overtime_mode not in {"FIXED", "FLEXIBLE", "ADDITIONAL"}:
         return 0
 
     try:
@@ -38,7 +38,8 @@ def calculate_overtime_minutes(
     if shift_end <= shift_start:
         shift_end_at += timedelta(days=1)
 
-    if overtime_mode == "ADDITIONAL":
+    if overtime_mode in {"FLEXIBLE", "ADDITIONAL"}:
+        # ADDITIONAL is read-only historical terminology.
         overtime_start_at = shift_end_at
         overtime_end_at = checkout_at
     else:

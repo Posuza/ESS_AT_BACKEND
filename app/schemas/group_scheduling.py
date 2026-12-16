@@ -20,7 +20,7 @@ class GroupShiftCreate(Input):
     shift_name: str = Field(min_length=1, max_length=255)
     plan_check_in: time
     plan_check_out: time
-    ot_type: Literal["NONE", "FIXED"]
+    ot_type: Literal["NONE", "FIXED", "FLEXIBLE"]
     ot_duration: int | None = Field(default=None, ge=1, le=2880)
     effective_at: datetime
 
@@ -33,7 +33,7 @@ class GroupShiftCreate(Input):
         if self.duration_type == 24 and self.plan_check_out < self.plan_check_in:
             raise ValueError("Overnight shift requires 48-hour duration type")
         if (self.ot_type == "FIXED") != (self.ot_duration is not None):
-            raise ValueError("Fixed OT requires duration; NONE must omit duration")
+            raise ValueError("Fixed OT requires duration; NONE and FLEXIBLE must omit duration")
         period = self.work_period.replace("_", "-")
         if not self.group_shift_code.endswith(f"-{period}-{self.version}"):
             raise ValueError("Shift code must include period and version")
@@ -73,7 +73,7 @@ class AdjustmentCreate(Input):
     to_calendar_item_code: str | None = Field(default=None, max_length=80)
     to_start_at: datetime | None = None
     to_end_at: datetime | None = None
-    ot_mode: Literal["FIXED", "NONE"] | None = None
+    ot_mode: Literal["FIXED", "NONE", "FLEXIBLE"] | None = None
     ot_duration: int | None = Field(default=None, ge=1, le=2880)
     reason: str = Field(min_length=1, max_length=2000)
 
@@ -85,13 +85,16 @@ class AdjustmentCreate(Input):
             if a is not None and (a.tzinfo or b.tzinfo or b <= a):
                 raise ValueError("Invalid Bangkok-local interval")
         kind = self.adjustment_type
-        if kind in ("OT_ADD", "OT_CHANGE"):
-            if (kind == "OT_ADD" and self.from_start_at is not None) or (kind == "OT_CHANGE" and self.from_start_at is None) or self.to_calendar_item_code != self.from_calendar_item_code or not self.to_start_at or self.ot_mode != "FIXED" or not self.ot_duration:
+        if kind in ("OT_ADD", "OT_CHANGE") and self.ot_mode == "FLEXIBLE":
+            if self.to_calendar_item_code != self.from_calendar_item_code or self.to_start_at or self.ot_duration is not None or (kind == "OT_ADD" and self.from_start_at):
+                raise ValueError("Flexible OT has no fixed destination interval or duration")
+        elif kind in ("OT_ADD", "OT_CHANGE"):
+            if (kind == "OT_ADD" and self.from_start_at is not None) or self.to_calendar_item_code != self.from_calendar_item_code or not self.to_start_at or self.ot_mode != "FIXED" or not self.ot_duration:
                 raise ValueError("Fixed OT requires a destination interval on the same calendar day")
             if (self.to_end_at-self.to_start_at).total_seconds() != self.ot_duration*60:
                 raise ValueError("OT duration mismatch")
         elif kind == "OT_CANCEL":
-            if not self.from_start_at or self.to_calendar_item_code or self.to_start_at or self.ot_mode not in (None, "NONE") or self.ot_duration:
+            if self.to_calendar_item_code or self.to_start_at or self.ot_mode not in (None, "NONE") or self.ot_duration:
                 raise ValueError("OT cancellation requires an existing OT interval and no destination")
         else:
             if not self.from_start_at or self.ot_mode or self.ot_duration:
