@@ -17,7 +17,6 @@ from .divisions import router as divisions_router
 from .employees import router as employees_router
 from .password import router as password_router
 from .route import router as route_router
-from .scheduling.shift_template import router as shift_template_router
 from .site_location import router as site_location_router
 from .time_record import router as time_record_router
 
@@ -66,7 +65,6 @@ api_router.include_router(
     tags=["routes"],
 )
 
-api_router.include_router(shift_template_router, prefix="/shift-templates", tags=["shift_templates"])
 
 api_router.include_router(
     site_location_router,
