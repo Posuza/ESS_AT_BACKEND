@@ -66,14 +66,14 @@ class AssignmentCreate(Input):
 
 class AdjustmentCreate(Input):
     assignment_code: str = Field(min_length=1, max_length=80)
-    adjustment_type: Literal["LEAVE", "DAY_SWAP", "TIME_SWAP", "TIME_CHANGE", "OT_ADD"]
+    adjustment_type: Literal["LEAVE", "DAY_SWAP", "TIME_SWAP", "TIME_CHANGE", "OT_ADD", "OT_CHANGE", "OT_CANCEL"]
     from_calendar_item_code: str = Field(min_length=1, max_length=80)
     from_start_at: datetime | None = None
     from_end_at: datetime | None = None
     to_calendar_item_code: str | None = Field(default=None, max_length=80)
     to_start_at: datetime | None = None
     to_end_at: datetime | None = None
-    ot_mode: Literal["FIXED"] | None = None
+    ot_mode: Literal["FIXED", "NONE"] | None = None
     ot_duration: int | None = Field(default=None, ge=1, le=2880)
     reason: str = Field(min_length=1, max_length=2000)
 
@@ -85,11 +85,14 @@ class AdjustmentCreate(Input):
             if a is not None and (a.tzinfo or b.tzinfo or b <= a):
                 raise ValueError("Invalid Bangkok-local interval")
         kind = self.adjustment_type
-        if kind == "OT_ADD":
-            if self.from_start_at or self.to_calendar_item_code != self.from_calendar_item_code or not self.to_start_at or self.ot_mode != "FIXED" or not self.ot_duration:
+        if kind in ("OT_ADD", "OT_CHANGE"):
+            if (kind == "OT_ADD" and self.from_start_at is not None) or (kind == "OT_CHANGE" and self.from_start_at is None) or self.to_calendar_item_code != self.from_calendar_item_code or not self.to_start_at or self.ot_mode != "FIXED" or not self.ot_duration:
                 raise ValueError("Fixed OT requires a destination interval on the same calendar day")
             if (self.to_end_at-self.to_start_at).total_seconds() != self.ot_duration*60:
                 raise ValueError("OT duration mismatch")
+        elif kind == "OT_CANCEL":
+            if not self.from_start_at or self.to_calendar_item_code or self.to_start_at or self.ot_mode not in (None, "NONE") or self.ot_duration:
+                raise ValueError("OT cancellation requires an existing OT interval and no destination")
         else:
             if not self.from_start_at or self.ot_mode or self.ot_duration:
                 raise ValueError("Working interval required; OT fields must be empty")

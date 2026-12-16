@@ -115,7 +115,8 @@ def adjustment_create(db,payload,actor,allowed_employees=None):
     if not base or base["assignment_code"] != payload.assignment_code:
         raise HTTPException(409,"Assignment cannot be resolved")
     if payload.from_start_at:
-        periods = [(dt(p["start_at"]),dt(p["end_at"])) for p in base["work_periods"]]
+        key = "overtime_periods" if payload.adjustment_type in ("OT_CHANGE","OT_CANCEL") else "work_periods"
+        periods = [(dt(p["start_at"]),dt(p["end_at"])) for p in base[key]]
         if not any(x<=payload.from_start_at and payload.from_end_at<=y for x,y in periods):
             raise HTTPException(409,"Source interval is not available")
         if payload.adjustment_type=="DAY_SWAP" and periods!=[(payload.from_start_at,payload.from_end_at)]:

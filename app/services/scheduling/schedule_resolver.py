@@ -49,7 +49,12 @@ def combine(periods):
 def apply_adjustments(code, work, overtime, adjustments):
     """Apply removals before additions, including both sides of a swap."""
     work, overtime = list(work), list(overtime)
-    additions, ot_changes = [], []
+    additions = []
+    # OT changes apply in creation order, so existing added OT can be changed.
+    def sequence(row):
+        code = str(row.get("adjustment_code", ""))
+        return (str(row.get("created_at") or ""), int(code[3:]) if code.startswith("ADJ") and code[3:].isdigit() else 0, code)
+    adjustments = sorted(adjustments, key=sequence)
     for row in adjustments:
         kind = row["adjustment_type"]
         source = row["from_calendar_item_code"] == code
@@ -63,16 +68,19 @@ def apply_adjustments(code, work, overtime, adjustments):
         if target and kind in {"DAY_SWAP", "TIME_SWAP", "SHIFT_SWAP", "TIME_CHANGE"}:
             additions.append((dt(row["to_start_at"]), dt(row["to_end_at"])))
         if source and kind in {"OT_CHANGE", "OT_CANCEL"}:
-            overtime = []
+            a, b = dt(row["from_start_at"]), dt(row["from_end_at"])
+            if not a or not b or not any(x <= a and b <= y for x,y in overtime):
+                raise HTTPException(409, "Source overtime interval is not available")
+            overtime = subtract(overtime, a, b)
         if target and kind in {"OT_ADD", "OT_CHANGE"}:
             if row["ot_mode"] != "FIXED":
                 raise HTTPException(409, "Flexible overtime requires a separate calculation rule")
             a, b = dt(row["to_start_at"]), dt(row["to_end_at"])
             if not a or not b or (b-a).total_seconds() != int(row["ot_duration"] or 0)*60:
                 raise HTTPException(409, "Invalid fixed overtime duration")
-            ot_changes.append((a, b))
+            overtime = combine(overtime + [(a, b)])
     work = combine(work + additions)
-    overtime = combine(overtime + ot_changes)
+    overtime = combine(overtime)
     if any(a < d and c < b for a,b in work for c,d in overtime):
         raise HTTPException(409, "Overtime overlaps working interval")
     return work, overtime
