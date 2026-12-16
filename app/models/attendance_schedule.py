@@ -94,7 +94,7 @@ class AttendanceScheduleItem(LegacyBase):
     )
 
 
-class ScheduleDesign(Base):
+class ScheduleDesign(LegacyBase):
     __tablename__ = "at_schedule_template"
     __table_args__ = {"implicit_returning": False}
     schedule_template_code: Mapped[str] = mapped_column(String(80), primary_key=True, nullable=False)
@@ -113,7 +113,7 @@ class ScheduleDesign(Base):
     design_code = synonym("schedule_template_code")
 
 
-class ScheduleDesignItem(Base):
+class ScheduleDesignItem(LegacyBase):
     __tablename__ = "at_schedule_template_item"
     schedule_template_item_code: Mapped[str] = mapped_column(String(80), primary_key=True, nullable=False)
     design_item_id = synonym("schedule_template_item_code")

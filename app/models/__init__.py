@@ -54,3 +54,5 @@ __all__ = [
 # Core tables used by reflected services must also be registered for DDL.
 from . import attendance_tables  # noqa: F401,E402
 from .work_readiness import WorkReadiness  # noqa: F401,E402
+
+from . import group_scheduling  # noqa: F401,E402

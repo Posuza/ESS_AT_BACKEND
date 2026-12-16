@@ -15,10 +15,10 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, synonym
 
 from app.core.constants import DBConstants
-from app.core.orm import Base
+from app.core.orm import LegacyBase
 
 
-class ShiftTemplate(Base):
+class ShiftTemplate(LegacyBase):
     __tablename__ = "at_shift_template"
     __table_args__ = {"implicit_returning": False}
 
