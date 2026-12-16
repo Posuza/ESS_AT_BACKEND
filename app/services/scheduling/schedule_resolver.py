@@ -14,7 +14,17 @@ def dt(value):
 
 
 def clock(value):
-    return time.fromisoformat(str(value))
+    # MySQL drivers may return TIME as timedelta rather than datetime.time.
+    if isinstance(value, time):
+        return value
+    if isinstance(value, timedelta):
+        if not timedelta(0) <= value < timedelta(days=1):
+            raise HTTPException(409, "Invalid shift clock")
+        return (datetime.min + value).time()
+    try:
+        return time.fromisoformat(str(value))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(409, "Invalid shift clock") from exc
 
 
 def subtract(periods, start, end):
@@ -134,8 +144,10 @@ def resolve_schedule(db, employee_code: str, work_date: date):
     items = db.execute(select(calendar).where(
         calendar.c.employee_group_code == group["employee_group_code"],
         calendar.c.work_date == work_date)).mappings().all()
+    if not items:
+        return None
     if len(items) != 1:
-        raise HTTPException(409, "Missing or duplicate calendar item")
+        raise HTTPException(409, "Duplicate calendar item")
     item = items[0]
     code = item["calendar_item_code"]
     work, overtime = [], []
@@ -188,6 +200,7 @@ def resolve_schedule(db, employee_code: str, work_date: date):
         "employee_group_code": group["employee_group_code"],
         "calendar_item_code": code, "group_shift_code": item["group_shift_code"],
         "duration_type": int(shift["duration_type"]) if shift else (48 if any(b.date()>work_date for a,b in work+overtime) else 24),
+        "shift_name": shift["shift_name"] if shift else None,
         "base_day_type": item["day_type"],
         "day_type": "WORK" if work or overtime else (
             item["day_type"] if not changes else "OFF"),

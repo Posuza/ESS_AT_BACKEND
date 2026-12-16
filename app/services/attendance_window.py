@@ -40,6 +40,7 @@ def resolve_punch_time(
         (value,)
         if has_explicit_date
         else (
+            datetime.combine(work_date - timedelta(days=1), value.time()),
             datetime.combine(work_date, value.time()),
             datetime.combine(work_date + timedelta(days=1), value.time()),
         )

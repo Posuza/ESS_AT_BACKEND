@@ -35,7 +35,11 @@ def stage_checkin(db, values):
         if snapshot and snapshot.get('assignment_code'):
             if not snapshot.get('attendance_rules_configured'):
                 raise HTTPException(409,'Group attendance rules are not configured')
-            values.update(planned_overtime_mode=snapshot.get('overtime_mode'),
+            values.update(planned_start_at=plan.planned_start_at,
+                          planned_end_at=plan.planned_end_at,
+                          planned_day_type=plan.day_type,
+                          planned_work_mode=plan.work_mode,
+                          planned_overtime_mode=snapshot.get('overtime_mode'),
                           planned_overtime_start_at=datetime.fromisoformat(snapshot['overtime_start_at']) if snapshot.get('overtime_start_at') else None,
                           planned_overtime_end_at=datetime.fromisoformat(snapshot['overtime_end_at']) if snapshot.get('overtime_end_at') else None)
     record=TimeRecord(**values)

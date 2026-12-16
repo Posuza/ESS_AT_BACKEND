@@ -28,3 +28,11 @@ def test_ot_add_preserves_base():
 def test_midday_leave_splits_work():
     assert apply_adjustments("CI1",[(d(8),d(17))],[],
         [row("LEAVE",a=d(10),b=d(11))])[0]==[(d(8),d(10)),(d(11),d(17))]
+
+
+def test_mysql_time_values():
+    from datetime import time,timedelta
+    from app.services.scheduling.schedule_resolver import clock
+    assert clock(timedelta(hours=8,minutes=30))==time(8,30)
+    assert clock(time(8,30))==time(8,30)
+    assert clock("08:30:00")==time(8,30)

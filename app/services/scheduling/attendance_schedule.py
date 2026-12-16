@@ -156,10 +156,10 @@ def group_plans(resolved, employee_code, work_date):
     code = "GS" + sha256(identity.encode()).hexdigest()[:48]
     fixed = resolved["overtime_periods"]
     data = {**resolved,"emp_shift_code":code,"session_id":code,"day_item_code":code,
-            "day_code":code,"shift_type":"WORK" if periods else "REST",
+            "day_code":code,"shift_type":"WORK" if periods else (resolved["day_type"] if resolved["day_type"] in {"OFF","HOLIDAY"} else "REST"),
             "emp_shift_log_code":None,"schedule_code":resolved["employee_group_code"],
             "schedule_name":resolved["employee_group_code"],
-            "shift_name":resolved.get("group_shift_code") or resolved["day_type"],
+            "shift_name":resolved.get("shift_name") or resolved.get("group_shift_code") or resolved["day_type"],
             "planned_start_at":periods[0]["start_at"] if periods else None,
             "planned_end_at":periods[-1]["end_at"] if periods else None,
             "overtime_mode":resolved["ot_type"],
