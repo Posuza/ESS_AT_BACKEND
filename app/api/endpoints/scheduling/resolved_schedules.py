@@ -1,5 +1,8 @@
 """Read-only resolved schedules, using existing employee authentication and scope."""
 from datetime import date, timedelta
+import json
+from sqlalchemy import select
+from app.core.table_registry import get_table
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from app.api.dependencies import authen
@@ -72,3 +75,35 @@ def monthly_adjustments(mode: Mode, employee_code: str, start: date, end: date,
     # including when an adjustment causes a conflict.
     return [row for row in resolve_range(db, employee_code, start, end)
             if row["error"] or (row["schedule"] and row["schedule"]["adjustment_codes"])]
+
+
+@router.get("/{mode}/monthly-adjustment-history")
+@authen.employee
+def monthly_adjustment_history(mode: Mode, employee_code: str, start: date, end: date,
+                               db: Session = Depends(get_db), actor: Employees = None):
+    check_employee_scope(db, actor, mode, employee_code)
+    if not 1 <= (end-start).days+1 <= 31:
+        raise HTTPException(422, "Select a date range of 1 to 31 days")
+    assignments = get_table(db, "at_employee_group_assignment")
+    calendar = get_table(db, "at_calendar_item")
+    history = get_table(db, "at_emp_shift_log")
+    owners = set(db.scalars(select(assignments.c.assignment_code).where(assignments.c.employee_code==employee_code)))
+    if not owners:
+        return {}
+    dates = dict(db.execute(select(calendar.c.calendar_item_code,calendar.c.work_date).where(calendar.c.work_date.between(start,end))).all())
+    result = {}
+    for row in db.execute(select(history).where(history.c.action.in_(("ADJUSTMENT_CREATE","ADJUSTMENT_UPDATE","ADJUSTMENT_CANCEL"))).order_by(history.c.changed_at.desc(),history.c.emp_shift_log_code.desc())).mappings():
+        affected = set()
+        for key in ("before_data","after_data"):
+            try:
+                data = row[key] if isinstance(row[key],dict) else json.loads(row[key] or "null")
+            except (TypeError,ValueError):
+                continue
+            if not isinstance(data,dict) or data.get("assignment_code") not in owners:
+                continue
+            for field in ("from_calendar_item_code","to_calendar_item_code"):
+                if data.get(field) in dates:
+                    affected.add(str(dates[data[field]]))
+        for day in affected:
+            result.setdefault(day,[]).append(dict(row))
+    return result
