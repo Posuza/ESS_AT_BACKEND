@@ -159,11 +159,15 @@ def get_catalog_rows(db: Session, section: AdminCatalogSection) -> list[dict]:
     return rows
 
 
-def get_admin_workspace_data(db: Session, actor_code: str) -> dict:
+def get_group_shifts(db: Session) -> list[dict]:
     shift_table = get_table(db,"at_group_shift")
-    shifts = [dict(row) for row in db.execute(
-        select(shift_table).order_by(shift_table.c.group_shift_code).limit(500)
+    return [dict(row) for row in db.execute(
+        select(shift_table).order_by(shift_table.c.group_shift_code)
     ).mappings()]
+
+
+def get_admin_workspace_data(db: Session, actor_code: str) -> dict:
+    shifts = get_group_shifts(db)
     return {
         "actor": actor_code,
         "employees": get_catalog_rows(db, "employees"),

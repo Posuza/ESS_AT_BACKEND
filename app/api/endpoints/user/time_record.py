@@ -29,7 +29,6 @@ from app.schemas.time_record import (
 from app.services.time_record import TimeRecordService
 from app.services.attendance_schedule import resolve_attendance_plan
 from app.services.attendance_window import build_attendance_window
-from app.models.shift import Shift
 from app.models.time_record import TimeRecord
 from sqlalchemy import select
 

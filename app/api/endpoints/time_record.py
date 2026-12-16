@@ -33,7 +33,6 @@ from app.services.attendance_window import build_attendance_window, build_plan_w
 from app.services.attendance_window import build_recording_window
 from app.services.session_attendance import selected_plan, punch_plan
 from app.services.work_readiness import is_ready_for_work_date
-from app.models.shift import Shift
 from app.models.time_record import TimeRecord
 from app.models.time_checkout import TimeCheckout
 from app.schemas.time_checkout import TimeCheckoutResponse

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, time
 from typing import Literal, TypeAlias
 
 from pydantic import BaseModel, ConfigDict
@@ -117,14 +117,23 @@ AdminCatalogItem: TypeAlias = (
 
 
 class ShiftCatalogItem(CatalogItem):
-    shift_id: str
+    group_shift_code: str
+    version: str
+    work_period: str
+    duration_type: int
     shift_name: str
-    shift_code: str
-    start_time: str
-    end_time: str
+    plan_check_in: time
+    plan_check_out: time
+    ot_type: str
+    ot_duration: int | None
+    effective_at: datetime
+    terminated_at: datetime | None
+    is_used: bool
     is_active: bool
-    effective_from: date
-    effective_to: date | None
+    created_by: str
+    created_at: datetime
+    updated_by: str | None
+    updated_at: datetime | None
 
 
 class AdminWorkspaceResponse(BaseModel):
