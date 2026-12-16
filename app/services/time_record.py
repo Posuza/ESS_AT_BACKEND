@@ -417,11 +417,11 @@ class TimeRecordService:
         from types import SimpleNamespace
         from app.services.location_authorization import uses_direct_locations
         planned_mode = getattr(plan, kind + '_location_type', None)
-        if planned_mode in ('GROUP_ASSIGNMENT','MULTI_GROUP_ASSIGNMENT') or (plan is not None and planned_mode == 'UNSPECIFIED' and uses_direct_locations(db)):
+        if plan is not None and uses_direct_locations(db):
             from app.services.attendance_group_gate import policy_group_sites
             actual_lat,actual_lng=TimeRecordService._coerce_current_coordinates(latitude,longitude)
-            policy = 'GROUP_ASSIGNMENT' if planned_mode == 'UNSPECIFIED' else planned_mode
-            group = (plan.snapshot or {}).get(kind + '_group_code')
+            policy = 'GROUP_ASSIGNMENT'
+            group = None
             sites = policy_group_sites(db, plan.employee_code, plan.work_date, policy, group)
             if selected_location_id is not None:
                 sites = [site for site in sites if site.location_id == selected_location_id]
@@ -662,8 +662,8 @@ class TimeRecordService:
         checkin_location_type = punch_location_type(db, payload.employee_code, plan.checkin_location_type if plan is not None else "SPECIFIED", payload.selected_location_id)
         if checkin_location_type == "UNSPECIFIED":
             require_outside_permission(db, payload.employee_code)
-            if not (payload.checkin_remark or plan.reason) or not (payload.images_checkin_1 or payload.images_checkin_2):
-                raise HTTPException(status_code=400, detail="Unregistered check-in requires a reason and photo")
+            if not (payload.images_checkin_1 or payload.images_checkin_2):
+                raise HTTPException(status_code=400, detail="Check-in requires a photo")
             site_location = None
         elif plan is not None and plan.work_mode == "WFH" and plan.checkin_location_id is None and checkin_location_type not in ("GROUP_ASSIGNMENT", "MULTI_GROUP_ASSIGNMENT"):
             raise HTTPException(status_code=403, detail="WFH check-in location is not configured")
@@ -736,9 +736,6 @@ class TimeRecordService:
             group_code = None
         else:
             group_code = validate_group_location(db, payload.employee_code, payload.work_date, site_location)
-            if getattr(plan, 'checkin_location_type', None) in ('GROUP_ASSIGNMENT', 'MULTI_GROUP_ASSIGNMENT'):
-                from app.services.attendance_group_gate import validate_selected_shift_location
-                group_code = validate_selected_shift_location(db, plan, 'checkin', site_location)
         from app.services.attendance_group_gate import recorded_location_status
         create_data["checkin_location_status"] = recorded_location_status(db, payload.employee_code, payload.work_date, site_location)
         create_data["checkin_location_assignment_code"] = group_code

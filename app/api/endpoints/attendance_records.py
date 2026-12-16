@@ -181,6 +181,10 @@ def get_attendance_context(
             })
 
     locations: dict[tuple[str, int | None], dict] = {}
+    if (plan.snapshot or {}).get("assignment_code"):
+        from app.services.location_authorization import direct_location_payloads
+        response["allowed_locations"] = direct_location_payloads(db,actor.employee_code,selected_date)
+        return response
     for action, location_type, location_id in (
         ("CHECKIN", plan.checkin_location_type, plan.checkin_location_id),
         ("CHECKOUT", plan.checkout_location_type, plan.checkout_location_id),

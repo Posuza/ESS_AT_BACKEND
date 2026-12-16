@@ -178,7 +178,7 @@ def published_plans(db, employee_code, work_date, session_id=None, historical=Fa
     if not historical:
         plans = group_plans(resolve_schedule(db,employee_code,work_date),employee_code,work_date)
         from app.services.location_authorization import uses_direct_locations
-        from app.services.attendance_group_gate import permitted_group_sites, group_site_payload
+        from app.services.location_authorization import direct_location_payloads
         result = []
         for plan in plans:
             if session_id is not None and plan.schedule_session_id != session_id:
@@ -187,11 +187,12 @@ def published_plans(db, employee_code, work_date, session_id=None, historical=Fa
                 # Location policy is independent of the group shift. The punch
                 # endpoint must still validate current grants and GPS.
                 data = dict(plan.snapshot)
-                sites = permitted_group_sites(db,employee_code,work_date)
-                data.update(checkin_location_type="GROUP_ASSIGNMENT",
-                            checkout_location_type="GROUP_ASSIGNMENT",
+                sites = direct_location_payloads(db,employee_code,work_date)
+                mode = sites[0]["location_type"] if sites else "UNCONFIGURED"
+                data.update(checkin_location_type=mode,
+                            checkout_location_type=mode,
                             location_rules_snapshot={
-                                side: {"type":"GROUP_ASSIGNMENT","locations":[group_site_payload(site) for site in sites]}
+                                side: {"type":mode,"locations":sites}
                                 for side in ("checkin","checkout")})
                 plan = plan_from_snapshot(data,employee_code,work_date)
             result.append(plan)

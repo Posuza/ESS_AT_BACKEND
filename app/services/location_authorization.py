@@ -55,25 +55,40 @@ def uses_direct_locations(db):
 def require_outside_permission(db, employee_code):
     from fastapi import HTTPException
     from sqlalchemy import inspect
-    if not uses_direct_locations(db):
-        # Keep legacy databases operational until the explicit cutover.
-        return None
-    if not inspect(db.connection()).has_table("at_unassigned_location"):
+    if not uses_direct_locations(db) or not inspect(db.connection()).has_table("at_unassigned_location"):
         raise HTTPException(503, "Location authorization schema incomplete")
     grant = active_unassigned(db, employee_code)
     if grant is None:
         raise HTTPException(403, "Active outside-location authorization required")
     return grant
 
+
 def punch_location_type(db, employee_code, planned_type, selected_location_id):
-    # An explicit registered site remains subject to the geofence.
-    # A missing selection may use the unrestricted permission only while active.
-    if not uses_direct_locations(db):
-        return planned_type
-    if selected_location_id is None:
-        from sqlalchemy import inspect
-        if inspect(db.connection()).has_table("at_unassigned_location") and active_unassigned(db, employee_code) is not None:
-            return "UNSPECIFIED"
-    if planned_type == "UNSPECIFIED" and (selected_location_id is not None or regular_sites(db, employee_code)):
-        return "GROUP_ASSIGNMENT"
-    return planned_type
+    """Current employee grants decide the mode, not a shift or stored snapshot."""
+    from fastapi import HTTPException
+    from sqlalchemy import inspect
+    if not uses_direct_locations(db) or not inspect(db.connection()).has_table("at_unassigned_location"):
+        raise HTTPException(503, "Location authorization schema incomplete")
+    if active_unassigned(db, employee_code) is not None:
+        return "UNSPECIFIED"
+    sites = regular_sites(db, employee_code)
+    if not sites:
+        raise HTTPException(403, "No active location authorization")
+    if selected_location_id is not None and not any(s["location_id"] == selected_location_id for s in sites):
+        raise HTTPException(403, "Selected location is not assigned to employee")
+    return "GROUP_ASSIGNMENT"
+
+
+def direct_location_payloads(db, employee_code, work_date):
+    """Read model only; actual punches recheck permission and GPS."""
+    from sqlalchemy import inspect
+    if not uses_direct_locations(db) or not inspect(db.connection()).has_table("at_unassigned_location"):
+        return []
+    if active_unassigned(db,employee_code) is not None:
+        return [dict(location_type="UNSPECIFIED",location_id=None,
+                     location_name="สถานที่นอกระบบ",latitude=None,longitude=None,
+                     radius_meter=None,grace_meter=None,allowed_actions=["CHECKIN","CHECKOUT"])]
+    from app.services.attendance_group_gate import permitted_group_sites, group_site_payload
+    return [dict(group_site_payload(site),location_type="GROUP_ASSIGNMENT",
+                 allowed_actions=["CHECKIN","CHECKOUT"])
+            for site in permitted_group_sites(db,employee_code,work_date)]

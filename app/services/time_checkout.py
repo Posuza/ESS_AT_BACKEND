@@ -102,8 +102,6 @@ class TimeCheckoutService:
         location_type = punch_location_type(db, record.employee_code, plan.checkout_location_type if plan else "SPECIFIED", payload.selected_location_id)
         if location_type == "UNSPECIFIED":
             require_outside_permission(db, record.employee_code)
-            if not (payload.checkout_remark or plan.reason):
-                raise HTTPException(status_code=400, detail="Unregistered checkout requires a reason")
             site = None
         elif plan and plan.work_mode == "WFH" and plan.checkout_location_id is None and location_type not in ("GROUP_ASSIGNMENT", "MULTI_GROUP_ASSIGNMENT"):
             raise HTTPException(status_code=403, detail="WFH checkout location is not configured")
@@ -120,9 +118,6 @@ class TimeCheckoutService:
             group_code = None
         else:
             group_code = validate_group_location(db, record.employee_code, record.work_date, site)
-            if getattr(plan, 'checkout_location_type', None) in ('GROUP_ASSIGNMENT', 'MULTI_GROUP_ASSIGNMENT'):
-                from app.services.attendance_group_gate import validate_selected_shift_location
-                group_code = validate_selected_shift_location(db, plan, 'checkout', site)
         from app.services.attendance_group_gate import recorded_location_status
         from app.services.attendance_persistence import attendance_type
         row = TimeCheckout(
