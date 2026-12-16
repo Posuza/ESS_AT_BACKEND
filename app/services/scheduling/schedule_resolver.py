@@ -35,6 +35,32 @@ def shift_catalog_row(row):
     return data
 
 
+def shift_interval(db, shift, work_date):
+    """Use the immutable same-version full shift to anchor overnight second halves."""
+    a = datetime.combine(work_date, clock(shift["plan_check_in"]))
+    b = datetime.combine(work_date, clock(shift["plan_check_out"]))
+    if b <= a:
+        b += timedelta(days=1)
+    if shift["work_period"] == "HALF_SECOND" and int(shift["duration_type"]) == 48:
+        suffix = "-HALF-SECOND-" + shift["version"]
+        code = shift["group_shift_code"]
+        if not code.endswith(suffix):
+            raise HTTPException(409, "Invalid second-half shift identity")
+        full_code = code[:-len(suffix)] + "-FULL-" + shift["version"]
+        table = get_table(db, "at_group_shift")
+        full = db.execute(select(table).where(table.c.group_shift_code == full_code)).mappings().first()
+        if not full or full["work_period"] != "FULL" or int(full["duration_type"]) != 48:
+            raise HTTPException(409, "Matching full shift version is required for overnight second half")
+        # Same-version full row is a clock anchor, not a live calendar reference.
+        first,last = shift_interval(db,full,work_date)
+        candidates = [(a,b), (a+timedelta(days=1),b+timedelta(days=1))]
+        valid = [(x,y) for x,y in candidates if first <= x < y <= last]
+        if len(valid) != 1:
+            raise HTTPException(409, "Second-half interval does not fit its full shift version")
+        a,b = valid[0]
+    return a,b
+
+
 def subtract(periods, start, end):
     if start is None or end is None or end <= start:
         raise HTTPException(409, "Invalid adjustment interval")
@@ -174,12 +200,7 @@ def _resolve_schedule(db, employee_code: str, work_date: date):
                     "WORK_HALF_SECOND":"HALF_SECOND"}[item["day_type"]]
         if shift["work_period"] != expected:
             raise HTTPException(409, "Calendar and shift period mismatch")
-        a = datetime.combine(work_date, clock(shift["plan_check_in"]))
-        b = datetime.combine(work_date, clock(shift["plan_check_out"]))
-        if expected == "HALF_SECOND" and int(shift["duration_type"]) == 48:
-            raise HTTPException(409, "Overnight second half requires explicit day offsets")
-        if b <= a:
-            b += timedelta(days=1)
+        a,b = shift_interval(db,shift,work_date)
         work = [(a,b)]
         if shift["ot_type"] == "FIXED":
             minutes = int(shift["ot_duration"] or 0)
@@ -200,6 +221,11 @@ def _resolve_schedule(db, employee_code: str, work_date: date):
             adjustments.c.to_calendar_item_code == code)
     ).order_by(adjustments.c.adjustment_code)).mappings().all()
     work, overtime, ot_type = apply_adjustments(code, work, overtime, changes, flexible=flexible, return_mode=True)
+    duration = int(shift["duration_type"]) if shift else (48 if any(b.date()>work_date for a,b in work+overtime) else 24)
+    boundary = datetime.combine(work_date,time.min)
+    cutoff = boundary + timedelta(hours=duration)
+    if any(a < boundary or b > cutoff for a,b in work+overtime):
+        raise HTTPException(409, "Work or fixed OT exceeds the calendar attendance period")
     def intervals(values):
         return [{"start_at":a.isoformat(), "end_at":b.isoformat()} for a,b in values]
     return {
@@ -207,7 +233,7 @@ def _resolve_schedule(db, employee_code: str, work_date: date):
         "assignment_code": assignment["assignment_code"],
         "employee_group_code": group["employee_group_code"],
         "calendar_item_code": code, "group_shift_code": item["group_shift_code"],
-        "duration_type": int(shift["duration_type"]) if shift else (48 if any(b.date()>work_date for a,b in work+overtime) else 24),
+        "duration_type": duration,
         "shift_name": shift["shift_name"] if shift else None,
         "base_day_type": item["day_type"],
         "day_type": "WORK" if work or overtime else (

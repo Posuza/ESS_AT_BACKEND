@@ -1,7 +1,7 @@
 """Atomic calendar, assignment and adjustment creation. No legacy table access."""
 import json
 from uuid import uuid4
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from fastapi import HTTPException
 from sqlalchemy import select, insert, update, delete, or_, Integer
 from app.core.table_registry import get_table
@@ -203,8 +203,16 @@ def validate_adjustment(db,payload,allowed_employees=None):
     ensure_schedule_unused(db,employee,days=set(dates.values()))
     for code,start,end in ((payload.from_calendar_item_code,payload.from_start_at,payload.from_end_at),
                            (payload.to_calendar_item_code,payload.to_start_at,payload.to_end_at)):
-        if start and (start.date()!=dates[code] or (end-start).total_seconds()>86400):
-            raise HTTPException(422,"Interval must start on referenced calendar date and span at most 24 hours")
+        if start:
+            day = dates[code]
+            resolved = resolve_schedule(db,employee,day)
+            duration = resolved["duration_type"] if resolved else 24
+            boundary = datetime.combine(day,time.min)
+            # A swap may transfer overnight work to a previously unscheduled day off.
+            if resolved and resolved["base_day_type"] in ("OFF","HOLIDAY"):
+                duration = 48
+            if start < boundary or end > boundary+timedelta(hours=duration) or (end-start).total_seconds()>86400:
+                raise HTTPException(422,"Interval must fit the referenced calendar attendance period and span at most 24 hours")
     base = resolve_schedule(db,employee,dates[payload.from_calendar_item_code])
     if not base or base["assignment_code"] != payload.assignment_code:
         raise HTTPException(409,"Assignment cannot be resolved")
