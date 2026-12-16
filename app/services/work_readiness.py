@@ -57,9 +57,14 @@ def _work_date(db: Session, employee_code: str, now: datetime) -> date:
     if now.time() < time(6, 0):
         today = resolve_attendance_plan(db, employee_code, now.date())
         if today and today.day_type == "WORK" and today.shift_id is not None:
-            window = build_plan_window(db, today)
-            if window.checkin_open <= now <= window.checkin_close:
-                return today.work_date
+            try:
+                window = build_plan_window(db, today)
+            except HTTPException as exc:
+                if exc.status_code != 409 or (today.snapshot or {}).get("attendance_rules_configured") is not False:
+                    raise
+            else:
+                if window.checkin_open <= now <= window.checkin_close:
+                    return today.work_date
         return now.date() - timedelta(days=1)
     return now.date()
 
@@ -135,6 +140,8 @@ def set_readiness(
     if cleaned and len(cleaned) > 500:
         raise HTTPException(status_code=422, detail="Remark is too long (max 500 characters)")
     current = _local_naive(now or bangkok_now())
+    from app.core.code_sequences import writer_lock
+    writer_lock(db)
     plan = selected_plan(db, employee_code, work_date, session_id, current)
     if not plan or plan.schedule_session_id is None:
         work_date = work_date or _work_date(db, employee_code, current)
@@ -167,7 +174,13 @@ def set_readiness(
         created_at=current,
         created_by=employee_code,
     ))
-    db.commit()
+    from app.services.attendance_persistence import mark_group_schedule_used
+    try:
+        mark_group_schedule_used(db, plan.snapshot or {}, employee_code)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     return readiness_status(db, employee_code, now=current, work_date=work_date, session_id=session_id)
 
 

@@ -27,9 +27,14 @@ def selected_plan(db, employee, day=None, session_id=None, now=None):
     candidates=[]
     for p in plans:
         if p.day_type!='WORK': continue
-        w=build_recording_window(db,p)
         record=db.scalar(select(TimeRecord).where(TimeRecord.schedule_session_id==p.schedule_session_id))
-        # Prefer an eligible unstarted session; then an active checkout; then upcoming shift.
+        if record and record.checkin:
+            p=record_plan(db,record)
+        # Planning and status screens can display a schedule even when its
+        # punch rules are not configured. Actual writes remain fail-closed.
+        if (p.snapshot or {}).get("attendance_rules_configured") is False:
+            continue
+        w=build_recording_window(db,p)
         normal=build_plan_window(db,p)
         rank= (0 if not record and normal.checkin_open<=now<=normal.checkin_close else
                1 if record and not record.is_void and record.checkin and not record.checkout and w.checkout_open<=now<=w.checkout_close else

@@ -16,6 +16,8 @@ def attendance_type(legacy, assignment_code=None):
     return {'REGISTERED':'SPECIFIED','UNREGISTERED':'UNSPECIFIED','SPECIFIED':'SPECIFIED','UNSPECIFIED':'UNSPECIFIED','GROUP_ASSIGNMENT':'GROUP_ASSIGNMENT','OTHER':'OTHER'}.get(legacy,'OTHER')
 
 def stage_checkin(db, values):
+    from app.core.code_sequences import writer_lock
+    writer_lock(db)
     values=dict(values)
     # Legacy wire key is accepted but never required for live attendance.
     values.pop('emp_shift_log_code', None)
