@@ -25,6 +25,7 @@ from app.services.employee_shift_attendance_report import employee_shift_attenda
 from app.services.attendance_schedule import AttendancePlan, resolve_attendance_plan
 from app.services.attendance_window import build_recording_window
 from app.services.attendance_persistence import recorded_attendance_plan
+from app.services.attendance_overtime import recorded_overtime_minutes
 from types import SimpleNamespace
 from datetime import time
 
@@ -198,6 +199,10 @@ def get_attendance_context(
                 "checkout_close": window.checkout_close.isoformat(),
             })
 
+    if (plan.snapshot or {}).get("assignment_code"):
+        from app.services.location_authorization import direct_location_payloads
+        response["allowed_locations"] = direct_location_payloads(db,actor.employee_code,selected_date)
+        return response
     locations: dict[tuple[str, int | None], dict] = {}
     for action, location_type, location_id in (
         ("CHECKIN", plan.checkin_location_type, plan.checkin_location_id),
@@ -426,7 +431,7 @@ def list_attendance_records(
             "scheduled_start": str(record["scheduled_start"])[:5] if record["scheduled_start"] else None,
             "scheduled_end": str(record["scheduled_end"])[:5] if record["scheduled_end"] else None,
             "ot_schedule": ot_schedule_for(row["employee_code"], row["work_date"], shift),
-            "overtime_minutes": 0,
+            "overtime_minutes": recorded_overtime_minutes(db,db.get(TimeRecord,row["time_record_id"]),plan.snapshot if plan else None),
             "day_type": plan.day_type if plan else row["planned_day_type"],
             "work_mode": plan.work_mode if plan else row["planned_work_mode"],
             "attendance_flags": flags,

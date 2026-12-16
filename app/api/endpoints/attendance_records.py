@@ -24,7 +24,7 @@ from app.models.site_location import SiteLocation
 from app.models.time_record import TimeRecord
 from app.models.time_checkout import TimeCheckout
 from app.services.attendance_summary import AttendanceSummaryQuery, attendance_summary
-from app.services.attendance_overtime import calculate_overtime_minutes
+from app.services.attendance_overtime import recorded_overtime_minutes
 from app.services.attendance_report_status import attendance_flags
 from app.services.attendance_schedule import resolve_attendance_plan, published_plans
 from app.services.attendance_persistence import recorded_attendance_plan
@@ -352,16 +352,7 @@ def list_attendance_records(
         )
         overtime_start = record.pop("overtime_start_time")
         overtime_end = record.pop("overtime_end_time")
-        overtime_minutes = calculate_overtime_minutes(
-            work_date=row["work_date"],
-            checkin=row["checkin"],
-            checkout=row["checkout"],
-            shift_start=record["scheduled_start"],
-            shift_end=record["scheduled_end"],
-            overtime_mode=record["overtime_mode"],
-            overtime_start=overtime_start,
-            overtime_end=overtime_end,
-        )
+        overtime_minutes = recorded_overtime_minutes(db, db.get(TimeRecord,row["time_record_id"]))
         records.append({
             **record,
             "work_date": str(row["work_date"]),
