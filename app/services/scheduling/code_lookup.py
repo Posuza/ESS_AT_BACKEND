@@ -23,12 +23,11 @@ def resolve_code(db, entity, value):
 
 
 def resolve_day_item(db, employee_code, work_date, reference):
-    if not isinstance(reference, str) or not re.fullmatch(r"D[A-Za-z0-9]+[0-9]{8}-[1-9][0-9]*", reference):
-        raise HTTPException(422, "Invalid schedule day item code")
+    from .attendance_schedule import published_plans
+    if not isinstance(reference,str) or not re.fullmatch(r"GS[0-9a-f]{48}",reference):
+        raise HTTPException(422,"Invalid group schedule session code")
     if work_date is None:
-        raise HTTPException(422, "work_date is required with a schedule day item")
-    t=get_table(db,'at_emp_shift')
-    result=db.execute(select(t.c.emp_shift_code).where(t.c.emp_shift_code==reference,t.c.employee_code==employee_code,t.c.work_date==work_date,t.c.status=='ACTIVE')).scalar_one_or_none()
-    if result is None:
-        raise HTTPException(409, "Published session is no longer available for this employee/date")
-    return result
+        raise HTTPException(422,"work_date is required")
+    if not published_plans(db,employee_code,work_date,session_id=reference):
+        raise HTTPException(409,"Schedule session is unavailable")
+    return reference

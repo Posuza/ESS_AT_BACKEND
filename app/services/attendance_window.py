@@ -53,6 +53,8 @@ def build_plan_window(db, plan):
         raise HTTPException(403, 'No scheduled working session')
     if plan.schedule_session_id is not None:
         snapshot=plan.snapshot or {}
+        if snapshot.get('assignment_code') and not snapshot.get('attendance_rules_configured'):
+            raise HTTPException(409,'Group attendance windows and location rules are not configured')
         if snapshot.get('emp_shift_code'):
             try:
                 start,end=plan.planned_start_at,plan.planned_end_at

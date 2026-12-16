@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+from hashlib import sha256
 from datetime import date, datetime, timedelta
 
 from app.core.table_registry import get_table
@@ -138,71 +139,63 @@ def plan_from_snapshot(data, employee_code, work_date):
     )
 
 
+def group_plans(resolved, employee_code, work_date):
+    """Build virtual session snapshots without materializing employee shifts.
+
+    Missing attendance rules are explicitly unconfigured; never infer permission.
+    """
+    if not resolved:
+        return []
+    if resolved["employee_code"] != employee_code or resolved["work_date"] != work_date.isoformat():
+        raise ValueError("Resolved schedule owner/date mismatch")
+    periods = resolved["work_periods"]
+    # One attendance session per day; preserve disjoint intervals in snapshot.
+    # OT-only days are not silently treated as authorized working sessions.
+    identity = json.dumps([employee_code,work_date.isoformat(),resolved["assignment_code"],
+                           resolved["calendar_item_code"]],separators=(",",":"))
+    code = "GS" + sha256(identity.encode()).hexdigest()[:48]
+    fixed = resolved["overtime_periods"]
+    data = {**resolved,"emp_shift_code":code,"session_id":code,"day_item_code":code,
+            "day_code":code,"shift_type":"WORK" if periods else "REST",
+            "planned_start_at":periods[0]["start_at"] if periods else None,
+            "planned_end_at":periods[-1]["end_at"] if periods else None,
+            "overtime_mode":resolved["ot_type"],
+            "overtime_start_at":resolved["flexible_ot_start_at"] if resolved["ot_type"]=="FLEXIBLE" else (fixed[0]["start_at"] if len(fixed)==1 else None),
+            "overtime_end_at":fixed[0]["end_at"] if len(fixed)==1 else None,
+            "checkin_location_type":"UNCONFIGURED","checkout_location_type":"UNCONFIGURED",
+            "shift_rules_snapshot":{"overtime_mode":resolved["ot_type"]},
+            "location_rules_snapshot":{},
+            "attendance_rules_configured":False}
+    return [plan_from_snapshot(data,employee_code,work_date)]
+
+
 def published_plans(db, employee_code, work_date, session_id=None, historical=False, log_code=None):
     from fastapi import HTTPException
-    shift=get_table(db,'at_emp_shift')
-    stmt=select(shift).where(shift.c.employee_code==employee_code,shift.c.work_date==work_date)
-    if session_id is not None:
-        stmt=stmt.where(shift.c.emp_shift_code==session_id)
+    from .schedule_resolver import resolve_schedule
     if not historical:
-        stmt=stmt.where(shift.c.status=='ACTIVE')
-    rows=db.execute(stmt.order_by(shift.c.planned_start_at,shift.c.emp_shift_code)).mappings().all()
-    if not historical:
-        return [plan_from_snapshot(_live_snapshot(db, row), employee_code, work_date) for row in rows]
-    if not rows:
+        plans = group_plans(resolve_schedule(db,employee_code,work_date),employee_code,work_date)
+        return [p for p in plans if session_id is None or p.schedule_session_id==session_id]
+    # Historical lookup only: use immutable audit rows, never a retired live table.
+    if session_id is None or log_code is None:
         return []
-    # Archived revisions are read only on explicit historical requests.
     history=get_table(db,'at_emp_shift_log')
-    result=[]
-    for row in rows:
-        live=dict(row)
-        lookup=select(history).where(history.c.emp_shift_code==live['emp_shift_code'],history.c.action!='LEGACY_DAY_MIGRATED')
-        if log_code:
-            lookup=lookup.where(history.c.emp_shift_log_code==log_code)
-        log=db.execute(lookup.order_by(history.c.changed_at.desc(),func.length(history.c.emp_shift_log_code).desc(),history.c.emp_shift_log_code.desc()).limit(1)).mappings().first()
-        if not log or not log['after_data']:
-            raise HTTPException(409,'Employee shift history is missing')
-        try:
-            snapshot=json.loads(log['after_data']) if isinstance(log['after_data'],str) else log['after_data']
-            legacy=snapshot.get('legacy_event') or {}
-            old=legacy.get('after_data') or {}
-            if isinstance(old,str): old=json.loads(old)
-            frozen=snapshot.get('emp_shift',snapshot)
-            if frozen.get('emp_shift_code') != live['emp_shift_code']:
-                raise ValueError('shift identity')
-            data=_normalize_location_history(dict(frozen if historical else live))
-            if data.get('employee_code')!=employee_code or str(data.get('work_date'))!=work_date.isoformat():
-                raise ValueError('shift owner/date')
-            rules=old.get('shift_rules_snapshot') or snapshot.get('shift_rules_snapshot') or {}
-            locations=old.get('location_rules_snapshot') or snapshot.get('location_rules_snapshot') or {}
-            if isinstance(rules,str): rules=json.loads(rules)
-            if isinstance(locations,str): locations=json.loads(locations)
-            locations=_normalize_location_history(locations)
-            # Older immutable revisions may store the named group only in
-            # location_rules_snapshot, rather than the employee shift object.
-            # Recover only from the same archived revision, never from live
-            # assignments or a different revision.
-            for side in ('checkin', 'checkout'):
-                key = side + '_group_code'
-                if data.get(side + '_location_type') == 'GROUP_ASSIGNMENT' and not data.get(key):
-                    rule = locations.get(side) or {}
-                    if isinstance(rule, dict) and rule.get('type') == 'GROUP_ASSIGNMENT':
-                        group = rule.get('group_code')
-                        if isinstance(group, str) and group.strip():
-                            data[key] = group.strip()
-
-        except (ValueError,TypeError,AttributeError):
-            raise HTTPException(409,'Employee shift history is invalid')
-        def dt(k): return datetime.fromisoformat(str(data[k])) if data.get(k) else None
-        # Old wire fields remain aliases during frontend migration; never store legacy IDs.
-        code=live['emp_shift_code']
-        rules.update({k:data.get(k) for k in ('grace_in_minutes','grace_out_minutes','work_minutes','break_minutes','overtime_mode')})
-        data.update(emp_shift_log_code=log['emp_shift_log_code'],session_id=code,day_item_code=code,day_code=code.rsplit('-',1)[0],
-            version=legacy.get('new_version'),session_version=legacy.get('new_version'),shift_rules_snapshot=rules,location_rules_snapshot=locations,
-            schedule_code=None,schedule_name=old.get('schedule_name') or '',reason=old.get('reason_snapshot'))
-        result.append(AttendancePlan(employee_code=employee_code,work_date=work_date,schedule_assign_id=None,schedule_id=None,schedule_item_id=None,override_id=None,
-            day_type=data['shift_type'],shift_id=code if data['shift_type']=='WORK' else None,work_mode=data.get('work_mode'),
-            checkin_location_id=data.get('checkin_location_id'),checkout_location_id=data.get('checkout_location_id'),
-            checkin_location_type=data.get('checkin_location_type') or 'UNSPECIFIED',checkout_location_type=data.get('checkout_location_type') or 'UNSPECIFIED',
-            reason=data.get('reason'),planned_start_at=dt('planned_start_at'),planned_end_at=dt('planned_end_at'),schedule_session_id=code,snapshot=data))
-    return result
+    log=db.execute(select(history).where(history.c.emp_shift_code==session_id,
+        history.c.emp_shift_log_code==log_code)).mappings().first()
+    if not log or not log['after_data']:
+        return []
+    try:
+        raw=log['after_data']
+        snapshot=json.loads(raw) if isinstance(raw,str) else raw
+        data=_normalize_location_history(dict(snapshot.get('emp_shift',snapshot)))
+        if data.get('emp_shift_code')!=session_id or data.get('employee_code')!=employee_code or str(data.get('work_date'))!=work_date.isoformat():
+            raise ValueError("Historical owner/date mismatch")
+        legacy=snapshot.get('legacy_event') or {}
+        old=legacy.get('after_data') or {}
+        if isinstance(old,str): old=json.loads(old)
+        for key in ('shift_rules_snapshot','location_rules_snapshot'):
+            value=old.get(key) or snapshot.get(key) or {}
+            data[key]=_normalize_location_history(json.loads(value) if isinstance(value,str) else value)
+        data['emp_shift_log_code']=log_code
+        return [plan_from_snapshot(data,employee_code,work_date)]
+    except (ValueError,TypeError,KeyError,AttributeError) as exc:
+        raise HTTPException(409,'Employee shift history is invalid') from exc

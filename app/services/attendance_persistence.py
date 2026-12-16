@@ -30,6 +30,12 @@ def stage_checkin(db, values):
         if not plan or plan.day_type != 'WORK':
             raise HTTPException(409, 'Attendance requires an active matching WORK shift')
         snapshot = plan.snapshot
+        if snapshot and snapshot.get('assignment_code'):
+            if not snapshot.get('attendance_rules_configured'):
+                raise HTTPException(409,'Group attendance rules are not configured')
+            values.update(planned_overtime_mode=snapshot.get('overtime_mode'),
+                          planned_overtime_start_at=datetime.fromisoformat(snapshot['overtime_start_at']) if snapshot.get('overtime_start_at') else None,
+                          planned_overtime_end_at=datetime.fromisoformat(snapshot['overtime_end_at']) if snapshot.get('overtime_end_at') else None)
     record=TimeRecord(**values)
     db.add(record); db.flush()
     if snapshot is not None:
