@@ -64,3 +64,14 @@ def cancel_adjustment(mode: Mode, code: str, payload: AdjustmentCancel,
     write_access(db,actor,mode)
     return adjustment_cancel(db,code,payload.reason,actor.employee_code,
                              team_codes(db,actor) if mode=="team" else None)
+
+
+from app.services.scheduling.calendar_assignment import adjustment_update
+
+@router.put("/{mode}/catalog/emp-shift-adjustments/{code}")
+@authen.employee
+def update_adjustment(mode: Mode, code: str, payload: AdjustmentCreate,
+                      db: Session = Depends(get_db), actor: Employees = None):
+    write_access(db,actor,mode)
+    return adjustment_update(db,code,payload,actor.employee_code,
+                             team_codes(db,actor) if mode=="team" else None)

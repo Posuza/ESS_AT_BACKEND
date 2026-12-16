@@ -88,7 +88,7 @@ def assignment_create(db,payload,actor):
     db.commit()
     return v
 
-def adjustment_create(db,payload,actor,allowed_employees=None):
+def validate_adjustment(db,payload,allowed_employees=None):
     writer_lock(db)
     a = get_table(db,"at_employee_group_assignment")
     c = get_table(db,"at_calendar_item")
@@ -146,6 +146,13 @@ def adjustment_create(db,payload,actor,allowed_employees=None):
             raise HTTPException(409,"Source interval is not available")
         if payload.adjustment_type=="DAY_SWAP" and periods!=[(payload.from_start_at,payload.from_end_at)]:
             raise HTTPException(409,"Day swap must cover the full working interval")
+    return employee, dates
+
+def adjustment_create(db,payload,actor,allowed_employees=None):
+    writer_lock(db)
+    employee, dates = validate_adjustment(db,payload,allowed_employees)
+    t = get_table(db,"at_emp_shift_adjustment")
+    a = get_table(db,"at_employee_group_assignment")
     v = payload.model_dump()
     v.update(adjustment_code=next_adjustment_code(db,t),
              is_used=0,created_by=actor,created_at=now())
@@ -217,3 +224,58 @@ def adjustment_cancel(db,code,reason,actor,allowed_employees=None):
         db.rollback()
         raise
     return {"adjustment_code":code,"cancelled":True}
+
+
+def adjustment_update(db,code,payload,actor,allowed_employees=None):
+    """Edit only unused future adjustments; preserve identity and audit history."""
+    writer_lock(db)
+    t = get_table(db,"at_emp_shift_adjustment")
+    a = get_table(db,"at_employee_group_assignment")
+    c = get_table(db,"at_calendar_item")
+    old = dict(one(db,t,"adjustment_code",code))
+    assignment = one(db,a,"assignment_code",old["assignment_code"])
+    employee = assignment["employee_code"]
+    if allowed_employees is not None and employee not in allowed_employees:
+        raise HTTPException(403,"Employee outside your team")
+    if old["is_used"]:
+        raise HTTPException(409,"Used adjustment cannot be edited; create a correction")
+    if payload.assignment_code != old["assignment_code"]:
+        raise HTTPException(422,"Cannot change adjustment assignment")
+    # Preserve order: later adjustments can depend on this row. Restrict editing
+    # to rows with no later adjustments touching any affected calendar date.
+    keys = {old["from_calendar_item_code"],old["to_calendar_item_code"],
+            payload.from_calendar_item_code,payload.to_calendar_item_code}-{None}
+    days = set()
+    for key in keys:
+        item = one(db,c,"calendar_item_code",key)
+        day = datetime.fromisoformat(str(item["work_date"])).date()
+        if day <= now().date():
+            raise HTTPException(409,"Only future unused adjustments may be edited")
+        days.add(day)
+    siblings = db.execute(select(t).where(t.c.assignment_code==old["assignment_code"],
+        t.c.adjustment_code!=code,
+        or_(t.c.from_calendar_item_code.in_(keys),t.c.to_calendar_item_code.in_(keys)))).mappings().all()
+    def order(row):
+        key = str(row["adjustment_code"])
+        return (str(row["created_at"] or ""),int(key[3:]) if key.startswith("ADJ") and key[3:].isdigit() else 0,key)
+    if any(order(row)>order(old) for row in siblings):
+        raise HTTPException(409,"Later adjustments depend on affected dates; create a correction")
+    try:
+        # Transaction-local removal lets the common validator see the schedule
+        # without the old adjustment. No intermediate state is committed.
+        result = db.execute(delete(t).where(t.c.adjustment_code==code,t.c.is_used==0))
+        if result.rowcount != 1:
+            raise HTTPException(409,"Adjustment changed concurrently")
+        validate_adjustment(db,payload,allowed_employees)
+        values = {**old, **payload.model_dump(), "updated_by":actor,"updated_at":now()}
+        db.execute(insert(t).values(**values))
+        for day in days:
+            resolved = resolve_schedule(db,employee,day)
+            if not resolved or resolved["assignment_code"] != old["assignment_code"]:
+                raise HTTPException(409,"Assignment cannot be resolved after edit")
+        adjustment_history(db,code,"UPDATE",old,values,actor,payload.reason)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return values
