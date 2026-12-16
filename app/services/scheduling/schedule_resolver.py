@@ -1,0 +1,162 @@
+"""Resolve a working day from group calendar and individual adjustments.
+
+Bangkok-local naive timestamps. This is planning, not punch authorization:
+the approved shift schema does not yet specify punch windows or location rules.
+"""
+from datetime import date, datetime, time, timedelta
+from sqlalchemy import select, or_
+from fastapi import HTTPException
+from app.core.table_registry import get_table
+
+
+def dt(value):
+    return datetime.fromisoformat(str(value)) if value is not None else None
+
+
+def clock(value):
+    return time.fromisoformat(str(value))
+
+
+def subtract(periods, start, end):
+    if start is None or end is None or end <= start:
+        raise HTTPException(409, "Invalid adjustment interval")
+    result = []
+    for a, b in periods:
+        if end <= a or start >= b:
+            result.append((a, b))
+        else:
+            if a < start:
+                result.append((a, start))
+            if end < b:
+                result.append((end, b))
+    return result
+
+
+def combine(periods):
+    result = []
+    for a, b in sorted(periods):
+        if a is None or b is None or b <= a:
+            raise HTTPException(409, "Invalid working interval")
+        if result and a < result[-1][1]:
+            raise HTTPException(409, "Overlapping working intervals")
+        if result and a == result[-1][1]:
+            result[-1] = (result[-1][0], b)
+        else:
+            result.append((a, b))
+    return result
+
+
+def apply_adjustments(code, work, overtime, adjustments):
+    """Apply removals before additions, including both sides of a swap."""
+    work, overtime = list(work), list(overtime)
+    additions, ot_changes = [], []
+    for row in adjustments:
+        kind = row["adjustment_type"]
+        source = row["from_calendar_item_code"] == code
+        target = row["to_calendar_item_code"] == code
+        if kind not in {"LEAVE", "DAY_SWAP", "TIME_SWAP", "SHIFT_SWAP",
+                        "TIME_CHANGE", "OT_ADD", "OT_CHANGE", "OT_CANCEL"}:
+            raise HTTPException(409, "Unsupported schedule adjustment")
+        if source and kind in {"LEAVE", "DAY_SWAP", "TIME_SWAP", "SHIFT_SWAP", "TIME_CHANGE"}:
+            a, b = dt(row["from_start_at"]), dt(row["from_end_at"])
+            work = subtract(work, a, b)
+        if target and kind in {"DAY_SWAP", "TIME_SWAP", "SHIFT_SWAP", "TIME_CHANGE"}:
+            additions.append((dt(row["to_start_at"]), dt(row["to_end_at"])))
+        if source and kind in {"OT_CHANGE", "OT_CANCEL"}:
+            overtime = []
+        if target and kind in {"OT_ADD", "OT_CHANGE"}:
+            if row["ot_mode"] != "FIXED":
+                raise HTTPException(409, "Flexible overtime requires a separate calculation rule")
+            a, b = dt(row["to_start_at"]), dt(row["to_end_at"])
+            if not a or not b or (b-a).total_seconds() != int(row["ot_duration"] or 0)*60:
+                raise HTTPException(409, "Invalid fixed overtime duration")
+            ot_changes.append((a, b))
+    work = combine(work + additions)
+    overtime = combine(overtime + ot_changes)
+    if any(a < d and c < b for a,b in work for c,d in overtime):
+        raise HTTPException(409, "Overtime overlaps working interval")
+    return work, overtime
+
+
+def resolve_schedule(db, employee_code: str, work_date: date):
+    assignments = get_table(db, "at_employee_group_assignment")
+    groups = get_table(db, "at_employee_group")
+    calendar = get_table(db, "at_calendar_item")
+    shifts = get_table(db, "at_group_shift")
+    adjustments = get_table(db, "at_emp_shift_adjustment")
+    start = datetime.combine(work_date, time.min)
+    rows = db.execute(select(assignments).where(
+        assignments.c.employee_code == employee_code,
+        assignments.c.is_active == 1,
+        assignments.c.effective_at <= start,
+        or_(assignments.c.terminated_at.is_(None), assignments.c.terminated_at > start)
+    )).mappings().all()
+    if not rows:
+        return None
+    if len(rows) != 1:
+        raise HTTPException(409, "Overlapping employee assignments")
+    assignment = rows[0]
+    group = db.execute(select(groups).where(
+        groups.c.employee_group_code == assignment["employee_group_code"],
+        groups.c.is_active == 1)).mappings().first()
+    if not group:
+        raise HTTPException(409, "Employee group unavailable")
+    items = db.execute(select(calendar).where(
+        calendar.c.employee_group_code == group["employee_group_code"],
+        calendar.c.work_date == work_date)).mappings().all()
+    if len(items) != 1:
+        raise HTTPException(409, "Missing or duplicate calendar item")
+    item = items[0]
+    code = item["calendar_item_code"]
+    work, overtime = [], []
+    shift = None
+    if item["day_type"] in {"WORK_FULL", "WORK_HALF_FIRST", "WORK_HALF_SECOND"}:
+        shift = db.execute(select(shifts).where(
+            shifts.c.group_shift_code == item["group_shift_code"])).mappings().first()
+        if not shift:
+            raise HTTPException(409, "Missing group shift version")
+        if dt(shift["effective_at"]).date() > work_date or (
+            shift["terminated_at"] and dt(shift["terminated_at"]).date() <= work_date
+        ):
+            raise HTTPException(409, "Shift version not effective on work date")
+        expected = {"WORK_FULL":"FULL", "WORK_HALF_FIRST":"HALF_FIRST",
+                    "WORK_HALF_SECOND":"HALF_SECOND"}[item["day_type"]]
+        if shift["work_period"] != expected:
+            raise HTTPException(409, "Calendar and shift period mismatch")
+        a = datetime.combine(work_date, clock(shift["plan_check_in"]))
+        b = datetime.combine(work_date, clock(shift["plan_check_out"]))
+        if expected == "HALF_SECOND" and int(shift["duration_type"]) == 48:
+            raise HTTPException(409, "Overnight second half requires explicit day offsets")
+        if b <= a:
+            b += timedelta(days=1)
+        work = [(a,b)]
+        if shift["ot_type"] == "FIXED":
+            minutes = int(shift["ot_duration"] or 0)
+            if minutes <= 0:
+                raise HTTPException(409, "Invalid fixed overtime duration")
+            overtime = [(b,b+timedelta(minutes=minutes))]
+        elif shift["ot_type"] != "NONE":
+            raise HTTPException(409, "Unsupported base overtime mode")
+    elif item["day_type"] not in {"OFF","HOLIDAY"} or item["group_shift_code"]:
+        raise HTTPException(409, "Invalid calendar day type")
+    changes = db.execute(select(adjustments).where(
+        adjustments.c.assignment_code == assignment["assignment_code"],
+        or_(adjustments.c.from_calendar_item_code == code,
+            adjustments.c.to_calendar_item_code == code)
+    ).order_by(adjustments.c.adjustment_code)).mappings().all()
+    work, overtime = apply_adjustments(code, work, overtime, changes)
+    def intervals(values):
+        return [{"start_at":a.isoformat(), "end_at":b.isoformat()} for a,b in values]
+    return {
+        "employee_code": employee_code, "work_date": work_date.isoformat(),
+        "assignment_code": assignment["assignment_code"],
+        "employee_group_code": group["employee_group_code"],
+        "calendar_item_code": code, "group_shift_code": item["group_shift_code"],
+        "base_day_type": item["day_type"],
+        "day_type": "WORK" if work or overtime else (
+            item["day_type"] if not changes else "OFF"),
+        "work_periods": intervals(work), "overtime_periods": intervals(overtime),
+        "adjustment_codes": [r["adjustment_code"] for r in changes],
+        "source": "ADJUSTMENT" if changes else "CALENDAR",
+        "attendance_rules_configured": False,
+    }
