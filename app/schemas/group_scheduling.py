@@ -66,7 +66,7 @@ class AssignmentCreate(Input):
 
 class AdjustmentCreate(Input):
     assignment_code: str = Field(min_length=1, max_length=80)
-    adjustment_type: Literal["LEAVE", "DAY_SWAP", "TIME_SWAP", "TIME_CHANGE", "OT_ADD", "OT_CHANGE", "OT_CANCEL"]
+    adjustment_type: Literal["LEAVE", "DAY_SWAP", "TIME_SWAP", "TIME_CHANGE", "OT_ADD", "OT_CHANGE", "OT_CANCEL", "OFF_DAY_SWAP"]
     from_calendar_item_code: str = Field(min_length=1, max_length=80)
     from_start_at: datetime | None = None
     from_end_at: datetime | None = None
@@ -101,11 +101,11 @@ class AdjustmentCreate(Input):
                     raise ValueError("Leave has no destination")
             elif not self.to_calendar_item_code or not self.to_start_at:
                 raise ValueError("Swap/change requires a destination")
-            elif kind == "DAY_SWAP" and self.to_calendar_item_code == self.from_calendar_item_code:
+            elif kind in ("DAY_SWAP", "OFF_DAY_SWAP") and self.to_calendar_item_code == self.from_calendar_item_code:
                 raise ValueError("Day swap requires distinct dates")
             elif kind == "TIME_CHANGE" and self.to_calendar_item_code != self.from_calendar_item_code:
                 raise ValueError("Time change must stay on the same date")
-            elif kind in ("DAY_SWAP","TIME_SWAP") and self.from_end_at-self.from_start_at != self.to_end_at-self.to_start_at:
+            elif kind in ("DAY_SWAP","TIME_SWAP","OFF_DAY_SWAP") and self.from_end_at-self.from_start_at != self.to_end_at-self.to_start_at:
                 raise ValueError("Swap must preserve clock duration")
         return self
 

@@ -47,9 +47,8 @@ def combine(periods):
 
 
 def apply_adjustments(code, work, overtime, adjustments):
-    """Apply removals before additions, including both sides of a swap."""
+    """Apply each adjustment to the result of its predecessors."""
     work, overtime = list(work), list(overtime)
-    additions = []
     # OT changes apply in creation order, so existing added OT can be changed.
     def sequence(row):
         code = str(row.get("adjustment_code", ""))
@@ -60,13 +59,24 @@ def apply_adjustments(code, work, overtime, adjustments):
         source = row["from_calendar_item_code"] == code
         target = row["to_calendar_item_code"] == code
         if kind not in {"LEAVE", "DAY_SWAP", "TIME_SWAP", "SHIFT_SWAP",
-                        "TIME_CHANGE", "OT_ADD", "OT_CHANGE", "OT_CANCEL"}:
+                        "TIME_CHANGE", "OT_ADD", "OT_CHANGE", "OT_CANCEL", "OFF_DAY_SWAP"}:
             raise HTTPException(409, "Unsupported schedule adjustment")
         if source and kind in {"LEAVE", "DAY_SWAP", "TIME_SWAP", "SHIFT_SWAP", "TIME_CHANGE"}:
             a, b = dt(row["from_start_at"]), dt(row["from_end_at"])
+            if not a or not b or not any(x <= a and b <= y for x,y in work):
+                raise HTTPException(409, "Source working interval is not available")
             work = subtract(work, a, b)
         if target and kind in {"DAY_SWAP", "TIME_SWAP", "SHIFT_SWAP", "TIME_CHANGE"}:
-            additions.append((dt(row["to_start_at"]), dt(row["to_end_at"])))
+            work = combine(work + [(dt(row["to_start_at"]), dt(row["to_end_at"]))])
+        if source and kind == "OFF_DAY_SWAP":
+            if work or overtime:
+                raise HTTPException(409, "Original day off is no longer available")
+            work = combine([(dt(row["from_start_at"]), dt(row["from_end_at"]))])
+        if target and kind == "OFF_DAY_SWAP":
+            a,b = dt(row["to_start_at"]),dt(row["to_end_at"])
+            if work != [(a,b)] or overtime:
+                raise HTTPException(409, "Replacement day must be a complete working day without OT")
+            work = []
         if source and kind in {"OT_CHANGE", "OT_CANCEL"}:
             a, b = dt(row["from_start_at"]), dt(row["from_end_at"])
             if not a or not b or not any(x <= a and b <= y for x,y in overtime):
@@ -79,7 +89,7 @@ def apply_adjustments(code, work, overtime, adjustments):
             if not a or not b or (b-a).total_seconds() != int(row["ot_duration"] or 0)*60:
                 raise HTTPException(409, "Invalid fixed overtime duration")
             overtime = combine(overtime + [(a, b)])
-    work = combine(work + additions)
+    work = combine(work)
     overtime = combine(overtime)
     if any(a < d and c < b for a,b in work for c,d in overtime):
         raise HTTPException(409, "Overtime overlaps working interval")
