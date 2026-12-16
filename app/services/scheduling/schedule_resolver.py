@@ -220,7 +220,32 @@ def _resolve_schedule(db, employee_code: str, work_date: date):
         or_(adjustments.c.from_calendar_item_code == code,
             adjustments.c.to_calendar_item_code == code)
     ).order_by(adjustments.c.adjustment_code)).mappings().all()
+    base_work = list(work)
+    base_overtime = list(overtime)
+    base_flexible = flexible
     work, overtime, ot_type = apply_adjustments(code, work, overtime, changes, flexible=flexible, return_mode=True)
+    removed = list(base_work)
+    for a,b in work:
+        removed = subtract(removed,a,b)
+    linked_codes = {r[k] for r in changes for k in ("from_calendar_item_code","to_calendar_item_code") if r[k]}
+    linked_dates = dict(db.execute(select(calendar.c.calendar_item_code,calendar.c.work_date).where(calendar.c.calendar_item_code.in_(linked_codes))).all()) if linked_codes else {}
+    details = [{**{k:(v.isoformat() if isinstance(v,(date,datetime)) else v) for k,v in r.items()}, "from_date":str(linked_dates.get(r["from_calendar_item_code"])) if r["from_calendar_item_code"] in linked_dates else None,
+                "to_date":str(linked_dates.get(r["to_calendar_item_code"])) if r["to_calendar_item_code"] in linked_dates else None} for r in changes]
+    half_options = {}
+    if shift and shift["work_period"] == "FULL":
+        suffix = "-FULL-" + shift["version"]
+        if shift["group_shift_code"].endswith(suffix):
+            for period in ("HALF_FIRST","HALF_SECOND"):
+                half_code = shift["group_shift_code"][:-len(suffix)]+"-"+period.replace("_","-")+"-"+shift["version"]
+                half = db.execute(select(shifts).where(shifts.c.group_shift_code==half_code)).mappings().first()
+                if half and half["work_period"]==period and half["duration_type"]==shift["duration_type"]:
+                    try:
+                        a,b=shift_interval(db,half,work_date)
+                        if any(x<=a<b<=y for x,y in base_work):
+                            half_options[period]={"start_at":a.isoformat(),"end_at":b.isoformat()}
+                    except HTTPException:
+                        pass
+
     duration = int(shift["duration_type"]) if shift else (48 if any(b.date()>work_date for a,b in work+overtime) else 24)
     boundary = datetime.combine(work_date,time.min)
     cutoff = boundary + timedelta(hours=duration)
@@ -239,6 +264,10 @@ def _resolve_schedule(db, employee_code: str, work_date: date):
         "day_type": "WORK" if work or overtime else (
             item["day_type"] if not changes else "OFF"),
         "work_periods": intervals(work), "overtime_periods": intervals(overtime),
+        "base_work_periods": intervals(base_work), "base_overtime_periods": intervals(base_overtime),
+        "base_ot_type": "FLEXIBLE" if base_flexible else ("FIXED" if base_overtime else "NONE"),
+        "non_working_periods": intervals(removed), "adjustments": details,
+        "employee_group_name": group["employee_group_name"], "half_options": half_options,
         "ot_type": ot_type,
         "ot_duration": sum(int((b-a).total_seconds()//60) for a,b in overtime) if ot_type == "FIXED" else None,
         "flexible_ot_start_at": work[-1][1].isoformat() if ot_type == "FLEXIBLE" else None,
