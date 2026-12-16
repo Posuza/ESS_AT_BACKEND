@@ -152,12 +152,12 @@ def apply_adjustments(code, work, overtime, adjustments, *, flexible=False, retu
     return work, overtime
 
 
-def _resolve_schedule(db, employee_code: str, work_date: date):
+def _resolve_schedule(db, employee_code: str, work_date: date, *, base_only=False):
     assignments = get_table(db, "at_employee_group_assignment")
     groups = get_table(db, "at_employee_group")
     calendar = get_table(db, "at_calendar_item")
     shifts = get_table(db, "at_group_shift")
-    adjustments = get_table(db, "at_emp_shift_adjustment")
+    adjustments = None if base_only else get_table(db, "at_emp_shift_adjustment")
     start = datetime.combine(work_date, time.min)
     rows = db.execute(select(assignments).where(
         assignments.c.employee_code == employee_code,
@@ -219,7 +219,7 @@ def _resolve_schedule(db, employee_code: str, work_date: date):
         adjustments.c.assignment_code == assignment["assignment_code"],
         or_(adjustments.c.from_calendar_item_code == code,
             adjustments.c.to_calendar_item_code == code)
-    ).order_by(adjustments.c.adjustment_code)).mappings().all()
+    ).order_by(adjustments.c.adjustment_code)).mappings().all() if adjustments is not None else []
     base_work = list(work)
     base_overtime = list(overtime)
     base_flexible = flexible
