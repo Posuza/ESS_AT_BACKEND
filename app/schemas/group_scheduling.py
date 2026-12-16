@@ -105,3 +105,14 @@ class AdjustmentCreate(Input):
             elif kind in ("DAY_SWAP","TIME_SWAP") and self.from_end_at-self.from_start_at != self.to_end_at-self.to_start_at:
                 raise ValueError("Swap must preserve clock duration")
         return self
+
+
+class AdjustmentCancel(Input):
+    reason: str = Field(min_length=3,max_length=2000)
+
+    @model_validator(mode="after")
+    def validate_reason(self):
+        self.reason = self.reason.strip()
+        if len(self.reason)<3:
+            raise ValueError("Cancellation reason required")
+        return self

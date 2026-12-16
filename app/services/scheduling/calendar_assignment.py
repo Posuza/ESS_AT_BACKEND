@@ -1,7 +1,8 @@
 """Atomic calendar, assignment and adjustment creation. No legacy table access."""
+import json
 from datetime import datetime, time
 from fastapi import HTTPException
-from sqlalchemy import select, insert, update, or_
+from sqlalchemy import select, insert, update, delete, or_
 from app.core.table_registry import get_table
 from app.core.code_sequences import writer_lock
 from app.models.employees import Employees
@@ -120,7 +121,7 @@ def adjustment_create(db,payload,actor,allowed_employees=None):
         if payload.adjustment_type=="DAY_SWAP" and periods!=[(payload.from_start_at,payload.from_end_at)]:
             raise HTTPException(409,"Day swap must cover the full working interval")
     v = payload.model_dump()
-    v.update(adjustment_code=next_code(db,t,"adjustment_code","ADJ"),
+    v.update(adjustment_code=next_adjustment_code(db,t),
              is_used=0,created_by=actor,created_at=now())
     try:
         db.execute(insert(t).values(**v))
@@ -129,8 +130,64 @@ def adjustment_create(db,payload,actor,allowed_employees=None):
             resolve_schedule(db,employee,day)
         db.execute(update(a).where(a.c.assignment_code==payload.assignment_code).values(
             is_used=1,updated_by=actor,updated_at=now()))
+        adjustment_history(db, v["adjustment_code"], "CREATE", None, v, actor, payload.reason)
         db.commit()
     except Exception:
         db.rollback()
         raise
     return v
+
+
+def next_adjustment_code(db,t):
+    # Include deleted adjustment codes in allocation: history is immutable.
+    h = get_table(db,"at_emp_shift_log")
+    values = list(db.scalars(select(t.c.adjustment_code)))
+    values += list(db.scalars(select(h.c.emp_shift_code).where(
+        h.c.action.in_(("ADJUSTMENT_CREATE","ADJUSTMENT_CANCEL","ADJUSTMENT_UPDATE")))))
+    n = max((int(v[3:]) for v in values if isinstance(v,str)
+             and v.startswith("ADJ") and v[3:].isascii() and v[3:].isdigit()),default=0)
+    return f"ADJ{n+1}"
+
+def adjustment_history(db,code,action,before,after,actor,reason):
+    h = get_table(db,"at_emp_shift_log")
+    def encode(value):
+        return json.dumps(dict(value),ensure_ascii=False,default=str,sort_keys=True) if value is not None else None
+    db.execute(insert(h).values(emp_shift_code=code,action=f"ADJUSTMENT_{action}",
+        before_data=encode(before),after_data=encode(after),change_reason=reason,
+        changed_by=actor,changed_at=now()))
+
+def adjustment_cancel(db,code,reason,actor,allowed_employees=None):
+    writer_lock(db)
+    t = get_table(db,"at_emp_shift_adjustment")
+    a = get_table(db,"at_employee_group_assignment")
+    c = get_table(db,"at_calendar_item")
+    row = one(db,t,"adjustment_code",code)
+    assignment = one(db,a,"assignment_code",row["assignment_code"])
+    employee = assignment["employee_code"]
+    if allowed_employees is not None and employee not in allowed_employees:
+        raise HTTPException(403,"Employee outside your team")
+    if row["is_used"]:
+        raise HTTPException(409,"Used adjustment cannot be cancelled")
+    dates = set()
+    for key in {row["from_calendar_item_code"],row["to_calendar_item_code"]}-{None}:
+        item = one(db,c,"calendar_item_code",key)
+        day = datetime.fromisoformat(str(item["work_date"])).date()
+        # Until attendance integration marks is_used, prohibit changes to days
+        # already started; otherwise an existing punch could lose its schedule.
+        if day <= now().date():
+            raise HTTPException(409,"Only future unused adjustments may be cancelled")
+        dates.add(day)
+    try:
+        result = db.execute(delete(t).where(t.c.adjustment_code==code,t.c.is_used==0))
+        if result.rowcount != 1:
+            raise HTTPException(409,"Adjustment changed concurrently")
+        for day in dates:
+            resolved = resolve_schedule(db,employee,day)
+            if not resolved or resolved["assignment_code"] != row["assignment_code"]:
+                raise HTTPException(409,"Assignment cannot be resolved after cancellation")
+        adjustment_history(db,code,"CANCEL",row,None,actor,reason)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return {"adjustment_code":code,"cancelled":True}
