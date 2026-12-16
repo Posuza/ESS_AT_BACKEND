@@ -157,6 +157,9 @@ def group_plans(resolved, employee_code, work_date):
     fixed = resolved["overtime_periods"]
     data = {**resolved,"emp_shift_code":code,"session_id":code,"day_item_code":code,
             "day_code":code,"shift_type":"WORK" if periods else "REST",
+            "emp_shift_log_code":None,"schedule_code":resolved["employee_group_code"],
+            "schedule_name":resolved["employee_group_code"],
+            "shift_name":resolved.get("group_shift_code") or resolved["day_type"],
             "planned_start_at":periods[0]["start_at"] if periods else None,
             "planned_end_at":periods[-1]["end_at"] if periods else None,
             "overtime_mode":resolved["ot_type"],
@@ -174,7 +177,25 @@ def published_plans(db, employee_code, work_date, session_id=None, historical=Fa
     from .schedule_resolver import resolve_schedule
     if not historical:
         plans = group_plans(resolve_schedule(db,employee_code,work_date),employee_code,work_date)
-        return [p for p in plans if session_id is None or p.schedule_session_id==session_id]
+        from app.services.location_authorization import uses_direct_locations
+        from app.services.attendance_group_gate import permitted_group_sites, group_site_payload
+        result = []
+        for plan in plans:
+            if session_id is not None and plan.schedule_session_id != session_id:
+                continue
+            if plan.day_type == "WORK" and uses_direct_locations(db):
+                # Location policy is independent of the group shift. The punch
+                # endpoint must still validate current grants and GPS.
+                data = dict(plan.snapshot)
+                sites = permitted_group_sites(db,employee_code,work_date)
+                data.update(checkin_location_type="GROUP_ASSIGNMENT",
+                            checkout_location_type="GROUP_ASSIGNMENT",
+                            location_rules_snapshot={
+                                side: {"type":"GROUP_ASSIGNMENT","locations":[group_site_payload(site) for site in sites]}
+                                for side in ("checkin","checkout")})
+                plan = plan_from_snapshot(data,employee_code,work_date)
+            result.append(plan)
+        return result
     # Historical lookup only: use immutable audit rows, never a retired live table.
     if session_id is None or log_code is None:
         return []

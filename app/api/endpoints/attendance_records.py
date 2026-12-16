@@ -55,6 +55,8 @@ def get_my_sessions(db: Session = Depends(get_db), actor: Employees = None) -> l
     for day in (now.date()-timedelta(days=1), now.date()):
         for plan in published_plans(db, actor.employee_code, day):
             if plan.day_type != "WORK": continue
+            if (plan.snapshot or {}).get("attendance_rules_configured") is False:
+                continue
             window = build_recording_window(db, plan)
             if day != now.date() and window.checkout_close < now: continue
             result.append({"emp_shift_code":plan.schedule_session_id,"emp_shift_log_code":plan.snapshot["emp_shift_log_code"],"session_id":plan.schedule_session_id,"day_code":plan.snapshot.get("day_code"),"day_item_code":plan.snapshot.get("day_item_code"),"day_item_version":plan.snapshot.get("session_version"),"work_date":day.isoformat(),"shift_name":plan.snapshot["shift_name"],"schedule_name":plan.snapshot["schedule_name"],"planned_start_at":window.start.isoformat(),"planned_end_at":window.end.isoformat()})
@@ -159,7 +161,7 @@ def get_attendance_context(
         response.update(schedule_code=plan.snapshot["schedule_code"], schedule_name=plan.snapshot["schedule_name"])
     if plan.shift_id is not None:
         shift = None
-        if shift is not None or plan.snapshot:
+        if (shift is not None or plan.snapshot) and (plan.snapshot or {}).get("attendance_rules_configured") is not False:
             window = build_recording_window(db, plan) if plan.snapshot else build_shift_recording_window(shift, selected_date)
             normal_window = build_plan_window(db, plan) if plan.snapshot else build_attendance_window(shift, selected_date)
             rules = (plan.snapshot or {}).get("shift_rules_snapshot") or {}
