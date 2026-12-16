@@ -38,7 +38,13 @@ class AttendanceSchemaTests(unittest.TestCase):
                 for fk in table.foreign_keys:
                     self.assertNotIn(table.name, LOG_TABLES)
                     self.assertNotIn(fk.target_fullname.rsplit('.', 1)[0], LOG_TABLES)
-            self.assertEqual(len(metadata.tables['at_location_assignment'].foreign_keys), 1)
+            assignment = metadata.tables['at_location_assignment']
+            # Direct authorization uses employee/location codes, not a legacy group FK.
+            self.assertEqual(len(assignment.foreign_keys), 0)
+            self.assertTrue({'assignment_code', 'employee_code', 'location_code', 'is_active'} <= set(assignment.c.keys()))
+            self.assertNotIn('group_code', assignment.c)
+            self.assertNotIn('at_emp_shift', metadata.tables)
+            self.assertIn('at_unassigned_location', metadata.tables)
 
     def test_readiness_has_no_history_reference(self):
         for dialect in ('sqlite', 'mysql'):
