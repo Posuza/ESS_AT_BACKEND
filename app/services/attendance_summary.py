@@ -1,5 +1,5 @@
 """Page authorized employees and aggregate attendance without loading punch/photo data."""
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Literal
 
@@ -17,18 +17,8 @@ from app.api.dependencies.authorization.management_scope import resolve_workspac
 from app.services.work_readiness_list import employee_readiness_query, filter_employee_organization
 
 
-employee_shift = table(
-    "at_emp_shift",
-    column("emp_shift_code", String),
-    column("employee_code", String),
-    column("work_date", String),
-    column("status", String),
-    column("shift_name", String),
-    column("planned_start_at", DateTime),
-    column("planned_end_at", DateTime),
-    column("grace_in_minutes", Integer),
-    column("grace_out_minutes", Integer),
-)
+from app.services.scheduling.attendance_schedule import published_plans
+from app.services.attendance_persistence import recorded_attendance_plan
 
 
 class AttendanceSummaryQuery(ReadinessListQuery):
@@ -53,15 +43,23 @@ def attendance_summary(db, actor, params, from_date: date, to_date: date, team_o
     checkin_name = func.coalesce(checkin_site.location_name, case((TimeRecord.checkin_location_type == "UNSPECIFIED", "ไม่ระบุสถานที่")))
     checkout_name = func.coalesce(checkout_site.location_name, case((TimeRecord.checkout_location_type == "UNSPECIFIED", "ไม่ระบุสถานที่")))
     punches = (select(TimeRecord.employee_code, TimeRecord.work_date)
-               .outerjoin(employee_shift, employee_shift.c.emp_shift_code == TimeRecord.emp_shift_code)
                .outerjoin(checkin_site, checkin_site.location_id == TimeRecord.checkin_location_id)
                .outerjoin(checkout_site, checkout_site.location_id == TimeRecord.checkout_location_id)
                .where(TimeRecord.is_void == 0, TimeRecord.employee_code.in_(allowed_codes), TimeRecord.work_date >= from_date, TimeRecord.work_date <= to_date))
-    options["shift"] = sorted(value for value in db.scalars(punches.with_only_columns(employee_shift.c.shift_name).distinct()) if value)
+    # Shift names come from the captured attendance snapshot.
+    shift_records = {}
+    shift_query = punches.with_only_columns(TimeRecord.time_record_code,TimeRecord.employee_code,
+                                            TimeRecord.work_date,TimeRecord.emp_shift_code)
+    for row in db.execute(shift_query).mappings().all():
+        plan = recorded_attendance_plan(db,row["time_record_code"],row["employee_code"],
+                                        row["work_date"],row["emp_shift_code"])
+        name = (plan.snapshot or {}).get("shift_name") if plan else None
+        shift_records[row["time_record_code"]] = name
+    options["shift"] = sorted({name for name in shift_records.values() if name})
     sites = db.execute(punches.with_only_columns(checkin_name, checkout_name).distinct()).all()
     options["location"] = sorted({name for pair in sites for name in pair if name})
     if params.shift:
-        punches = punches.where(employee_shift.c.shift_name == params.shift)
+        punches = punches.where(TimeRecord.time_record_code.in_([code for code,name in shift_records.items() if name==params.shift]))
     if params.location:
         punches = punches.where(or_(checkin_name == params.location, checkout_name == params.location))
     has_checkin = func.nullif(TimeRecord.checkin, "").is_not(None)
@@ -84,13 +82,13 @@ def attendance_summary(db, actor, params, from_date: date, to_date: date, team_o
             TimeRecord.checkin, TimeRecord.checkout, TimeRecord.planned_work_mode,
             TimeRecord.planned_start_at.label("record_start_at"),
             TimeRecord.planned_end_at.label("record_end_at"),
-            employee_shift.c.planned_start_at.label("shift_start_at"),
-            employee_shift.c.planned_end_at.label("shift_end_at"),
-            employee_shift.c.grace_in_minutes, employee_shift.c.grace_out_minutes,
+            TimeRecord.time_record_code, TimeRecord.emp_shift_code,
         )
         for row in db.execute(flag_query.order_by(TimeRecord.employee_code, TimeRecord.work_date).execution_options(yield_per=500)).mappings():
-            start = row["record_start_at"] or row["shift_start_at"]
-            end = row["record_end_at"] or row["shift_end_at"]
+            start = row["record_start_at"]
+            end = row["record_end_at"]
+            frozen = recorded_attendance_plan(db,row["time_record_code"],row["employee_code"],row["work_date"],row["emp_shift_code"])
+            rules = (frozen.snapshot or {}) if frozen else {}
             if isinstance(start, str):
                 start = datetime.fromisoformat(start)
             if isinstance(end, str):
@@ -98,8 +96,8 @@ def attendance_summary(db, actor, params, from_date: date, to_date: date, team_o
             shift = SimpleNamespace(
                 start_time=start.time(), end_time=end.time(),
                 crosses_midnight=end.date() > start.date(),
-                grace_in_minutes=row["grace_in_minutes"] or 0,
-                grace_out_minutes=row["grace_out_minutes"] or 0,
+                grace_in_minutes=rules.get("grace_in_minutes") or 0,
+                grace_out_minutes=rules.get("grace_out_minutes") or 0,
             ) if start and end else None
             flags, _, _ = attendance_flags(work_date=row["work_date"], shift=shift, checkin=row["checkin"], checkout=row["checkout"], work_mode=row["planned_work_mode"])
             if params.status not in flags:
@@ -136,16 +134,12 @@ def attendance_summary(db, actor, params, from_date: date, to_date: date, team_o
     rows = list(rows)
     page_codes = [row["employee_code"] for row in rows]
     shift_totals = {}
-    if page_codes:
-        shift_query = select(employee_shift.c.employee_code, func.count()).where(
-            employee_shift.c.employee_code.in_(page_codes),
-            employee_shift.c.work_date >= from_date.isoformat(),
-            employee_shift.c.work_date <= to_date.isoformat(),
-            employee_shift.c.status == "ACTIVE",
+    for code in page_codes:
+        shift_totals[code] = sum(
+            1 for offset in range((to_date-from_date).days+1)
+            for plan in published_plans(db,code,from_date+timedelta(days=offset))
+            if plan.day_type=="WORK" and (not params.shift or (plan.snapshot or {}).get("shift_name")==params.shift)
         )
-        if params.shift:
-            shift_query = shift_query.where(employee_shift.c.shift_name == params.shift)
-        shift_totals = dict(db.execute(shift_query.group_by(employee_shift.c.employee_code)).all())
     items = []
     for row in rows:
         employee = dict(row)
