@@ -27,3 +27,28 @@ def update_group(code: str, payload: EmployeeGroupUpdate, db: Session = Depends(
 def create_shift(payload: GroupShiftCreate, db: Session = Depends(get_db), actor: Employees = None):
     write_access(db, actor, "hr")
     return shift_create(db, payload, actor.employee_code)
+
+
+from app.schemas.group_scheduling import CalendarCreate, AssignmentCreate, AdjustmentCreate
+from app.services.scheduling.calendar_assignment import calendar_create, assignment_create, adjustment_create
+from app.api.endpoints.team_schedules import team_codes
+from .common import Mode
+
+@router.post("/hr/catalog/calendar-items", status_code=201)
+@authen.employee
+def create_calendar(payload: CalendarCreate, db: Session = Depends(get_db), actor: Employees = None):
+    write_access(db,actor,"hr")
+    return calendar_create(db,payload,actor.employee_code)
+
+@router.post("/hr/catalog/employee-group-assignments", status_code=201)
+@authen.employee
+def create_assignment(payload: AssignmentCreate, db: Session = Depends(get_db), actor: Employees = None):
+    write_access(db,actor,"hr")
+    return assignment_create(db,payload,actor.employee_code)
+
+@router.post("/{mode}/catalog/emp-shift-adjustments", status_code=201)
+@authen.employee
+def create_adjustment(mode: Mode, payload: AdjustmentCreate, db: Session = Depends(get_db), actor: Employees = None):
+    write_access(db,actor,mode)
+    return adjustment_create(db,payload,actor.employee_code,
+                             team_codes(db,actor) if mode=="team" else None)

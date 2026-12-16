@@ -1,5 +1,5 @@
 """Inputs for canonical group scheduling writes."""
-from datetime import datetime, time
+from datetime import date, datetime, time
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -37,4 +37,71 @@ class GroupShiftCreate(Input):
         period = self.work_period.replace("_", "-")
         if not self.group_shift_code.endswith(f"-{period}-{self.version}"):
             raise ValueError("Shift code must include period and version")
+        return self
+
+
+class CalendarCreate(Input):
+    employee_group_code: str = Field(min_length=1, max_length=80)
+    work_date: date
+    day_type: Literal["WORK_FULL", "WORK_HALF_FIRST", "WORK_HALF_SECOND", "OFF", "HOLIDAY"]
+    group_shift_code: str | None = Field(default=None, max_length=80)
+    remark: str | None = Field(default=None, max_length=2000)
+
+    @model_validator(mode="after")
+    def validate_day(self):
+        if self.day_type.startswith("WORK_") != bool(self.group_shift_code):
+            raise ValueError("Working days require a shift; off days must omit it")
+        return self
+
+class AssignmentCreate(Input):
+    employee_code: str = Field(min_length=1, max_length=80)
+    employee_group_code: str = Field(min_length=1, max_length=80)
+    effective_at: datetime
+
+    @model_validator(mode="after")
+    def validate_date(self):
+        if self.effective_at.tzinfo or self.effective_at.time() != time.min:
+            raise ValueError("Assignment must start at Bangkok-local midnight")
+        return self
+
+class AdjustmentCreate(Input):
+    assignment_code: str = Field(min_length=1, max_length=80)
+    adjustment_type: Literal["LEAVE", "DAY_SWAP", "TIME_SWAP", "TIME_CHANGE", "OT_ADD"]
+    from_calendar_item_code: str = Field(min_length=1, max_length=80)
+    from_start_at: datetime | None = None
+    from_end_at: datetime | None = None
+    to_calendar_item_code: str | None = Field(default=None, max_length=80)
+    to_start_at: datetime | None = None
+    to_end_at: datetime | None = None
+    ot_mode: Literal["FIXED"] | None = None
+    ot_duration: int | None = Field(default=None, ge=1, le=2880)
+    reason: str = Field(min_length=1, max_length=2000)
+
+    @model_validator(mode="after")
+    def validate_intervals(self):
+        for a,b in ((self.from_start_at,self.from_end_at),(self.to_start_at,self.to_end_at)):
+            if (a is None) != (b is None):
+                raise ValueError("Both interval boundaries are required")
+            if a is not None and (a.tzinfo or b.tzinfo or b <= a):
+                raise ValueError("Invalid Bangkok-local interval")
+        kind = self.adjustment_type
+        if kind == "OT_ADD":
+            if self.from_start_at or self.to_calendar_item_code != self.from_calendar_item_code or not self.to_start_at or self.ot_mode != "FIXED" or not self.ot_duration:
+                raise ValueError("Fixed OT requires a destination interval on the same calendar day")
+            if (self.to_end_at-self.to_start_at).total_seconds() != self.ot_duration*60:
+                raise ValueError("OT duration mismatch")
+        else:
+            if not self.from_start_at or self.ot_mode or self.ot_duration:
+                raise ValueError("Working interval required; OT fields must be empty")
+            if kind == "LEAVE":
+                if self.to_calendar_item_code or self.to_start_at:
+                    raise ValueError("Leave has no destination")
+            elif not self.to_calendar_item_code or not self.to_start_at:
+                raise ValueError("Swap/change requires a destination")
+            elif kind == "DAY_SWAP" and self.to_calendar_item_code == self.from_calendar_item_code:
+                raise ValueError("Day swap requires distinct dates")
+            elif kind == "TIME_CHANGE" and self.to_calendar_item_code != self.from_calendar_item_code:
+                raise ValueError("Time change must stay on the same date")
+            elif kind in ("DAY_SWAP","TIME_SWAP") and self.from_end_at-self.from_start_at != self.to_end_at-self.to_start_at:
+                raise ValueError("Swap must preserve clock duration")
         return self
