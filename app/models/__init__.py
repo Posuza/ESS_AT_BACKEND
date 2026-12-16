@@ -6,7 +6,6 @@ from .audit_logs import AuditLog
 from .authority import AuthorityRecord
 from .policy import PolicyRecord
 from .policy_assignment import PolicyAssignmentRecord
-from .attendance_schedule import AttendanceSchedule, AttendanceScheduleItem
 from .departments import Department
 from .divisions import Divisions
 from .employee_permissions import EmployeePermission
@@ -18,8 +17,6 @@ from .report_export_job import ReportExportJob
 from .roles import Role
 from .route import Route
 
-from .shift import Shift
-from .shift_template import ShiftTemplate
 from .site_location import SiteLocation
 from .time_record import TimeRecord
 from .time_checkout import TimeCheckout
@@ -32,8 +29,6 @@ __all__ = [
     "AuthorityRecord",
     "PolicyAssignmentRecord",
     "PolicyRecord",
-    "AttendanceSchedule",
-    "AttendanceScheduleItem",
     "Department",
     "Divisions",
     "EmployeePermission",
@@ -44,8 +39,6 @@ __all__ = [
     "ReportExportJob",
     "Role",
     "Route",
-    "Shift",
-    "ShiftTemplate",
     "SiteLocation",
     "TimeRecord",
     "TimeCheckout",

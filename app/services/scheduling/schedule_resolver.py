@@ -118,7 +118,7 @@ def apply_adjustments(code, work, overtime, adjustments, *, flexible=False, retu
     return work, overtime
 
 
-def resolve_schedule(db, employee_code: str, work_date: date):
+def _resolve_schedule(db, employee_code: str, work_date: date):
     assignments = get_table(db, "at_employee_group_assignment")
     groups = get_table(db, "at_employee_group")
     calendar = get_table(db, "at_calendar_item")
@@ -212,3 +212,22 @@ def resolve_schedule(db, employee_code: str, work_date: date):
         "source": "ADJUSTMENT" if changes else "CALENDAR",
         "attendance_rules_configured": False,
     }
+
+
+def check_cross_day_overlap(first, second):
+    if not first or not second:
+        return
+    if first["employee_code"] != second["employee_code"]:
+        return
+    intervals = lambda row: [(dt(p["start_at"]),dt(p["end_at"])) for p in row["work_periods"]+row["overtime_periods"]]
+    if any(a<d and c<b for a,b in intervals(first) for c,d in intervals(second)):
+        raise HTTPException(409,"Overlapping work or fixed OT on adjacent calendar dates")
+
+
+def resolve_schedule(db, employee_code: str, work_date: date):
+    current = _resolve_schedule(db, employee_code, work_date)
+    if current and (current["work_periods"] or current["overtime_periods"]):
+        for offset in (-1,1):
+            neighbor = _resolve_schedule(db,employee_code,work_date+timedelta(days=offset))
+            check_cross_day_overlap(current,neighbor)
+    return current

@@ -8,7 +8,6 @@ from .image_storage import ImageStorageError, ImageStorageService
 from .name_prefixs import NamePrefixService
 from .positions import PositionService
 from .route import RouteService
-from .shift import ShiftService
 from .site_location import SiteLocationService
 from .time_record import TimeRecordService
 
@@ -22,7 +21,6 @@ __all__ = [
     "NamePrefixService",
     "PositionService",
     "RouteService",
-    "ShiftService",
     "SiteLocationService",
     "TimeRecordService",
 ]

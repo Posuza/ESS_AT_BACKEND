@@ -14,9 +14,8 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import authorize
 from app.core import get_db, settings
 from app.models.employees import Employees
-from app.models.shift import Shift
 from app.services.attendance_schedule import resolve_attendance_plan
-from app.services.attendance_window import build_attendance_window, resolve_punch_time
+from app.services.attendance_window import build_plan_window, resolve_punch_time
 
 
 router = APIRouter(prefix="/attendance-time-simulation", tags=["attendance_time_simulation"])
@@ -43,17 +42,15 @@ def evaluate_time_rule(db: Session, payload: TimeSimulationInput) -> dict:
     plan = resolve_attendance_plan(db, payload.employee_code, payload.work_date)
     if plan is None or plan.day_type != "WORK" or plan.shift_id is None:
         raise HTTPException(status_code=400, detail="No scheduled work shift for date")
-    shift = db.get(Shift, plan.shift_id)
-    if shift is None or not shift.is_active:
-        raise HTTPException(status_code=400, detail="Scheduled shift is inactive")
-    window = build_attendance_window(shift, payload.work_date)
+    window = build_plan_window(db, plan)
+    rules = (plan.snapshot or {}).get('shift_rules_snapshot') or {}
     punch = datetime.combine(payload.work_date, payload.punch_time)
     if payload.punch_kind == "CHECKOUT" and window.end.date() > payload.work_date:
         punch = datetime.combine(window.end.date(), payload.punch_time)
     baseline = (
-        window.start + timedelta(minutes=shift.grace_in_minutes)
+        window.start + timedelta(minutes=int(rules.get('grace_in_minutes') or 0))
         if payload.punch_kind == "CHECKIN"
-        else window.end - timedelta(minutes=shift.grace_out_minutes)
+        else window.end - timedelta(minutes=int(rules.get('grace_out_minutes') or 0))
     )
     allowed_start, allowed_end = (
         (window.checkin_open, window.checkin_close)

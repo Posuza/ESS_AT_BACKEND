@@ -9,7 +9,6 @@ from app.core.reference_validation import validate_references
 from app.core.at_auditlog import dedicated_history, should_emit_request_audit
 from app.core.code_sequences import writer_lock
 from app.core.database import SessionLocal
-from app.api.endpoints.scheduling.emp_shifts import shift_edit_version
 
 
 class TestIndependentOperations(unittest.TestCase):
@@ -57,14 +56,6 @@ class TestIndependentOperations(unittest.TestCase):
         self.assertTrue(should_emit_request_audit(endpoint, 500))
         self.assertTrue(should_emit_request_audit(lambda: None, 200))
         self.assertTrue(should_emit_request_audit(None, 200))
-
-    def test_shift_edit_version_uses_live_values_only(self):
-        row = {"emp_shift_code": "D123-1", "shift_name": "Morning", "locked": False}
-        token = shift_edit_version(row)
-        self.assertEqual(token, shift_edit_version(dict(reversed(list(row.items())))))
-        self.assertEqual(token, shift_edit_version(dict(row, locked=True)))
-        self.assertNotEqual(token, shift_edit_version(dict(row, shift_name="Night")))
-
 
 if __name__ == "__main__":
     unittest.main()

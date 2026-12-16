@@ -45,12 +45,6 @@ from app.schemas.route import (
     RouteBase,
     RouteResponse,
 )
-from app.schemas.shift import (
-    ShiftBase,
-    ShiftCreate,
-    ShiftResponse,
-    ShiftUpdate,
-)
 from app.schemas.site_location import (
     SiteLocationBase,
     SiteLocationCreate,
@@ -118,10 +112,6 @@ __all__ = [
     "RoleResponse",
     "RouteBase",
     "RouteResponse",
-    "ShiftBase",
-    "ShiftCreate",
-    "ShiftUpdate",
-    "ShiftResponse",
     "SiteLocationBase",
     "SiteLocationCreate",
     "SiteLocationUpdate",
