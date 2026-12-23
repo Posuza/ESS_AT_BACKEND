@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.core import get_db
 from app.api.dependencies.employee import employee_required
 from app.models.employees import Employees
-from app.api.dependencies.team import team_required, visible_management_employee_codes, visible_team_employee_codes
+from app.api.dependencies.team import team_required, visible_team_employee_codes
 from app.api.dependencies.hr import hr_required
 from app.api.dependencies.admin import admin_required
 from sqlalchemy import select
@@ -31,12 +31,12 @@ def _detail(db, employee_code, work_date, codes):
 @router.get("/team/readiness", response_model=ReadyEmployeeList)
 @team_required(parameter="actor")
 def team_readiness(work_date: date | None = None, db: Session = Depends(get_db), params: ReadinessListQuery = Depends(), actor: Employees = None):
-    return _readiness(db, actor, params, work_date, visible_team_employee_codes(db, actor, include_peers=True))
+    return _readiness(db, actor, params, work_date, visible_team_employee_codes(db, actor))
 
 @router.get("/team/readiness/{employee_code}/details", response_model=ReadyEmployeeDayDetail)
 @team_required(parameter="actor")
 def team_readiness_detail(employee_code: str, work_date: date, db: Session = Depends(get_db), actor: Employees = None):
-    return _detail(db, employee_code, work_date, visible_team_employee_codes(db, actor, include_peers=True))
+    return _detail(db, employee_code, work_date, visible_team_employee_codes(db, actor))
 
 @router.get("/hr/readiness", response_model=ReadyEmployeeList)
 @hr_required(parameter="actor")
