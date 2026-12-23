@@ -1,4 +1,7 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+from app.api.dependencies.admin import require_admin
+from app.api.dependencies.hr import require_hr_scope
+from app.api.dependencies.team import require_team_scope
 
 from .attendance_records import router as attendance_records_router
 from .attendance_readiness import router as attendance_readiness_router
@@ -79,6 +82,6 @@ api_router.include_router(
 )
 
 # Explicit scoped location routes; each request validates the selected scope.
-for area in ("admin", "hr", "team"):
-    api_router.include_router(site_location_router, prefix=f"/{area}/locations/site-locations", tags=["site_locations"])
-    api_router.include_router(user_location_assignments_router, prefix=f"/{area}/locations")
+for area, guard in (("admin", require_admin), ("hr", require_hr_scope), ("team", require_team_scope)):
+    api_router.include_router(site_location_router, prefix=f"/{area}/locations/site-locations", dependencies=[Depends(guard)], tags=["site_locations"])
+    api_router.include_router(user_location_assignments_router, prefix=f"/{area}/locations", dependencies=[Depends(guard)])
