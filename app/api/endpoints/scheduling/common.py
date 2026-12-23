@@ -3,8 +3,6 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from typing import Literal
 from fastapi import HTTPException
-from app.api.dependencies.hr import require_hr_scope
-from app.api.dependencies.team import require_team_scope
 from app.api.endpoints import team_schedules as team
 from app.models.fields import Field as FieldModel
 from app.models.departments import Department
@@ -29,13 +27,7 @@ def days(start, end):
 
 
 def access(db,actor,mode):
-    if actor is None or not actor.is_active: raise HTTPException(403,'Inactive account')
-    if mode=='hr':
-        require_hr_scope(db,actor)
-    elif mode=='team':
-        require_team_scope(db,actor)
-    else:
-        raise HTTPException(403,'Unknown management mode')
+    if mode not in {'hr','team'}: raise HTTPException(403,'Unknown scheduling scope')
 
 
 def write_access(db,actor,mode):
