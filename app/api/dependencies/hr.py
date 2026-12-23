@@ -55,8 +55,8 @@ def can_update_hr_employee(db, actor, target):
 
 def hr_visible_employee_codes(db: Session, actor: Employees) -> list[str]:
     """HR membership permits own HR division reads; team scope remains independent."""
-    from .team import visible_management_employee_codes
-    codes = set(visible_management_employee_codes(db, actor, team_only=True))
+    from .team import visible_management_employee_codes, visible_team_employee_codes
+    codes = set(visible_team_employee_codes(db, actor))
     if is_hr_member(db, actor):
         codes.update(db.scalars(select(Employees.employee_code).where(
             Employees.is_active.is_(True), Employees.field_id == actor.field_id,
