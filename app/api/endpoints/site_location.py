@@ -20,7 +20,7 @@ from app.schemas.site_location import (
 )
 from app.services.site_location import SiteLocationService, location_access, location_assigned, location_owner_codes
 
-from app.api.dependencies.common.workspace_access import validated_location_mode, ManagementMode
+from app.api.dependencies.location import validated_location_mode, ManagementMode
 
 router = APIRouter()
 
