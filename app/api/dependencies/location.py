@@ -8,7 +8,7 @@ from app.models.employees import Employees
 from .employee import get_current_employee
 from .admin import is_admin
 from .hr import can_manage_hr
-from .team import ManagementScope, resolve_management_scope, resolve_team_scope
+from .team import ManagementScope, resolve_team_scope
 
 ManagementMode = Literal["admin", "hr", "team"]
 
