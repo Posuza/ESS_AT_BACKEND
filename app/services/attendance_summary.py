@@ -13,7 +13,7 @@ from app.models.site_location import SiteLocation
 from app.models.time_record import TimeRecord
 from app.schemas.work_readiness_list import ReadinessListQuery
 from app.services.attendance_report_status import attendance_flags
-from app.api.dependencies.common.workspace_access import resolve_workspace_scope, visible_workspace_employee_codes
+from app.api.dependencies.team import resolve_workspace_scope, visible_workspace_employee_codes
 from app.services.work_readiness_list import employee_readiness_query, filter_employee_organization
 
 
