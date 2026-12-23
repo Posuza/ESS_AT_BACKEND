@@ -14,18 +14,16 @@ from app.models.employees import Employees
 from .common.decorator_support import optional_decorator
 
 
-def _get_active_employee(db: Session, employee_code: str) -> Employees:
+
+
+def get_current_employee(request: Request, db: Session = Depends(get_db)) -> Employees:
+    """Validate the signed Bearer token before trusting employee identity."""
+    employee_code = extract_actor_employee_code(request)
     employee = db.query(Employees).filter(Employees.employee_code == employee_code).first()
     if employee is None:
         raise response_helper.error("AUTH.ER_AUTH_1009")
     if not is_employee_active(db, employee_code):
         raise response_helper.error("AUTH.ER_AUTH_1007")
-    return employee
-
-
-def get_current_employee(request: Request, db: Session = Depends(get_db)) -> Employees:
-    """Validate the signed Bearer token before trusting employee identity."""
-    employee = _get_active_employee(db, extract_actor_employee_code(request))
     name = (
         f"{employee.first_name or ''} {employee.last_name or ''}".strip()
         or employee.email
