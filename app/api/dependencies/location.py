@@ -1,7 +1,7 @@
 """Location scope validation; no session authorization state."""
 from __future__ import annotations
 from typing import Literal
-from fastapi import Depends, HTTPException, Query
+from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 from app.core import get_db
 from app.models.employees import Employees
@@ -26,11 +26,13 @@ def resolve_selected_scope(db: Session, actor: Employees, mode: ManagementMode) 
 
 
 def validated_location_mode(
-    management_mode: ManagementMode | None = Query(default=None),
+    request: Request,
     db: Session = Depends(get_db),
     actor: Employees = Depends(get_current_employee),
 ):
-    if management_mode is not None and resolve_selected_scope(db, actor, management_mode) is None:
+    path = request.scope.get("route").path
+    mode = next((area for area in ("admin", "hr", "team") if path.startswith(f"/{area}/locations/")), None)
+    if mode is not None and resolve_selected_scope(db, actor, mode) is None:
         raise HTTPException(403, "Management permission required")
-    return management_mode
+    return mode
 
