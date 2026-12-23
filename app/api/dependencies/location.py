@@ -8,7 +8,7 @@ from app.models.employees import Employees
 from .employee import get_current_employee
 from .admin import is_admin
 from .hr import can_manage_hr
-from .team import ManagementScope, resolve_management_scope
+from .team import ManagementScope, resolve_management_scope, resolve_team_scope
 
 ManagementMode = Literal["admin", "hr", "team"]
 
@@ -21,7 +21,7 @@ def resolve_selected_scope(db: Session, actor: Employees, mode: ManagementMode) 
     if mode == "hr":
         return ManagementScope("ALL") if can_manage_hr(db, actor) else None
     if mode == "team":
-        return resolve_management_scope(db, actor, team_only=True)
+        return resolve_team_scope(db, actor)
     return None
 
 
