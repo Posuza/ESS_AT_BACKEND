@@ -10,7 +10,7 @@ from app.api.endpoints.attendance_records import _can_read_employee
 from app.core import get_db
 from app.api.dependencies.employee import employee_required
 from app.models.employees import Employees
-from app.api.dependencies.common.workspace_access import resolve_workspace_scope, visible_workspace_employee_codes
+from app.api.dependencies.team import resolve_workspace_scope, visible_workspace_employee_codes
 from app.schemas.work_readiness_list import ReadinessListQuery, ReadyEmployeeDayDetail, ReadyEmployeeList, WorkScope
 from app.services.work_readiness_list import build_readiness_day_detail, build_readiness_page, employee_readiness_query, organization_id
 
