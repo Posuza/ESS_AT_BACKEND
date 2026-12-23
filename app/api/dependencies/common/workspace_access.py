@@ -63,18 +63,3 @@ def validated_location_mode(
         raise HTTPException(403, "Management permission required")
     return management_mode
 
-
-def location_management_mode(
-    management_mode: ManagementMode | None = Depends(validated_location_mode),
-    db: Session = Depends(get_db),
-):
-    # Transitional state for assignment endpoints only.
-    previous = db.info.get("location_management_mode")
-    db.info["location_management_mode"] = management_mode
-    try:
-        yield management_mode
-    finally:
-        if previous is None:
-            db.info.pop("location_management_mode", None)
-        else:
-            db.info["location_management_mode"] = previous
