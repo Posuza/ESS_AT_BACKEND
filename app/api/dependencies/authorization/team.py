@@ -29,6 +29,7 @@ TEAM_SCOPE_BY_GROUP: dict[str, ScopeKind] = {
 }
 
 
+@dataclass
 class ManagementScope:
     kind: ScopeKind
     level: int = 0
