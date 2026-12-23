@@ -31,7 +31,7 @@ def validated_location_mode(
     actor: Employees = Depends(get_current_employee),
 ):
     path = request.scope.get("route").path
-    mode = next((area for area in ("admin", "hr", "team") if path.startswith(f"/{area}/locations/")), None)
+    mode = next((area for area in ("admin", "hr", "team") if f"/{area}/locations/" in path), None)
     if mode is not None and resolve_selected_scope(db, actor, mode) is None:
         raise HTTPException(403, "Management permission required")
     return mode
