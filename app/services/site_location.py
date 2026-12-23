@@ -5,7 +5,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from app.core.table_registry import get_table
 from app.core.code_sequences import writer_lock
-from app.api.dependencies.authorization.team import resolve_management_scope, visible_management_employee_codes
+from app.api.dependencies.team import resolve_management_scope, visible_management_employee_codes
 
 from fastapi import HTTPException, status
 from sqlalchemy import exists, select

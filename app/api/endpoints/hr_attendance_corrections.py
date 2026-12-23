@@ -10,7 +10,7 @@ from app.core.table_registry import get_table
 from app.core.at_auditlog import dedicated_history
 from sqlalchemy import select, insert, update, Table, MetaData, Date, DateTime, JSON, func, case, or_
 from sqlalchemy.orm import Session
-from app.api.dependencies.authorization.hr import require_hr_scope
+from app.api.dependencies.hr import require_hr_scope
 from app.core import get_db
 from app.core.code_sequences import next_number, writer_lock
 from app.models.employees import Employees

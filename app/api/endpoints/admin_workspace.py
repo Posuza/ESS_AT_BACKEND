@@ -5,9 +5,8 @@ import json
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from app.api.dependencies.authorization.admin import admin_required
-from app.api.dependencies.authorization.admin import require_admin
-from app.api.dependencies.employee import employee_required
+from app.api.dependencies.admin import admin_required
+from app.api.dependencies.team import mapped_team_scope
 from app.core import get_db
 from app.models.employees import Employees
 from app.models.positions import Position
@@ -16,12 +15,11 @@ from app.schemas.admin_catalog import AdminCatalogItem, AdminCatalogSection, Adm
 from app.schemas.positions import PositionManagementSettings, PositionResponse
 from app.services.admin_catalog import get_admin_workspace_data, get_catalog_rows
 
-router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/admin", tags=["admin"])
 
 
 @router.get("/catalog/{section}", response_model=list[AdminCatalogItem])
-@employee_required(parameter="_current_admin")
-@admin_required
+@admin_required(parameter="_current_admin")
 def get_catalog_section(
     section: AdminCatalogSection,
     db: Session = Depends(get_db),
@@ -31,8 +29,7 @@ def get_catalog_section(
 
 
 @router.get("/workspace", response_model=AdminWorkspaceResponse)
-@employee_required(parameter="current_admin")
-@admin_required
+@admin_required(parameter="current_admin")
 def get_admin_workspace(
     db: Session = Depends(get_db),
     current_admin: Employees = None,
@@ -41,8 +38,7 @@ def get_admin_workspace(
 
 
 @router.patch("/positions/{position_id}/management", response_model=PositionResponse)
-@employee_required(parameter="admin")
-@admin_required
+@admin_required(parameter="admin")
 def update_position_management(
     position_id: int,
     payload: PositionManagementSettings,
@@ -53,7 +49,6 @@ def update_position_management(
     position = db.get(Position, position_id)
     if position is None:
         raise HTTPException(status_code=404, detail="Position not found")
-from app.api.dependencies.authorization.team import mapped_team_scope
     if payload.is_management and (mapped_team_scope(db, position_id) is None or payload.management_scope in {None, "NONE"}):
         raise HTTPException(status_code=422, detail="An active management mapping and enabled scope are required")
     before = {

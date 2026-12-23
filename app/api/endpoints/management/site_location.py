@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Path, Query, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.dependencies.authorization.admin import admin_required
+from app.api.dependencies.admin import admin_required
 from app.api.dependencies.employee import employee_required
 from app.core import get_db
 from app.core.constants import DBConstants

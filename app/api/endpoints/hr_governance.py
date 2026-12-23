@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select, func, or_, and_, true
 from sqlalchemy.orm import Session
-from app.api.dependencies.authorization.hr import hr_required
+from app.api.dependencies.hr import hr_required
 from app.api.dependencies.employee import employee_required
 from app.core import get_db
 from app.models.employees import Employees

@@ -9,8 +9,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.dependencies.authorization.hr import hr_required
-from app.api.dependencies.authorization.hr import require_hr_scope
+from app.api.dependencies.hr import hr_required
+from app.api.dependencies.hr import require_hr_scope
 from app.api.dependencies.employee import employee_required
 from app.core import get_db
 from app.models.employees import Employees
@@ -21,9 +21,9 @@ from app.models.divisions import Divisions
 from app.models.site_location import SiteLocation
 from app.schemas.site_location import SiteLocationBase, SiteLocationCreate, SiteLocationUpdate
 from app.services.site_location import SiteLocationService
-from app.api.dependencies.authorization.team import visible_management_employee_codes
-from app.api.dependencies.authorization.hr import hr_visible_employee_codes
-from app.api.dependencies.authorization.hr import can_update_hr_employee
+from app.api.dependencies.team import visible_management_employee_codes
+from app.api.dependencies.hr import hr_visible_employee_codes
+from app.api.dependencies.hr import can_update_hr_employee
 from app.services.hr_workspace import _full_hr_access, build_hr_workspace, protected_company_account
 
 router = APIRouter(prefix="/hr", tags=["hr_workspace"])

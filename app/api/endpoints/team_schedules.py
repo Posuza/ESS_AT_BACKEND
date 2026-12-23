@@ -2,13 +2,13 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select, or_
 from sqlalchemy.orm import Session
-from app.api.dependencies.authorization.team import require_team_scope
-from app.api.dependencies.authorization.team import team_required
+from app.api.dependencies.team import require_team_scope
+from app.api.dependencies.team import team_required
 from app.api.dependencies.employee import employee_required
 from app.services.hr_workspace import build_hr_workspace
 from app.core import get_db
 from app.models.employees import Employees
-from app.api.dependencies.authorization.team import visible_management_employee_codes
+from app.api.dependencies.team import visible_management_employee_codes
 router=APIRouter(prefix="/team-schedules", tags=["team_schedules"], dependencies=[Depends(require_team_scope)])
 
 require_team_manager = require_team_scope

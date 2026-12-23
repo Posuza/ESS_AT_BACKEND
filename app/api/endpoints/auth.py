@@ -1,4 +1,4 @@
-from app.api.dependencies.authorization.admin import admin_required
+from app.api.dependencies.admin import admin_required
 from app.api.dependencies.employee import employee_required
 from app.core.at_auditlog import _extract_request_context, at_auditlog as audit
 from app.core.db.engine import get_db
@@ -16,9 +16,9 @@ from app.schemas.auth.auth import (
     LogoutResponse,
 )
 from app.services.auth.auth import employee_auth_service
-from app.api.dependencies.authorization.team import resolve_management_scope
-from app.api.dependencies.authorization.hr import can_view_hr_workspace
-from app.api.dependencies.authorization.hr import can_manage_hr
+from app.api.dependencies.team import resolve_management_scope
+from app.api.dependencies.hr import can_view_hr_workspace
+from app.api.dependencies.hr import can_manage_hr
 from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.orm import Session
 

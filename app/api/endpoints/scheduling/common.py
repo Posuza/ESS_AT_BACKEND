@@ -3,8 +3,8 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from typing import Literal
 from fastapi import HTTPException
-from app.api.dependencies.authorization.hr import require_hr_scope
-from app.api.dependencies.authorization.team import require_team_scope
+from app.api.dependencies.hr import require_hr_scope
+from app.api.dependencies.team import require_team_scope
 from app.api.endpoints import team_schedules as team
 from app.models.fields import Field as FieldModel
 from app.models.departments import Department

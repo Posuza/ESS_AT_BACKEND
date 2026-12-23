@@ -5,7 +5,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.api.dependencies.authorization.team import team_required
+from app.api.dependencies.team import team_required
 from app.api.dependencies.employee import employee_required
 from app.api.endpoints.user.attendance_records import (
     get_attendance_record_detail,

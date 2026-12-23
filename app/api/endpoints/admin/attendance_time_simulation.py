@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.api.dependencies.authorization.admin import admin_required
+from app.api.dependencies.admin import admin_required
 from app.core import get_db, settings
 from app.models.employees import Employees
 from app.services.attendance_schedule import resolve_attendance_plan

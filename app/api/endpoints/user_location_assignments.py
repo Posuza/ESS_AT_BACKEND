@@ -51,7 +51,7 @@ def put(db,name,values,filters=None):
     return db.execute(stmt.values(**data))
 
 # ESS_LOCATION_ORG_SCOPE_V3
-from app.api.dependencies.authorization.team import resolve_management_scope, visible_management_employee_codes
+from app.api.dependencies.team import resolve_management_scope, visible_management_employee_codes
 
 def allowed_team(db, actor, *, mode=None):
     if not actor or not actor.is_active:

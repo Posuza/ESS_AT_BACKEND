@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.api.dependencies.authorization.admin import admin_required
+from app.api.dependencies.admin import admin_required
 from app.core import get_db, settings
 from app.models.employees import Employees
 from app.models.time_record import TimeRecord
