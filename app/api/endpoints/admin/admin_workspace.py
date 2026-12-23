@@ -4,7 +4,6 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.admin import admin_required
-from app.api.dependencies.admin import require_admin
 from app.core import get_db
 from app.models.employees import Employees
 from app.schemas.admin_catalog import AdminCatalogItem, AdminCatalogSection, AdminWorkspaceResponse, ShiftCatalogItem
