@@ -19,13 +19,16 @@ jobs:
       APP_ENV: test
       DB_DRIVER: sqlite
       DB_ENGINE: sqlite
-      SQLITE_PATH: ${{ runner.temp }}/attendance-ci.sqlite
-      MEDIA_STORAGE_PATH: ${{ runner.temp }}/attendance-ci-uploads
       AUTO_CREATE_ATTENDANCE_TABLES: 'false'
       JWT_SECRET_KEY: ci-only-not-a-production-secret
       PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@v4
+      - name: Configure disposable Windows paths
+        shell: pwsh
+        run: |
+          "SQLITE_PATH=$env:RUNNER_TEMP/attendance-ci.sqlite" >> $env:GITHUB_ENV
+          "MEDIA_STORAGE_PATH=$env:RUNNER_TEMP/attendance-ci-uploads" >> $env:GITHUB_ENV
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
