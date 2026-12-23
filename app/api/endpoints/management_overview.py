@@ -4,7 +4,7 @@ import json
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -12,7 +12,7 @@ from app.services.policy_runtime.evaluator import decide
 from app.services.policy_runtime.context import load_active_context
 from app.services.policy_runtime.runtime import _identity
 from app.core import get_db
-from app.core.security.request_actor import extract_actor_employee_code
+from app.api.dependencies.employee import employee_required
 from app.models.action_registry import ActionRegistryRecord
 from app.models.policy import PolicyRecord
 from app.models.departments import Department
@@ -23,7 +23,7 @@ from app.models.fields import Field
 from app.models.route import Route
 from app.models.site_location import SiteLocation
 from app.services.attendance_schedule import resolve_attendance_plan
-from app.api.dependencies.utils.workspace_access import resolve_workspace_scope, visible_workspace_employee_codes
+from app.api.dependencies.common.workspace_access import resolve_workspace_scope, visible_workspace_employee_codes
 from app.models.roles import Role
 
 router = APIRouter(prefix="/management", tags=["management"])
@@ -33,11 +33,9 @@ _active_context = load_active_context
 
 
 @router.get("/overview")
-def get_management_overview(request: Request, work_date: date | None = Query(default=None), db: Session = Depends(get_db), team_only: bool = False) -> dict:
-    actor_code = extract_actor_employee_code(request)
-    actor = db.get(Employees, actor_code)
-    if actor is None or actor.is_active not in (True, 1):
-        raise HTTPException(status_code=401, detail="Inactive or missing account")
+@employee_required
+def get_management_overview( work_date: date | None = Query(default=None), db: Session = Depends(get_db), team_only: bool = False, actor: Employees = None) -> dict:
+    actor_code = actor.employee_code
 
     role = db.get(Role, actor.role_id)
     is_hr = role is not None and role.role_name.strip().lower() in {"hr", "admin", "super admin"}
