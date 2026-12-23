@@ -11,31 +11,13 @@ from app.core.security.employee_status import is_employee_active
 from app.core.security.request_actor import extract_actor_employee_code
 from .common.decorator_support import optional_decorator
 
-from app.models.roles import Role
 from app.models.departments import Department
 from app.models.divisions import Divisions
-from sqlalchemy import select
 
 
 
 HR_DEPARTMENT_ID = 12
 HR_DIVISION_ID = 21
-
-
-def is_hr_member(db: Session, actor: Employees) -> bool:
-    if not actor.is_active or actor.department_id != HR_DEPARTMENT_ID or actor.division_id != HR_DIVISION_ID:
-        return False
-    department = db.get(Department, HR_DEPARTMENT_ID)
-    division = db.get(Divisions, HR_DIVISION_ID)
-    return bool(department and division and department.is_active and division.is_active
-                and department.department_name.strip() == "ฝ่ายบริหารงานทั่วไป"
-                and division.division_name.strip() == "ส่วนบริหารงานบุคคล"
-                and division.department_id == department.department_id
-                and actor.field_id == department.field_id == division.field_id)
-
-
-def can_manage_hr(db, actor):
-    return actor is not None and is_hr_member(db, actor)
 
 
 def hr_required(func=None, *, parameter=None):
@@ -56,7 +38,19 @@ def hr_required(func=None, *, parameter=None):
         )
         set_audit_context(request=request, user_name=name, employee_code=employee.employee_code)
         actor = employee
-        if not can_manage_hr(db, actor):
+        department = db.get(Department, HR_DEPARTMENT_ID)
+        division = db.get(Divisions, HR_DIVISION_ID)
+        if not (
+            actor.is_active
+            and actor.department_id == HR_DEPARTMENT_ID
+            and actor.division_id == HR_DIVISION_ID
+            and department and division
+            and department.is_active and division.is_active
+            and department.department_name.strip() == "ฝ่ายบริหารงานทั่วไป"
+            and division.division_name.strip() == "ส่วนบริหารงานบุคคล"
+            and division.department_id == department.department_id
+            and actor.field_id == department.field_id == division.field_id
+        ):
             raise HTTPException(status_code=403, detail=messages.HR_SCOPE_REQUIRED)
         return actor
     return optional_decorator(validate, func, parameter=parameter)
