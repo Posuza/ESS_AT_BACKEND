@@ -11,7 +11,6 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, func, or_, and_, true
 from sqlalchemy.orm import Session
 from app.api.dependencies.hr import hr_required
-from app.api.dependencies.employee import employee_required
 from app.core import get_db
 from app.models.employees import Employees
 from app.models.action_registry import ActionRegistryRecord
@@ -30,8 +29,7 @@ def _audit(db: Session, actor: Employees, request: Request, action: str, resourc
                                        "after": after, "reason": reason}, ensure_ascii=False, default=str)))
 
 @router.get("/catalogue")
-@employee_required
-@hr_required
+@hr_required(parameter="actor")
 def catalogue(db: Session = Depends(get_db), actor: Employees = None) -> dict:
     actions = list(db.scalars(select(ActionRegistryRecord).order_by(ActionRegistryRecord.action_code)))
     authorities = list(db.scalars(select(AuthorityRecord).order_by(AuthorityRecord.auth_id)))
@@ -52,8 +50,7 @@ def catalogue(db: Session = Depends(get_db), actor: Employees = None) -> dict:
 
 # Read-only log of action decisions and approval events for verified HR members.
 @router.get("/action-logs")
-@employee_required
-@hr_required
+@hr_required(parameter="actor")
 def governance_action_logs(
     page: int = Query(default=1, ge=1, le=1000000),
     page_size: int = Query(default=20, ge=1, le=100),
