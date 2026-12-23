@@ -4,7 +4,6 @@ from sqlalchemy import select, or_
 from sqlalchemy.orm import Session
 from app.api.dependencies.team import require_team_scope
 from app.api.dependencies.team import team_required
-from app.api.dependencies.employee import employee_required
 from app.services.hr_workspace import build_hr_workspace
 from app.core import get_db
 from app.models.employees import Employees
@@ -19,8 +18,7 @@ def team_codes(db: Session, actor: Employees) -> set[str]:
 
 
 @router.get('/workspace')
-@employee_required
-@team_required
+@team_required(parameter="actor")
 def team_workspace(db:Session=Depends(get_db),actor: Employees = None):
     data=build_hr_workspace(db=db,actor=actor,include_self=True,team_mode=True); codes=team_codes(db,actor)
     employees=[e for e in data['employees'] if e['employee_code'] in codes]
