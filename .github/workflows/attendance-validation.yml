@@ -1,13 +1,50 @@
 name: Attendance backend validation
 on:
   workflow_dispatch:
+    inputs:
+      mysql:
+        description: Run optional disposable MySQL portability tests (Linux)
+        type: boolean
+        default: false
   push:
-    branches: [main]
+    branches: [main, development]
     paths: ['app/**', 'tests/**', 'requirements.txt', '.github/workflows/attendance-validation.yml']
 permissions:
   contents: read
 jobs:
+  windows-tests:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      APP_ENV: test
+      DB_DRIVER: sqlite
+      DB_ENGINE: sqlite
+      SQLITE_PATH: ${{ runner.temp }}/attendance-ci.sqlite
+      MEDIA_STORAGE_PATH: ${{ runner.temp }}/attendance-ci-uploads
+      AUTO_CREATE_ATTENDANCE_TABLES: 'false'
+      JWT_SECRET_KEY: ci-only-not-a-production-secret
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python -m pip install -r requirements.txt pytest httpx
+      - run: python -m compileall -q app tests
+      - name: Internal tests (disposable SQLite)
+        run: python -m pytest -q tests --junitxml=test-results/backend.xml
+      - name: Import application and generate API schema
+        run: python -c "from app.main import app; from app.core.database import engine; assert engine.dialect.name == 'sqlite'; assert '/api/health' in app.openapi()['paths']"
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-backend-tests
+          path: test-results/
+          if-no-files-found: ignore
   smoke:
+    if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.mysql)
     runs-on: ubuntu-latest
     services:
       mysql:
@@ -33,7 +70,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install -r requirements.txt pytest
+      - run: pip install -r requirements.txt pytest httpx
       - run: python -m compileall -q app
       - name: SQLAlchemy CRUD portability on SQLite and MySQL
         env:
