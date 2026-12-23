@@ -111,6 +111,8 @@ class DatabaseErrorMiddleware(BaseHTTPMiddleware):
             args = getattr(original, "args", ())
             errno = args[0] if args and isinstance(args[0], int) else None
             logger.error("Database failure: route=%s type=%s errno=%s", request.url.path, type(original).__name__, errno)
+            if errno in {1205, 1213}:
+                return _json_error(dict(http_status=503, error="DB_TRANSACTION_BUSY", message="Database transaction conflicted. Please retry.", contacts=[]))
             if errno in {1054, 1064, 1146, 1305, 1052, 1055, 1241, 1242}:
                 return _json_error(dict(http_status=500, error="QUERY_FAIL", message=f"Database query failed (MySQL {errno}).", contacts=[]))
 
