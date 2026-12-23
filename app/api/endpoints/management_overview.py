@@ -23,7 +23,9 @@ from app.models.fields import Field
 from app.models.route import Route
 from app.models.site_location import SiteLocation
 from app.services.attendance_schedule import resolve_attendance_plan
-from app.api.dependencies.team import resolve_workspace_scope, visible_workspace_employee_codes
+from app.api.dependencies.team import team_required, visible_management_employee_codes
+from app.api.dependencies.hr import hr_required
+from app.api.dependencies.admin import admin_required
 from app.models.roles import Role
 
 router = APIRouter(prefix="/management", tags=["management"])
@@ -32,31 +34,13 @@ router = APIRouter(prefix="/management", tags=["management"])
 _active_context = load_active_context
 
 
-@router.get("/overview")
-@employee_required
-def get_management_overview( work_date: date | None = Query(default=None), db: Session = Depends(get_db), team_only: bool = False, actor: Employees = None) -> dict:
+def _overview(db, actor, work_date, visible_codes):
     actor_code = actor.employee_code
 
     role = db.get(Role, actor.role_id)
     is_hr = role is not None and role.role_name.strip().lower() in {"hr", "admin", "super admin"}
-    # assignments, authorities, policies = _active_context(db)
-    # active_actions = set()
-    # for row in db.execute(select(ActionRegistryRecord.action_code, ActionRegistryRecord.action_json).where(
-    #     ActionRegistryRecord.is_active.is_(True),
-    #     ActionRegistryRecord.action_code == "policy.read",
-    # )):
-    #     try:
-    #         definition = json.loads(row.action_json)
-    #     except (TypeError, ValueError):
-    #         continue
-    #     if isinstance(definition, dict) and definition.get("resource") == row.action_code.split(".")[0] and definition.get("operation") == "read":
-    #         active_actions.add(row.action_code)
     today = datetime.now(ZoneInfo("Asia/Bangkok")).date()
     selected_date = work_date or today
-    # actor_identity = _identity(actor)
-    if team_only and resolve_workspace_scope(db, actor, team_only=True) is None:
-        raise HTTPException(status_code=403, detail="No position-based team management scope")
-    visible_codes = visible_workspace_employee_codes(db, actor, team_only=team_only, include_peers=True)
 
     employee_rows = db.execute(
         select(
@@ -94,43 +78,36 @@ def get_management_overview( work_date: date | None = Query(default=None), db: S
             "assigned_location_names": site_names,
         })
 
-    # policy_decision = decide(
-    #     actor=actor_identity, target=actor_identity, resource="policy", operation="read",
-    #     day=today, assignments=assignments, authorities=authorities, policies=policies,
-    # ) if "policy.read" in active_actions else None
-    # approved_assignment = next(
-    #     (assignment for assignment in assignments if assignment.assignment_id == policy_decision.assignment_id),
-    #     None,
-    # ) if policy_decision else None
-    # policy_authority = authorities.get(approved_assignment.auth_id) if approved_assignment else None
-    # can_read_policies = bool(
-    #     policy_decision and policy_decision.result == "ALLOW"
-    #     and policy_authority and policy_authority.auth_scope == "ORGANIZATION"
-    #     and policy_authority.scope_json == {"all": True}
-    # )
-    # visible_policies = []
-    # if can_read_policies:
-    #     visible_policies = [dict(row) for row in db.execute(
-    #         select(
-    #             PolicyRecord.policy_code, PolicyRecord.policy_name,
-    #             PolicyRecord.policy_category, PolicyRecord.status,
-    #         )
-    #         .where(PolicyRecord.status == "ACTIVE")
-    #         .order_by(PolicyRecord.policy_code)
-    #     ).mappings()]
-    # if is_hr:
-    #     can_read_policies = True
-    #     visible_policies = [dict(row) for row in db.execute(
-    #         select(PolicyRecord.policy_code, PolicyRecord.policy_name, PolicyRecord.policy_category, PolicyRecord.status)
-    #         .where(PolicyRecord.status == "ACTIVE").order_by(PolicyRecord.policy_code)
-    #     ).mappings()]
-    # if resolve_workspace_scope(db, actor) is None and not can_read_policies:
-    #     raise HTTPException(status_code=403, detail="No active management read grant")
     can_read_policies = False
     visible_policies = []
-    if resolve_workspace_scope(db, actor, team_only=team_only) is None:
-        raise HTTPException(status_code=403, detail="No management employee scope")
     return {
         "actor": actor_code, "work_date": selected_date.isoformat(), "capabilities": {"employee_read": bool(employees), "policy_read": can_read_policies},
         "employees": employees, "policies": visible_policies,
     }
+
+
+@router.get("/team/overview")
+@team_required
+def team_overview(work_date: date | None = Query(default=None), db: Session = Depends(get_db), actor: Employees = None):
+    codes = visible_management_employee_codes(db, actor, team_only=True, include_peers=True)
+    return _overview(db, actor, work_date, codes)
+
+
+@router.get("/hr/overview")
+@hr_required
+def hr_overview(work_date: date | None = Query(default=None), db: Session = Depends(get_db), actor: Employees = None):
+    codes = list(db.scalars(select(Employees.employee_code).where(Employees.is_active.is_(True))))
+    return _overview(db, actor, work_date, codes)
+
+
+@router.get("/admin/overview")
+@admin_required
+def admin_overview(work_date: date | None = Query(default=None), db: Session = Depends(get_db), actor: Employees = None):
+    codes = list(db.scalars(select(Employees.employee_code).where(Employees.is_active.is_(True))))
+    return _overview(db, actor, work_date, codes)
+
+
+@router.get("/overview")
+@team_required
+def get_management_overview(work_date: date | None = Query(default=None), db: Session = Depends(get_db), actor: Employees = None):
+    return _overview(db, actor, work_date, visible_management_employee_codes(db, actor, team_only=True, include_peers=True))
