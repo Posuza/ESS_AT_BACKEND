@@ -490,14 +490,15 @@ def get_personal_attendance_record_detail(
 # ESS_ATTENDANCE_RECORDING_V5
 
 
-from app.api.dependencies.team import team_required, visible_team_employee_codes
+from app.api.dependencies.team import team_required
+from app.services.management_capabilities import team_employee_codes
 from app.api.dependencies.hr import hr_required
 from app.api.dependencies.admin import admin_required
 
 @router.get("/team/summary")
 @team_required(parameter="actor")
 def team_attendance_summary(from_date: date, to_date: date, params: AttendanceSummaryQuery = Depends(), db: Session = Depends(get_db), actor: Employees = None):
-    codes = visible_team_employee_codes(db, actor)
+    codes = team_employee_codes(db, actor)
     return attendance_summary(db, actor, params, from_date, to_date, authorized_employee_codes=codes)
 
 @router.get("/hr/summary")
@@ -515,17 +516,17 @@ def admin_attendance_summary(from_date: date, to_date: date, params: AttendanceS
 @router.get("/team/records")
 @team_required(parameter="actor")
 def team_records(from_date: date | None = Query(default=None), to_date: date | None = Query(default=None), db: Session = Depends(get_db), actor: Employees = None):
-    return _list_attendance_records(visible_team_employee_codes(db, actor), from_date, to_date, db, actor)
+    return _list_attendance_records(team_employee_codes(db, actor), from_date, to_date, db, actor)
 
 @router.get("/team/records/{time_record_id}")
 @team_required(parameter="actor")
 def team_record_detail(time_record_id: str, db: Session = Depends(get_db), actor: Employees = None):
-    return _get_attendance_record_detail(time_record_id, visible_team_employee_codes(db, actor), db, actor)
+    return _get_attendance_record_detail(time_record_id, team_employee_codes(db, actor), db, actor)
 
 @router.get("/team/employees/{employee_code}/records")
 @team_required(parameter="actor")
 def team_employee_records(employee_code: str, from_date: date, to_date: date, db: Session = Depends(get_db), actor: Employees = None):
-    if employee_code not in visible_team_employee_codes(db, actor):
+    if employee_code not in team_employee_codes(db, actor):
         raise HTTPException(403, "Employee is outside authorized scope")
     employee = db.get(Employees, employee_code)
     if employee is None:
