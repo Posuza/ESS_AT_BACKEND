@@ -31,37 +31,9 @@ def is_hr_member(db: Session, actor: Employees) -> bool:
                 and actor.field_id == department.field_id == division.field_id)
 
 
-def can_view_hr_workspace(db: Session, actor: Employees) -> bool:
-    """Use the same verified HR membership rule as HR write endpoints."""
-    return actor is not None and is_hr_member(db, actor)
-
-
 def can_manage_hr(db, actor):
     return actor is not None and is_hr_member(db, actor)
 
-
-def can_update_hr_employee(db, actor, target):
-    if actor is None or target is None or not actor.is_active or not target.is_active:
-        return False
-    role = db.get(Role, actor.role_id)
-    target_role = db.get(Role, target.role_id)
-    if not role or not target_role:
-        return False
-    if target.role_id == 90 or target_role.role_name.strip().lower() in {"admin", "super admin", "hr"}:
-        return False
-    return can_manage_hr(db, actor)
-
-
-
-def hr_visible_employee_codes(db: Session, actor: Employees) -> list[str]:
-    """HR membership permits own HR division reads; team scope remains independent."""
-    from .team import visible_management_employee_codes, visible_team_employee_codes
-    codes = set(visible_team_employee_codes(db, actor))
-    if is_hr_member(db, actor):
-        codes.update(db.scalars(select(Employees.employee_code).where(
-            Employees.is_active.is_(True), Employees.field_id == actor.field_id,
-            Employees.department_id == HR_DEPARTMENT_ID, Employees.division_id == HR_DIVISION_ID)))
-    return sorted(codes)
 
 def require_hr_scope(
     db: Session = Depends(get_db),
