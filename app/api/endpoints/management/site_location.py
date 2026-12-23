@@ -10,7 +10,6 @@ from app.core.table_registry import get_table
 from app.api.dependencies.employee import employee_required
 from app.api.dependencies.hr import hr_required
 from app.api.dependencies.team import team_required
-from app.services.management_capabilities import team_employee_codes
 from app.api.dependencies.admin import admin_required
 from app.core import get_db
 from app.core.constants import DBConstants
@@ -22,7 +21,7 @@ from app.schemas.site_location import (
     SiteLocationResponse,
     SiteLocationUpdate,
 )
-from app.services.site_location import SiteLocationService, location_access, location_assigned
+from app.services.site_location import SiteLocationService, location_assigned
 
 
 
@@ -32,7 +31,6 @@ router = APIRouter()
 def create_site_location(
     payload: SiteLocationCreate,
     db: Session = Depends(get_db),
-    owner_codes: set[str] | None = frozenset(),
     actor: Employees = None,
 ) -> SiteLocationResponse:
     return SiteLocationService.create_site_location(
@@ -56,8 +54,8 @@ def get_site_locations(
     ),
     include_permissions: bool = Query(False),
     db: Session = Depends(get_db),
-    owner_codes: set[str] | None = frozenset(),
     _actor: Employees = None,
+    can_manage: bool = False,
 ) -> list[SiteLocationResponse]:
     locations = SiteLocationService.get_site_locations(
         db=db,
@@ -68,7 +66,6 @@ def get_site_locations(
     )
     if not include_permissions or not locations:
         return locations
-    owners = owner_codes if _actor.is_active else set()
     assignment = get_table(db, "at_location_assignment")
     filters = [assignment.c.location_code.in_([row.location_code for row in locations]), assignment.c.is_active == 1]
     if "employee_code" not in assignment.c:
@@ -76,21 +73,20 @@ def get_site_locations(
         filters.extend([assignment.c.is_deleted == 0, assignment.c.end_date >= today])
     assigned = set(db.scalars(select(assignment.c.location_code).where(*filters).distinct()).all())
     return [SiteLocationResponse.model_validate(row).model_copy(update={
-        "can_manage": bool(_actor.is_active and (owners is None or row.created_by in owners)),
+        "can_manage": can_manage,
         "is_assigned": row.location_code in assigned,
     }) for row in locations]
 
 
-def location_permissions(location_id: int, db: Session = Depends(get_db), actor: Employees = None, owner_codes: set[str] | None = frozenset()):
+def location_permissions(location_id: int, db: Session = Depends(get_db), actor: Employees = None):
     row = SiteLocationService.get_site_location_by_id(db, location_id)
-    return {"can_manage": bool(actor.is_active and location_access(db, actor, row, owner_codes=owner_codes)),
+    return {"can_manage": True,
             "is_assigned": location_assigned(db, row.location_code)}
 
 
 def get_site_location_by_id(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
-    owner_codes: set[str] | None = frozenset(),
     _actor: Employees = None,
 ) -> SiteLocationResponse:
     return SiteLocationService.get_site_location_by_id(
@@ -103,18 +99,14 @@ def update_site_location(
     payload: SiteLocationUpdate,
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
-    owner_codes: set[str] | None = frozenset(),
     actor: Employees = None,
 ) -> SiteLocationResponse:
-    can_edit_all = owner_codes is None
     return SiteLocationService.update_site_location(
         db=db,
         location_id=location_id,
         payload=payload.model_copy(update={"updated_by": actor.employee_code}),
         actor_code=actor.employee_code,
-        can_edit_all=can_edit_all,
         actor=actor,
-        owner_codes=owner_codes,
     )
 
 
@@ -122,7 +114,6 @@ def deactivate_site_location(
     _payload: SiteLocationAction,
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
-    owner_codes: set[str] | None = frozenset(),
     actor: Employees = None,
 ) -> SiteLocationResponse:
     return SiteLocationService.deactivate_site_location(
@@ -130,7 +121,6 @@ def deactivate_site_location(
         location_id=location_id,
         updated_by=actor.employee_code,
         actor=actor,
-        owner_codes=owner_codes,
     )
 
 
@@ -138,7 +128,6 @@ def activate_site_location(
     _payload: SiteLocationAction,
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
-    owner_codes: set[str] | None = frozenset(),
     actor: Employees = None,
 ) -> SiteLocationResponse:
     return SiteLocationService.activate_site_location(
@@ -146,14 +135,12 @@ def activate_site_location(
         location_id=location_id,
         updated_by=actor.employee_code,
         actor=actor,
-        owner_codes=owner_codes,
     )
 
 
 def delete_site_location(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
-    owner_codes: set[str] | None = frozenset(),
     actor: Employees = None,
 ) -> Response:
     SiteLocationService.delete_site_location(
@@ -161,7 +148,6 @@ def delete_site_location(
         location_id=location_id,
         updated_by=actor.employee_code,
         actor=actor,
-        owner_codes=owner_codes,
     )
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -178,7 +164,7 @@ def hr_create_site_location(
     payload: SiteLocationCreate,
     db: Session = Depends(get_db),
     actor: Employees = None) -> SiteLocationResponse:
-    return create_site_location(payload=payload, db=db, actor=actor, owner_codes=None)
+    return create_site_location(payload=payload, db=db, actor=actor)
 
 @router.post(
     "/team/locations/site-locations/",
@@ -190,7 +176,7 @@ def team_create_site_location(
     payload: SiteLocationCreate,
     db: Session = Depends(get_db),
     actor: Employees = None) -> SiteLocationResponse:
-    return create_site_location(payload=payload, db=db, actor=actor, owner_codes={actor.employee_code, *team_employee_codes(db, actor)})
+    return create_site_location(payload=payload, db=db, actor=actor)
 
 @router.post(
     "/admin/locations/site-locations/",
@@ -202,7 +188,7 @@ def admin_create_site_location(
     payload: SiteLocationCreate,
     db: Session = Depends(get_db),
     actor: Employees = None) -> SiteLocationResponse:
-    return create_site_location(payload=payload, db=db, actor=actor, owner_codes=None)
+    return create_site_location(payload=payload, db=db, actor=actor)
 
 @router.get(
     "/hr/locations/site-locations/",
@@ -224,7 +210,7 @@ def hr_get_site_locations(
     include_permissions: bool = Query(False),
     db: Session = Depends(get_db),
     _actor: Employees = None) -> list[SiteLocationResponse]:
-    return get_site_locations(skip=skip, limit=limit, is_active=is_active, location_name=location_name, include_permissions=include_permissions, db=db, _actor=_actor, owner_codes=None)
+    return get_site_locations(skip=skip, limit=limit, is_active=is_active, location_name=location_name, include_permissions=include_permissions, db=db, _actor=_actor, can_manage=True)
 
 @router.get(
     "/team/locations/site-locations/",
@@ -246,7 +232,7 @@ def team_get_site_locations(
     include_permissions: bool = Query(False),
     db: Session = Depends(get_db),
     _actor: Employees = None) -> list[SiteLocationResponse]:
-    return get_site_locations(skip=skip, limit=limit, is_active=is_active, location_name=location_name, include_permissions=include_permissions, db=db, _actor=_actor, owner_codes={_actor.employee_code, *team_employee_codes(db, _actor)})
+    return get_site_locations(skip=skip, limit=limit, is_active=is_active, location_name=location_name, include_permissions=include_permissions, db=db, _actor=_actor, can_manage=True)
 
 @router.get(
     "/admin/locations/site-locations/",
@@ -268,7 +254,7 @@ def admin_get_site_locations(
     include_permissions: bool = Query(False),
     db: Session = Depends(get_db),
     _actor: Employees = None) -> list[SiteLocationResponse]:
-    return get_site_locations(skip=skip, limit=limit, is_active=is_active, location_name=location_name, include_permissions=include_permissions, db=db, _actor=_actor, owner_codes=None)
+    return get_site_locations(skip=skip, limit=limit, is_active=is_active, location_name=location_name, include_permissions=include_permissions, db=db, _actor=_actor, can_manage=True)
 
 @router.get(
     "/site-locations/",
@@ -290,22 +276,22 @@ def employee_get_site_locations(
     include_permissions: bool = Query(False),
     db: Session = Depends(get_db),
     _actor: Employees = None) -> list[SiteLocationResponse]:
-    return get_site_locations(skip=skip, limit=limit, is_active=is_active, location_name=location_name, include_permissions=include_permissions, db=db, _actor=_actor, owner_codes=frozenset())
+    return get_site_locations(skip=skip, limit=limit, is_active=is_active, location_name=location_name, include_permissions=include_permissions, db=db, _actor=_actor, can_manage=False)
 
 @router.get("/hr/locations/site-locations/{location_id}/management-permissions")
 @hr_required(parameter="actor")
 def hr_location_permissions(location_id: int, db: Session = Depends(get_db), actor: Employees = None):
-    return location_permissions(location_id=location_id, db=db, actor=actor, owner_codes=None)
+    return location_permissions(location_id=location_id, db=db, actor=actor)
 
 @router.get("/team/locations/site-locations/{location_id}/management-permissions")
 @team_required(parameter="actor")
 def team_location_permissions(location_id: int, db: Session = Depends(get_db), actor: Employees = None):
-    return location_permissions(location_id=location_id, db=db, actor=actor, owner_codes={actor.employee_code, *team_employee_codes(db, actor)})
+    return location_permissions(location_id=location_id, db=db, actor=actor)
 
 @router.get("/admin/locations/site-locations/{location_id}/management-permissions")
 @admin_required(parameter="actor")
 def admin_location_permissions(location_id: int, db: Session = Depends(get_db), actor: Employees = None):
-    return location_permissions(location_id=location_id, db=db, actor=actor, owner_codes=None)
+    return location_permissions(location_id=location_id, db=db, actor=actor)
 
 @router.get(
     "/hr/locations/site-locations/{location_id}",
@@ -317,7 +303,7 @@ def hr_get_site_location_by_id(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
     _actor: Employees = None) -> SiteLocationResponse:
-    return get_site_location_by_id(location_id=location_id, db=db, _actor=_actor, owner_codes=None)
+    return get_site_location_by_id(location_id=location_id, db=db, _actor=_actor)
 
 @router.get(
     "/team/locations/site-locations/{location_id}",
@@ -329,7 +315,7 @@ def team_get_site_location_by_id(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
     _actor: Employees = None) -> SiteLocationResponse:
-    return get_site_location_by_id(location_id=location_id, db=db, _actor=_actor, owner_codes={_actor.employee_code, *team_employee_codes(db, _actor)})
+    return get_site_location_by_id(location_id=location_id, db=db, _actor=_actor)
 
 @router.get(
     "/admin/locations/site-locations/{location_id}",
@@ -341,7 +327,7 @@ def admin_get_site_location_by_id(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
     _actor: Employees = None) -> SiteLocationResponse:
-    return get_site_location_by_id(location_id=location_id, db=db, _actor=_actor, owner_codes=None)
+    return get_site_location_by_id(location_id=location_id, db=db, _actor=_actor)
 
 @router.get(
     "/site-locations/{location_id}",
@@ -353,7 +339,7 @@ def employee_get_site_location_by_id(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
     _actor: Employees = None) -> SiteLocationResponse:
-    return get_site_location_by_id(location_id=location_id, db=db, _actor=_actor, owner_codes=frozenset())
+    return get_site_location_by_id(location_id=location_id, db=db, _actor=_actor)
 
 @router.patch(
     "/hr/locations/site-locations/{location_id}",
@@ -366,7 +352,7 @@ def hr_update_site_location(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
     actor: Employees = None) -> SiteLocationResponse:
-    return update_site_location(payload=payload, location_id=location_id, db=db, actor=actor, owner_codes=None)
+    return update_site_location(payload=payload, location_id=location_id, db=db, actor=actor)
 
 @router.patch(
     "/team/locations/site-locations/{location_id}",
@@ -379,7 +365,7 @@ def team_update_site_location(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
     actor: Employees = None) -> SiteLocationResponse:
-    return update_site_location(payload=payload, location_id=location_id, db=db, actor=actor, owner_codes={actor.employee_code, *team_employee_codes(db, actor)})
+    return update_site_location(payload=payload, location_id=location_id, db=db, actor=actor)
 
 @router.patch(
     "/admin/locations/site-locations/{location_id}",
@@ -392,7 +378,7 @@ def admin_update_site_location(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
     actor: Employees = None) -> SiteLocationResponse:
-    return update_site_location(payload=payload, location_id=location_id, db=db, actor=actor, owner_codes=None)
+    return update_site_location(payload=payload, location_id=location_id, db=db, actor=actor)
 
 @router.patch(
     "/hr/locations/site-locations/{location_id}/deactivate",
@@ -405,7 +391,7 @@ def hr_deactivate_site_location(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
     actor: Employees = None) -> SiteLocationResponse:
-    return deactivate_site_location(_payload=_payload, location_id=location_id, db=db, actor=actor, owner_codes=None)
+    return deactivate_site_location(_payload=_payload, location_id=location_id, db=db, actor=actor)
 
 @router.patch(
     "/team/locations/site-locations/{location_id}/deactivate",
@@ -418,7 +404,7 @@ def team_deactivate_site_location(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
     actor: Employees = None) -> SiteLocationResponse:
-    return deactivate_site_location(_payload=_payload, location_id=location_id, db=db, actor=actor, owner_codes={actor.employee_code, *team_employee_codes(db, actor)})
+    return deactivate_site_location(_payload=_payload, location_id=location_id, db=db, actor=actor)
 
 @router.patch(
     "/admin/locations/site-locations/{location_id}/deactivate",
@@ -431,7 +417,7 @@ def admin_deactivate_site_location(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
     actor: Employees = None) -> SiteLocationResponse:
-    return deactivate_site_location(_payload=_payload, location_id=location_id, db=db, actor=actor, owner_codes=None)
+    return deactivate_site_location(_payload=_payload, location_id=location_id, db=db, actor=actor)
 
 @router.patch(
     "/hr/locations/site-locations/{location_id}/activate",
@@ -444,7 +430,7 @@ def hr_activate_site_location(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
     actor: Employees = None) -> SiteLocationResponse:
-    return activate_site_location(_payload=_payload, location_id=location_id, db=db, actor=actor, owner_codes=None)
+    return activate_site_location(_payload=_payload, location_id=location_id, db=db, actor=actor)
 
 @router.patch(
     "/team/locations/site-locations/{location_id}/activate",
@@ -457,7 +443,7 @@ def team_activate_site_location(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
     actor: Employees = None) -> SiteLocationResponse:
-    return activate_site_location(_payload=_payload, location_id=location_id, db=db, actor=actor, owner_codes={actor.employee_code, *team_employee_codes(db, actor)})
+    return activate_site_location(_payload=_payload, location_id=location_id, db=db, actor=actor)
 
 @router.patch(
     "/admin/locations/site-locations/{location_id}/activate",
@@ -470,7 +456,7 @@ def admin_activate_site_location(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
     actor: Employees = None) -> SiteLocationResponse:
-    return activate_site_location(_payload=_payload, location_id=location_id, db=db, actor=actor, owner_codes=None)
+    return activate_site_location(_payload=_payload, location_id=location_id, db=db, actor=actor)
 
 @router.delete(
     "/hr/locations/site-locations/{location_id}",
@@ -481,7 +467,7 @@ def hr_delete_site_location(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
     actor: Employees = None) -> Response:
-    return delete_site_location(location_id=location_id, db=db, actor=actor, owner_codes=None)
+    return delete_site_location(location_id=location_id, db=db, actor=actor)
 
 @router.delete(
     "/team/locations/site-locations/{location_id}",
@@ -492,7 +478,7 @@ def team_delete_site_location(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
     actor: Employees = None) -> Response:
-    return delete_site_location(location_id=location_id, db=db, actor=actor, owner_codes={actor.employee_code, *team_employee_codes(db, actor)})
+    return delete_site_location(location_id=location_id, db=db, actor=actor)
 
 @router.delete(
     "/admin/locations/site-locations/{location_id}",
@@ -503,4 +489,4 @@ def admin_delete_site_location(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
     actor: Employees = None) -> Response:
-    return delete_site_location(location_id=location_id, db=db, actor=actor, owner_codes=None)
+    return delete_site_location(location_id=location_id, db=db, actor=actor)
