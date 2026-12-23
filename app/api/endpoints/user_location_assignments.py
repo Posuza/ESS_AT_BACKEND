@@ -53,19 +53,15 @@ def put(db,name,values,filters=None):
 from app.api.dependencies.team import resolve_management_scope, visible_management_employee_codes
 
 def allowed_team(db, actor, *, mode=None):
-    if not actor or not actor.is_active:
-        raise HTTPException(403, 'Management permission required')
-    if mode is not None:
-        from app.api.dependencies.location import resolve_selected_scope
-        selected = resolve_selected_scope(db, actor, mode)
-        if selected is None: raise HTTPException(403, "Management permission required")
-        if selected.kind == "ALL": return None
-    scope=resolve_management_scope(db, actor, team_only=(mode == "team"))
-    if scope is None:
-        raise HTTPException(403, 'Management permission required')
-    if scope.kind=='ALL': return None
-    # Preserve historical memberships while sharing the same team boundary.
-    return set(visible_management_employee_codes(db, actor, team_only=(mode == "team"), include_inactive=True))
+    if mode is None or not actor or not actor.is_active:
+        raise HTTPException(403, "Explicit management permission required")
+    from app.api.dependencies.location import resolve_selected_scope
+    selected = resolve_selected_scope(db, actor, mode)
+    if selected is None:
+        raise HTTPException(403, "Management permission required")
+    if selected.kind == "ALL":
+        return None
+    return set(visible_management_employee_codes(db, actor, team_only=True, include_inactive=True))
 
 def require_hr(db,actor,*,mode=None):
     allowed_team(db,actor,mode=mode)
