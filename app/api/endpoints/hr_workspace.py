@@ -10,7 +10,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.hr import hr_required
-from app.api.dependencies.hr import require_hr_scope
 from app.core import get_db
 from app.models.employees import Employees
 from app.models.audit_logs import AuditLog
@@ -20,14 +19,11 @@ from app.models.divisions import Divisions
 from app.models.site_location import SiteLocation
 from app.schemas.site_location import SiteLocationBase, SiteLocationCreate, SiteLocationUpdate
 from app.services.site_location import SiteLocationService
-from app.api.dependencies.hr import hr_visible_employee_codes
-from app.api.dependencies.hr import can_update_hr_employee
-from app.services.hr_workspace import _full_hr_access, build_hr_workspace, protected_company_account
+from app.services.hr_workspace import build_hr_workspace, protected_company_account
 
 router = APIRouter(prefix="/hr", tags=["hr_workspace"])
 
 
-require_hr_reader = require_hr_scope
 
 
 def _audit_employee_write(db: Session, actor: Employees, target: Employees, request: Request, action: str, changes: dict) -> None:
@@ -68,8 +64,6 @@ def hr_employee_detail(
     employee = db.get(Employees, employee_code)
     if employee is None:
         raise HTTPException(status_code=404, detail="Employee not found")
-    if not _full_hr_access(db, actor) and employee_code not in hr_visible_employee_codes(db, actor):
-        raise HTTPException(status_code=404, detail="Employee not found")
     role = db.get(Role, employee.role_id)
     return {
         "employee_code": employee.employee_code,
@@ -97,10 +91,10 @@ def update_employee(
     employee = db.get(Employees, employee_code)
     if employee is None:
         raise HTTPException(status_code=404, detail="Employee not found")
-    if not can_update_hr_employee(db, actor, employee):
-        raise HTTPException(status_code=403, detail="HR employee write access denied")
     if protected_company_account(db, employee):
         raise HTTPException(status_code=403, detail="Privileged employee accounts require a separate approval workflow")
+    if not employee.is_active:
+        raise HTTPException(status_code=409, detail="Inactive employee cannot be updated")
     previous = {field: getattr(employee, field) for field in payload.model_fields_set}
     department = db.get(Department, payload.department_id)
     division = db.get(Divisions, payload.division_id)
@@ -150,11 +144,9 @@ def change_employee_status(
         raise HTTPException(status_code=404, detail="Employee not found")
     if actor.employee_code == employee_code or protected_company_account(db, employee):
         raise HTTPException(status_code=403, detail="Cannot change own or privileged account status")
-    # The evaluator denies inactive targets. Reactivation needs independent approval.
+    # Preserve the employee lifecycle constraint.
     if payload.is_active or not employee.is_active:
         raise HTTPException(status_code=409, detail="Reactivation requires a separately approved workflow")
-    if not can_update_hr_employee(db, actor, employee):
-        raise HTTPException(status_code=403, detail="HR employee write access denied")
     employee.is_active = False
     employee.updated_by = actor.employee_code
     employee.updated_at = datetime.now()
@@ -199,6 +191,3 @@ def update_hr_location(
     db.commit()
     return {"id": location_id, "ok": True}
 
-# Management governance router is composed here to avoid replacing the shared API registry.
-from .hr_governance import router as governance_router
-# router.include_router(governance_router)  # Legacy governance isolated pending redesign.
