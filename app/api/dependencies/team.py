@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from app.core.db.engine import get_db
 from app.core.registries import dependencies_message as messages
 from app.models.employees import Employees
-from .employee import get_current_employee
+from .employee import _get_current_employee
 from .common.decorator_support import optional_decorator
 
 from dataclasses import dataclass
@@ -132,9 +132,9 @@ def visible_team_employee_codes(db: Session, actor: Employees, *, include_peers:
 
 
 
-def require_team_scope(
+def _require_team_scope(
     db: Session = Depends(get_db),
-    actor: Employees = Depends(get_current_employee),
+    actor: Employees = Depends(_get_current_employee),
 ) -> Employees:
     if resolve_team_scope(db, actor) is None:
         raise HTTPException(status_code=403, detail=messages.MANAGEMENT_SCOPE_REQUIRED)
@@ -142,6 +142,6 @@ def require_team_scope(
 
 
 def team_required(func=None, *, parameter=None):
-    return optional_decorator(require_team_scope, func, parameter=parameter)
+    return optional_decorator(_require_team_scope, func, parameter=parameter)
 
 
