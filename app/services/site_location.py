@@ -28,8 +28,7 @@ from app.schemas.site_location import (
 
 LOCATION_ASSIGNED_MESSAGE = "สถานที่นี้ถูกกำหนดอยู่ในกลุ่มสิทธิ์สถานที่ กรุณานำสถานที่ออกจากกลุ่มก่อนเปลี่ยนสถานะหรือลบ"
 
-def location_owner_codes(db, actor):
-    mode = db.info.get("location_management_mode")
+def location_owner_codes(db, actor, *, mode=None):
     if mode is not None:
         from app.api.dependencies.common.workspace_access import resolve_selected_scope
         selected = resolve_selected_scope(db, actor, mode)
@@ -51,12 +50,12 @@ def location_assigned(db, code):
         t.c.location_code == code, t.c.is_active == 1,
         t.c.is_deleted == 0, t.c.end_date >= today))))
 
-def location_access(db, actor, location):
-    owners = location_owner_codes(db, actor)
+def location_access(db, actor, location, *, mode=None):
+    owners = location_owner_codes(db, actor, mode=mode)
     return owners is None or location.created_by in owners
 
-def require_location_access(db, actor, location):
-    if not actor.is_active or not location_access(db, actor, location):
+def require_location_access(db, actor, location, *, mode=None):
+    if not actor.is_active or not location_access(db, actor, location, mode=mode):
         raise HTTPException(403, "Only your own or authorized team locations may be modified")
 
 def require_unassigned_location(db, location):
@@ -200,6 +199,7 @@ class SiteLocationService:
         actor_code: str,
         can_edit_all: bool,
         actor: Employees | None = None,
+        mode: str | None = None,
     ) -> SiteLocation:
         writer_lock(db)
         site_location = SiteLocationService._get_existing_site_location(
@@ -208,7 +208,7 @@ class SiteLocationService:
         )
 
         if actor is not None:
-            require_location_access(db, actor, site_location)
+            require_location_access(db, actor, site_location, mode=mode)
         elif not can_edit_all and site_location.created_by != actor_code:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -245,6 +245,7 @@ class SiteLocationService:
         location_id: int,
         updated_by: str,
         actor: Employees | None = None,
+        mode: str | None = None,
     ) -> SiteLocation:
         SiteLocationService._validate_employee_exists(
             db=db,
@@ -258,7 +259,7 @@ class SiteLocationService:
         )
 
         if actor is not None:
-            require_location_access(db, actor, site_location)
+            require_location_access(db, actor, site_location, mode=mode)
         require_unassigned_location(db, site_location)
         site_location.is_active = False
         site_location.updated_by = updated_by
@@ -276,6 +277,7 @@ class SiteLocationService:
         location_id: int,
         updated_by: str,
         actor: Employees | None = None,
+        mode: str | None = None,
     ) -> SiteLocation:
         SiteLocationService._validate_employee_exists(
             db=db,
@@ -289,7 +291,7 @@ class SiteLocationService:
         )
 
         if actor is not None:
-            require_location_access(db, actor, site_location)
+            require_location_access(db, actor, site_location, mode=mode)
         require_unassigned_location(db, site_location)
         site_location.is_active = True
         site_location.updated_by = updated_by
@@ -307,6 +309,7 @@ class SiteLocationService:
         location_id: int,
         updated_by: str,
         actor: Employees | None = None,
+        mode: str | None = None,
     ) -> None:
         SiteLocationService._validate_employee_exists(
             db=db,
@@ -320,7 +323,7 @@ class SiteLocationService:
         )
 
         if actor is not None:
-            require_location_access(db, actor, site_location)
+            require_location_access(db, actor, site_location, mode=mode)
         require_unassigned_location(db, site_location)
         site_location.is_active = False
         site_location.updated_by = updated_by
