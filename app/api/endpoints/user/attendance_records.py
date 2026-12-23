@@ -10,7 +10,7 @@ from sqlalchemy import case, func, select, literal
 from sqlalchemy.orm import Session, aliased
 
 from app.api.dependencies.employee import employee_required
-from app.api.endpoints.management.management_overview import _active_context
+from app.services.policy_runtime.context import load_active_context as _active_context
 from app.services.policy_runtime.evaluator import decide
 from app.services.policy_runtime.runtime import _identity
 from app.core import get_db
