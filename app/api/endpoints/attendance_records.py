@@ -385,7 +385,10 @@ def list_management_attendance_summary(
     db: Session = Depends(get_db),
     actor: Employees = None,
 ) -> dict:
-    return attendance_summary(db, actor, params, from_date, to_date, team_only)
+    if resolve_workspace_scope(db, actor, team_only=team_only) is None:
+        raise HTTPException(403, "No management employee scope")
+    codes = visible_workspace_employee_codes(db, actor, team_only=team_only)
+    return attendance_summary(db, actor, params, from_date, to_date, authorized_employee_codes=codes)
 
 
 @router.get("/management/records")
@@ -579,3 +582,26 @@ def get_personal_attendance_record_detail(
 # ESS_NAMED_SHIFT_GROUP_V1
 
 # ESS_ATTENDANCE_RECORDING_V5
+
+
+from app.api.dependencies.team import team_required, visible_management_employee_codes
+from app.api.dependencies.hr import hr_required
+from app.api.dependencies.admin import admin_required
+
+@router.get("/team/summary")
+@team_required
+def team_attendance_summary(from_date: date, to_date: date, params: AttendanceSummaryQuery = Depends(), db: Session = Depends(get_db), actor: Employees = None):
+    codes = visible_management_employee_codes(db, actor, team_only=True)
+    return attendance_summary(db, actor, params, from_date, to_date, authorized_employee_codes=codes)
+
+@router.get("/hr/summary")
+@hr_required
+def hr_attendance_summary(from_date: date, to_date: date, params: AttendanceSummaryQuery = Depends(), db: Session = Depends(get_db), actor: Employees = None):
+    codes = list(db.scalars(select(Employees.employee_code).where(Employees.is_active.is_(True))))
+    return attendance_summary(db, actor, params, from_date, to_date, authorized_employee_codes=codes)
+
+@router.get("/admin/summary")
+@admin_required
+def admin_attendance_summary(from_date: date, to_date: date, params: AttendanceSummaryQuery = Depends(), db: Session = Depends(get_db), actor: Employees = None):
+    codes = list(db.scalars(select(Employees.employee_code).where(Employees.is_active.is_(True))))
+    return attendance_summary(db, actor, params, from_date, to_date, authorized_employee_codes=codes)
