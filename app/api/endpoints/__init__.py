@@ -27,7 +27,6 @@ from .hr_attendance_corrections import router as hr_attendance_corrections_route
 
 from .user_location_assignments import router as user_location_assignments_router
 api_router = APIRouter()
-api_router.include_router(user_location_assignments_router)
 api_router.include_router(hr_attendance_corrections_router)
 
 api_router.include_router(auth_router)
@@ -69,11 +68,13 @@ api_router.include_router(
 )
 
 
-api_router.include_router(
-    site_location_router,
-    prefix="/site-locations",
-    tags=["site_locations"],
-)
+# Only employee metadata reads are exposed outside management namespaces.
+from fastapi.routing import APIRoute
+employee_location_router = APIRouter()
+for route in site_location_router.routes:
+    if isinstance(route, APIRoute) and route.methods == {"GET"} and route.path in ("/", "/{location_id}"):
+        employee_location_router.routes.append(route)
+api_router.include_router(employee_location_router, prefix="/site-locations", tags=["site_locations"])
 
 api_router.include_router(
     time_record_router,
