@@ -8,13 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.services.policy_runtime.evaluator import decide
-from app.services.policy_runtime.context import load_active_context
-from app.services.policy_runtime.runtime import _identity
 from app.core import get_db
 from app.api.dependencies.employee import employee_required
-from app.models.action_registry import ActionRegistryRecord
-from app.models.policy import PolicyRecord
 from app.models.departments import Department
 from app.models.divisions import Divisions
 from app.models.employees import Employees
@@ -26,19 +21,15 @@ from app.services.attendance_schedule import resolve_attendance_plan
 from app.api.dependencies.team import team_required, visible_team_employee_codes
 from app.api.dependencies.hr import hr_required
 from app.api.dependencies.admin import admin_required
-from app.models.roles import Role
 
 router = APIRouter(prefix="/management", tags=["management"])
 
 
-_active_context = load_active_context
 
 
 def _overview(db, actor, work_date, visible_codes):
     actor_code = actor.employee_code
 
-    role = db.get(Role, actor.role_id)
-    is_hr = role is not None and role.role_name.strip().lower() in {"hr", "admin", "super admin"}
     today = datetime.now(ZoneInfo("Asia/Bangkok")).date()
     selected_date = work_date or today
 
@@ -107,7 +98,3 @@ def admin_overview(work_date: date | None = Query(default=None), db: Session = D
     return _overview(db, actor, work_date, codes)
 
 
-@router.get("/overview")
-@team_required(parameter="actor")
-def get_management_overview(work_date: date | None = Query(default=None), db: Session = Depends(get_db), actor: Employees = None):
-    return _overview(db, actor, work_date, visible_team_employee_codes(db, actor))
