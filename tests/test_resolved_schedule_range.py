@@ -29,4 +29,5 @@ def test_team_scope_denies_other_employee_before_lookup():
 
 def test_range_route_registered():
     from app.api.endpoints.scheduling import router
-    assert any(r.path=="/schedule-planning/{mode}/resolved-schedules" and "GET" in r.methods for r in router.routes)
+    for area in ("hr", "team"):
+        assert any(r.path==f"/schedule-planning/{area}/resolved-schedules" and "GET" in r.methods for r in router.routes)
