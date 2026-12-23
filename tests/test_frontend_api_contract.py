@@ -37,16 +37,16 @@ def test_protected_frontend_routes_reject_anonymous():
 
 def test_role_routes_bind_exact_guard_and_hide_actor():
     from fastapi.routing import APIRoute
-    from app.api.dependencies.team import require_team_scope
-    from app.api.dependencies.hr import require_hr_scope
-    from app.api.dependencies.admin import require_admin
-    guards = {"team": require_team_scope, "hr": require_hr_scope, "admin": require_admin}
+    from app.api.dependencies.team import team_required
+    from app.api.dependencies.hr import hr_required
+    from app.api.dependencies.admin import admin_required
+    guards = {"team": team_required, "hr": hr_required, "admin": admin_required}
     for area, guard in guards.items():
         routes = [route for route in app.routes if isinstance(route, APIRoute)
                   and route.path.startswith((f"/api/attendance/{area}/", f"/api/management/{area}/"))]
         assert len(routes) == 7, (area, [route.path for route in routes])
         for route in routes:
-            assert any(dep.call is guard and dep.name == "actor" for dep in route.dependant.dependencies), route.path
+            assert any(getattr(dep.call, "__qualname__", "") == guard.__qualname__ + ".<locals>.validate" and dep.name == "actor" for dep in route.dependant.dependencies), route.path
             assert not any(param.name in ("actor", "team_only", "management_mode") for param in route.dependant.query_params), route.path
 
 
