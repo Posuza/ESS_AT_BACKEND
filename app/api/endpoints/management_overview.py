@@ -23,7 +23,7 @@ from app.models.fields import Field
 from app.models.route import Route
 from app.models.site_location import SiteLocation
 from app.services.attendance_schedule import resolve_attendance_plan
-from app.api.dependencies.common.workspace_access import resolve_workspace_scope, visible_workspace_employee_codes
+from app.api.dependencies.team import resolve_workspace_scope, visible_workspace_employee_codes
 from app.models.roles import Role
 
 router = APIRouter(prefix="/management", tags=["management"])
