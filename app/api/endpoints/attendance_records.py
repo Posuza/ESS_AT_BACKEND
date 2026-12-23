@@ -32,19 +32,12 @@ from app.services.attendance_window import build_attendance_window, build_plan_w
 from app.services.attendance_window import build_recording_window, build_shift_recording_window
 from app.services.session_attendance import selected_plan
 from app.services.time_record import TimeRecordService
-from app.api.dependencies.team import can_manage_workspace_employee, resolve_workspace_scope, visible_workspace_employee_codes
 
 router = APIRouter(prefix="/attendance", tags=["attendance"])
 
 
 def _format_time(value: object | None) -> str | None:
     return str(value)[:5] if value is not None else None
-
-
-def _can_read_employee(db: Session, actor: Employees, employee: Employees) -> bool:
-    if actor.employee_code == employee.employee_code:
-        return True
-    return can_manage_workspace_employee(db, actor, employee)
 
 
 @router.get("/sessions")
@@ -233,28 +226,16 @@ def get_attendance_context(
     return response
 
 
-@router.get("/records")
-@employee_required
-def list_attendance_records(
-    scope: Literal["self", "authorized", "management"] = Query(default="authorized"),
+def _list_attendance_records(
+    visible_codes: list[str],
     from_date: date | None = Query(default=None),
     to_date: date | None = Query(default=None),
     db: Session = Depends(get_db),
     actor: Employees = None,
     include_schedule: bool = False,
-    team_only: bool = False,
-) -> dict:
-    if scope == "management" and include_schedule:
-        raise HTTPException(status_code=422, detail="Schedule view is not available for management scope")
+    ) -> dict:
     if include_schedule:
-        return list_schedule_aware_records(scope, from_date, to_date, True, db, actor)
-    visible_codes = [actor.employee_code]
-    if scope == "authorized":
-        visible_codes.extend(visible_workspace_employee_codes(db, actor, team_only=team_only))
-    if scope == "management":
-        visible_codes = visible_workspace_employee_codes(db, actor, team_only=team_only)
-        if resolve_workspace_scope(db, actor, team_only=team_only) is None:
-            raise HTTPException(status_code=403, detail="No management employee scope")
+        return list_schedule_aware_records("self", from_date, to_date, True, db, actor)
     visible_codes = list(dict.fromkeys(visible_codes))
     checkin_site = aliased(SiteLocation)
     checkout_site = aliased(SiteLocation)
@@ -375,59 +356,6 @@ def list_attendance_records(
     return {"actor": actor.employee_code, "records": records}
 
 
-@router.get("/management/summary")
-@employee_required
-def list_management_attendance_summary(
-    from_date: date,
-    to_date: date,
-    params: AttendanceSummaryQuery = Depends(),
-    team_only: bool = False,
-    db: Session = Depends(get_db),
-    actor: Employees = None,
-) -> dict:
-    if resolve_workspace_scope(db, actor, team_only=team_only) is None:
-        raise HTTPException(403, "No management employee scope")
-    codes = visible_workspace_employee_codes(db, actor, team_only=team_only)
-    return attendance_summary(db, actor, params, from_date, to_date, authorized_employee_codes=codes)
-
-
-@router.get("/management/records")
-@employee_required
-def list_management_attendance_records(
-    from_date: date | None = Query(default=None),
-    to_date: date | None = Query(default=None),
-    db: Session = Depends(get_db),
-    actor: Employees = None,
-    team_only: bool = False,
-) -> dict:
-    """Compatibility path for authorized attendance management reports."""
-    return list_attendance_records(
-        scope="management", from_date=from_date, to_date=to_date, db=db, actor=actor, team_only=team_only,
-    )
-
-
-@router.get("/management/employees/{employee_code}/records")
-@employee_required
-def list_management_employee_attendance_records(
-    employee_code: str,
-    from_date: date = Query(...),
-    to_date: date = Query(...),
-    db: Session = Depends(get_db),
-    actor: Employees = None,
-    team_only: bool = False,
-) -> dict:
-    if resolve_workspace_scope(db, actor, team_only=team_only) is None:
-        raise HTTPException(status_code=403, detail="No management employee scope")
-    if employee_code != actor.employee_code and employee_code not in visible_workspace_employee_codes(db, actor, team_only=team_only):
-        raise HTTPException(status_code=403, detail="Employee is outside management scope")
-    employee = db.get(Employees, employee_code)
-    if employee is None:
-        raise HTTPException(status_code=404, detail="Employee not found")
-    # Reuse the personal report's schedule resolution for the authorized subject.
-    report = list_schedule_aware_records("self", from_date, to_date, True, db, employee)
-    return {**report, "actor": actor.employee_code}
-
-
 @router.get("/personal/records")
 @employee_required
 def list_personal_attendance_records(
@@ -437,17 +365,15 @@ def list_personal_attendance_records(
     actor: Employees = None,
 ) -> dict:
     """Compatibility path for personal attendance history, scoped to the actor."""
-    return list_attendance_records(
-        scope="self", from_date=from_date, to_date=to_date, db=db, actor=actor,
+    return _list_attendance_records(
+        visible_codes=[actor.employee_code], from_date=from_date, to_date=to_date, db=db, actor=actor,
         include_schedule=bool(from_date and to_date),
     )
 
 
-@router.get("/records/{time_record_id}")
-@employee_required
-def get_attendance_record_detail(
+def _get_attendance_record_detail(
     time_record_id: str,
-    scope: Literal["self", "authorized"] = Query(default="self"),
+    visible_codes: list[str],
     db: Session = Depends(get_db),
     actor: Employees = None,
 ) -> dict:
@@ -455,10 +381,7 @@ def get_attendance_record_detail(
     if record is None:
         raise HTTPException(status_code=404, detail="Attendance record not found")
     employee = db.get(Employees, record.employee_code)
-    if employee is None or (
-        record.employee_code != actor.employee_code
-        and (scope != "authorized" or not _can_read_employee(db, actor, employee))
-    ):
+    if employee is None or record.employee_code not in visible_codes:
         raise HTTPException(status_code=403, detail="Attendance record is outside your authority scope")
 
     if record.is_void:
@@ -547,23 +470,6 @@ def get_attendance_record_detail(
     }
 
 
-@router.get("/management/records/{time_record_id}")
-@employee_required
-def get_management_attendance_record_detail(
-    time_record_id: str,
-    db: Session = Depends(get_db),
-    actor: Employees = None,
-    team_only: bool = False,
-) -> dict:
-    record = db.get(TimeRecord, time_record_id)
-    target = db.get(Employees, record.employee_code) if record else None
-    if target is None or not can_manage_workspace_employee(db, actor, target, team_only=team_only):
-        raise HTTPException(status_code=403, detail="Attendance record is outside your management scope")
-    return get_attendance_record_detail(
-        time_record_id=time_record_id, scope="authorized", db=db, actor=actor,
-    )
-
-
 @router.get("/personal/records/{time_record_id}")
 @employee_required
 def get_personal_attendance_record_detail(
@@ -571,8 +477,8 @@ def get_personal_attendance_record_detail(
     db: Session = Depends(get_db),
     actor: Employees = None,
 ) -> dict:
-    return get_attendance_record_detail(
-        time_record_id=time_record_id, scope="self", db=db, actor=actor,
+    return _get_attendance_record_detail(
+        time_record_id=time_record_id, visible_codes=[actor.employee_code], db=db, actor=actor,
     )
 
 # ESS_GROUP_SHIFT_MODE_V1
@@ -605,3 +511,66 @@ def hr_attendance_summary(from_date: date, to_date: date, params: AttendanceSumm
 def admin_attendance_summary(from_date: date, to_date: date, params: AttendanceSummaryQuery = Depends(), db: Session = Depends(get_db), actor: Employees = None):
     codes = list(db.scalars(select(Employees.employee_code).where(Employees.is_active.is_(True))))
     return attendance_summary(db, actor, params, from_date, to_date, authorized_employee_codes=codes)
+
+@router.get("/team/records")
+@team_required
+def team_records(from_date: date | None = Query(default=None), to_date: date | None = Query(default=None), db: Session = Depends(get_db), actor: Employees = None):
+    return _list_attendance_records(visible_management_employee_codes(db, actor, team_only=True), from_date, to_date, db, actor)
+
+@router.get("/team/records/{time_record_id}")
+@team_required
+def team_record_detail(time_record_id: str, db: Session = Depends(get_db), actor: Employees = None):
+    return _get_attendance_record_detail(time_record_id, visible_management_employee_codes(db, actor, team_only=True), db, actor)
+
+@router.get("/team/employees/{employee_code}/records")
+@team_required
+def team_employee_records(employee_code: str, from_date: date, to_date: date, db: Session = Depends(get_db), actor: Employees = None):
+    if employee_code not in visible_management_employee_codes(db, actor, team_only=True):
+        raise HTTPException(403, "Employee is outside authorized scope")
+    employee = db.get(Employees, employee_code)
+    if employee is None:
+        raise HTTPException(404, "Employee not found")
+    report = list_schedule_aware_records("self", from_date, to_date, True, db, employee)
+    return {**report, "actor": actor.employee_code}
+
+@router.get("/hr/records")
+@hr_required
+def hr_records(from_date: date | None = Query(default=None), to_date: date | None = Query(default=None), db: Session = Depends(get_db), actor: Employees = None):
+    return _list_attendance_records(list(db.scalars(select(Employees.employee_code).where(Employees.is_active.is_(True)))), from_date, to_date, db, actor)
+
+@router.get("/hr/records/{time_record_id}")
+@hr_required
+def hr_record_detail(time_record_id: str, db: Session = Depends(get_db), actor: Employees = None):
+    return _get_attendance_record_detail(time_record_id, list(db.scalars(select(Employees.employee_code).where(Employees.is_active.is_(True)))), db, actor)
+
+@router.get("/hr/employees/{employee_code}/records")
+@hr_required
+def hr_employee_records(employee_code: str, from_date: date, to_date: date, db: Session = Depends(get_db), actor: Employees = None):
+    if employee_code not in list(db.scalars(select(Employees.employee_code).where(Employees.is_active.is_(True)))):
+        raise HTTPException(403, "Employee is outside authorized scope")
+    employee = db.get(Employees, employee_code)
+    if employee is None:
+        raise HTTPException(404, "Employee not found")
+    report = list_schedule_aware_records("self", from_date, to_date, True, db, employee)
+    return {**report, "actor": actor.employee_code}
+
+@router.get("/admin/records")
+@admin_required
+def admin_records(from_date: date | None = Query(default=None), to_date: date | None = Query(default=None), db: Session = Depends(get_db), actor: Employees = None):
+    return _list_attendance_records(list(db.scalars(select(Employees.employee_code).where(Employees.is_active.is_(True)))), from_date, to_date, db, actor)
+
+@router.get("/admin/records/{time_record_id}")
+@admin_required
+def admin_record_detail(time_record_id: str, db: Session = Depends(get_db), actor: Employees = None):
+    return _get_attendance_record_detail(time_record_id, list(db.scalars(select(Employees.employee_code).where(Employees.is_active.is_(True)))), db, actor)
+
+@router.get("/admin/employees/{employee_code}/records")
+@admin_required
+def admin_employee_records(employee_code: str, from_date: date, to_date: date, db: Session = Depends(get_db), actor: Employees = None):
+    if employee_code not in list(db.scalars(select(Employees.employee_code).where(Employees.is_active.is_(True)))):
+        raise HTTPException(403, "Employee is outside authorized scope")
+    employee = db.get(Employees, employee_code)
+    if employee is None:
+        raise HTTPException(404, "Employee not found")
+    report = list_schedule_aware_records("self", from_date, to_date, True, db, employee)
+    return {**report, "actor": actor.employee_code}
