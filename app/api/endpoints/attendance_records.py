@@ -32,7 +32,7 @@ from app.services.attendance_window import build_attendance_window, build_plan_w
 from app.services.attendance_window import build_recording_window, build_shift_recording_window
 from app.services.session_attendance import selected_plan
 from app.services.time_record import TimeRecordService
-from app.api.dependencies.common.workspace_access import can_manage_workspace_employee, resolve_workspace_scope, visible_workspace_employee_codes
+from app.api.dependencies.team import can_manage_workspace_employee, resolve_workspace_scope, visible_workspace_employee_codes
 
 router = APIRouter(prefix="/attendance", tags=["attendance"])
 
