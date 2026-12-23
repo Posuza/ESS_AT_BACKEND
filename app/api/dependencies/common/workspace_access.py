@@ -54,14 +54,21 @@ def resolve_selected_scope(db: Session, actor: Employees, mode: ManagementMode) 
     return None
 
 
-def location_management_mode(
+def validated_location_mode(
     management_mode: ManagementMode | None = Query(default=None),
     db: Session = Depends(get_db),
     actor: Employees = Depends(get_current_employee),
 ):
     if management_mode is not None and resolve_selected_scope(db, actor, management_mode) is None:
         raise HTTPException(403, "Management permission required")
-    # Transitional state until all location callers pass the mode explicitly.
+    return management_mode
+
+
+def location_management_mode(
+    management_mode: ManagementMode | None = Depends(validated_location_mode),
+    db: Session = Depends(get_db),
+):
+    # Transitional state for assignment endpoints only.
     previous = db.info.get("location_management_mode")
     db.info["location_management_mode"] = management_mode
     try:
