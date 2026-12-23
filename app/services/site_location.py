@@ -29,15 +29,13 @@ from app.schemas.site_location import (
 LOCATION_ASSIGNED_MESSAGE = "สถานที่นี้ถูกกำหนดอยู่ในกลุ่มสิทธิ์สถานที่ กรุณานำสถานที่ออกจากกลุ่มก่อนเปลี่ยนสถานะหรือลบ"
 
 def location_owner_codes(db, actor, *, mode=None):
-    if mode is not None:
-        from app.api.dependencies.location import resolve_selected_scope
-        selected = resolve_selected_scope(db, actor, mode)
-        if selected is None:
-            raise HTTPException(403, "Management permission required")
-        if selected.kind == "ALL":
-            return None
-    scope = resolve_management_scope(db, actor, team_only=(mode == "team"))
-    if scope and scope.kind == "ALL":
+    if mode is None:
+        return set()
+    from app.api.dependencies.location import resolve_selected_scope
+    selected = resolve_selected_scope(db, actor, mode)
+    if selected is None:
+        raise HTTPException(403, "Management permission required")
+    if selected.kind == "ALL":
         return None
     return {actor.employee_code, *visible_management_employee_codes(db, actor, team_only=True)}
 
