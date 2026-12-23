@@ -10,7 +10,7 @@ def test_frontend_attendance_contract():
         "/api/attendance/readiness": ["get", "post"],
         "/api/attendance/personal/records": ["get"],
         "/api/time-records/": ["get", "post"],
-        "/api/site-locations/": ["get", "post"],
+        "/api/site-locations/": ["get"],
     }
     for area in ("team", "hr", "admin"):
         for suffix in ("summary", "records", "records/{time_record_id}", "employees/{employee_code}/records"):
@@ -60,3 +60,13 @@ def test_no_duplicate_attendance_role_routes():
             key = (route.path, method)
             assert key not in seen, key
             seen.add(key)
+
+
+def test_location_management_has_no_unscoped_routes():
+    paths = app.openapi()["paths"]
+    assert set(paths["/api/site-locations/"]) == {"get"}
+    assert set(paths["/api/site-locations/{location_id}"]) == {"get"}
+    assert not any(path.startswith("/api/hr/user-location-assignments") for path in paths)
+    for area in ("team", "hr", "admin"):
+        assert "post" in paths[f"/api/{area}/locations/site-locations/"]
+        assert "get" in paths[f"/api/{area}/locations/hr/user-location-assignments/groups"]
