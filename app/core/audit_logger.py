@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextvars
 import logging
 import re
+from threading import Lock
 from ipaddress import ip_address as parse_ip
 from typing import Optional
 
@@ -15,6 +16,13 @@ from app.services.audit_logs import AuditLogService
 
 _logger = logging.getLogger(__name__)
 _service = AuditLogService()
+# Serialize independent audit writes per process; never acquire before business DB cleanup.
+_audit_write_lock = Lock()
+
+
+def _persist_audit(payload):
+    with _audit_write_lock:
+        return _service.create(payload)
 
 
 # ─── Request context (auto-injected from middleware) ────────────────────────
@@ -157,7 +165,7 @@ class _AuditWrapper:
             )
             queue = getattr(req.state, "at_audit_pending", None) if req is not None else None
             if queue is None:
-                _service.create(payload)
+                _persist_audit(payload)
             elif len(queue) < 100:
                 queue.append(payload)
             else:
@@ -313,7 +321,7 @@ def flush_audit_entries(entries) -> None:
     """Use independent sessions so audit failures cannot roll back attendance."""
     for payload in entries:
         try:
-            _service.create(payload)
+            _persist_audit(payload)
         except Exception:
             _logger.exception("Attendance audit persistence failed")
 
