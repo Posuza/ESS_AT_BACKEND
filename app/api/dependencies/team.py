@@ -79,12 +79,9 @@ def mapped_team_scope(db: Session, position_id: int | None) -> ScopeKind | None:
     return TEAM_SCOPE_BY_GROUP.get(group_key)
 
 
-def resolve_management_scope(db: Session, actor: Employees, *, team_only: bool = False) -> ManagementScope | None:
+def resolve_team_scope(db: Session, actor: Employees) -> ManagementScope | None:
     if actor.is_active not in (True, 1):
         return None
-    role = db.get(Role, actor.role_id)
-    if not team_only and role and role.role_name.strip().lower() in HR_ADMIN_ROLES:
-        return ManagementScope("ALL")
 
     kind = mapped_team_scope(db, actor.position_id)
     if kind is None:
@@ -107,6 +104,17 @@ def resolve_management_scope(db: Session, actor: Employees, *, team_only: bool =
         if not division or not division.is_active or division.field_id != field_id or division.department_id != department_id:
             return None
     return ManagementScope(kind, 0, field_id, department_id, division_id)
+
+
+
+def resolve_management_scope(db: Session, actor: Employees, *, team_only: bool = False) -> ManagementScope | None:
+    if actor.is_active not in (True, 1):
+        return None
+    if not team_only:
+        role = db.get(Role, actor.role_id)
+        if role and role.role_name.strip().lower() in HR_ADMIN_ROLES:
+            return ManagementScope("ALL")
+    return resolve_team_scope(db, actor)
 
 
 def management_employee_filter(scope: ManagementScope):
@@ -144,7 +152,7 @@ def can_manage_employee(db: Session, actor: Employees, target: Employees, *, tea
     return target.employee_code in visible_management_employee_codes(db, actor, team_only=team_only)
 
 def visible_team_employee_codes(db: Session, actor: Employees, *, include_peers: bool = False, include_inactive: bool = False) -> list[str]:
-    scope = resolve_management_scope(db, actor, team_only=True)
+    scope = resolve_team_scope(db, actor)
     if scope is None:
         return []
     query = select(Employees.employee_code).where(management_employee_filter(scope))
@@ -153,15 +161,12 @@ def visible_team_employee_codes(db: Session, actor: Employees, *, include_peers:
     return list(db.scalars(query.order_by(Employees.employee_code)))
 
 
-def resolve_team_scope(db: Session, actor: Employees) -> ManagementScope | None:
-    return resolve_management_scope(db, actor, team_only=True)
-
 
 def require_team_scope(
     db: Session = Depends(get_db),
     actor: Employees = Depends(get_current_employee),
 ) -> Employees:
-    if resolve_management_scope(db, actor, team_only=True) is None:
+    if resolve_team_scope(db, actor) is None:
         raise HTTPException(status_code=403, detail=messages.MANAGEMENT_SCOPE_REQUIRED)
     return actor
 
