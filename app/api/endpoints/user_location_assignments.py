@@ -14,7 +14,7 @@ from app.core.code_sequences import next_number, writer_lock
 from app.models.employees import Employees
 from app.models.roles import Role
 
-from app.api.dependencies.utils.workspace_location import location_management_mode
+from app.api.dependencies.common.workspace_access import location_management_mode
 
 router = APIRouter(prefix="/hr/user-location-assignments", tags=["user location assignments"], dependencies=[Depends(location_management_mode)])
 def table(db,name):
@@ -57,10 +57,11 @@ def allowed_team(db, actor, *, mode=None):
     if not actor or not actor.is_active:
         raise HTTPException(403, 'Management permission required')
     mode = mode or db.info.get("location_management_mode")
-    if mode == "hr":
-        from app.api.dependencies.authorization.hr import can_manage_hr
-        if not can_manage_hr(db, actor): raise HTTPException(403, "HR management required")
-        return None
+    if mode is not None:
+        from app.api.dependencies.common.workspace_access import resolve_selected_scope
+        selected = resolve_selected_scope(db, actor, mode)
+        if selected is None: raise HTTPException(403, "Management permission required")
+        if selected.kind == "ALL": return None
     scope=resolve_management_scope(db, actor, team_only=(mode == "team"))
     if scope is None:
         raise HTTPException(403, 'Management permission required')

@@ -30,11 +30,13 @@ LOCATION_ASSIGNED_MESSAGE = "สถานที่นี้ถูกกำหน
 
 def location_owner_codes(db, actor):
     mode = db.info.get("location_management_mode")
-    if mode == "hr":
-        from app.api.dependencies.authorization.hr import can_manage_hr
-        if not can_manage_hr(db, actor):
-            raise HTTPException(403, "HR management required")
-        return None
+    if mode is not None:
+        from app.api.dependencies.common.workspace_access import resolve_selected_scope
+        selected = resolve_selected_scope(db, actor, mode)
+        if selected is None:
+            raise HTTPException(403, "Management permission required")
+        if selected.kind == "ALL":
+            return None
     scope = resolve_management_scope(db, actor, team_only=(mode == "team"))
     if scope and scope.kind == "ALL":
         return None

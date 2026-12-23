@@ -4,8 +4,8 @@
 import sys as _sys
 from types import ModuleType as _ModuleType
 from . import admin as _admin, hr as _hr, team as _team
-from .common import decorator_support as _decorator_support, workspace_access as _workspace_access, workspace_location as _workspace_location
-for _group, _modules in {"authorization": {"admin": _admin, "hr": _hr, "team": _team}, "utils": {"workspace_access": _workspace_access, "workspace_location": _workspace_location}}.items():
+from .common import decorator_support as _decorator_support, workspace_access as _workspace_access
+for _group, _modules in {"authorization": {"admin": _admin, "hr": _hr, "team": _team}, "utils": {"workspace_access": _workspace_access, "workspace_location": _workspace_access}}.items():
     _package = _ModuleType(f"{__name__}.{_group}")
     _package.__path__ = []
     _sys.modules[_package.__name__] = _package
