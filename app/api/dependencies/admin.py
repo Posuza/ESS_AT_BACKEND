@@ -7,8 +7,8 @@ from app.core.db.engine import get_db
 from app.core.registries import dependencies_message as messages
 from app.models.employees import Employees
 from app.services.authorization.admin_scope import is_admin
-from ..employee import get_current_employee
-from ..decorator_support import optional_decorator
+from .employee import get_current_employee
+from .common.decorator_support import optional_decorator
 
 
 def require_admin(

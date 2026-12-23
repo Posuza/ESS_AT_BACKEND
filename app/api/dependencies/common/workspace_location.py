@@ -7,8 +7,8 @@ from fastapi import Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from app.core import get_db
 from ..employee import get_current_employee
-from ..authorization.hr import can_manage_hr
-from ..authorization.team import resolve_management_scope
+from ..hr import can_manage_hr
+from ..team import resolve_management_scope
 from app.models.employees import Employees
 
 

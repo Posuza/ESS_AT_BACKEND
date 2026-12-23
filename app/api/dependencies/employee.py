@@ -11,7 +11,7 @@ from app.core.registries import response_helper
 from app.core.security.employee_status import is_employee_active
 from app.core.security.request_actor import extract_actor_employee_code
 from app.models.employees import Employees
-from .decorator_support import optional_decorator
+from .common.decorator_support import optional_decorator
 
 
 def _get_active_employee(db: Session, employee_code: str) -> Employees:

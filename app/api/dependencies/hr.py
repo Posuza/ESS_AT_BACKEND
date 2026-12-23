@@ -4,8 +4,8 @@ from sqlalchemy.orm import Session
 from app.core.db.engine import get_db
 from app.core.registries import dependencies_message as messages
 from app.models.employees import Employees
-from ..employee import get_current_employee
-from ..decorator_support import optional_decorator
+from .employee import get_current_employee
+from .common.decorator_support import optional_decorator
 from app.services.authorization.hr_scope import (
     HR_DEPARTMENT_ID, HR_DIVISION_ID, is_hr_member, can_view_hr_workspace,
     can_manage_hr, can_update_hr_employee, hr_visible_employee_codes,
