@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from .attendance_records import router as attendance_records_router
+from .management.attendance_records import router as attendance_records_router
 from .attendance_readiness import router as attendance_readiness_router
 from .team_schedules import router as team_schedules_router
 from .scheduling import router as schedule_planning_router
@@ -10,7 +10,7 @@ from .admin.audit_logs import router as audit_logs_router
 from .auth import router as auth_router
 from .admin.admin_auth import router as admin_auth_router
 from .admin.admin_workspace import router as admin_workspace_router
-from .management_overview import router as management_overview_router
+from .management.management_overview import router as management_overview_router
 from .management_readiness import router as management_readiness_router
 from .hr_workspace import router as hr_workspace_router
 from .management.divisions import router as divisions_router
