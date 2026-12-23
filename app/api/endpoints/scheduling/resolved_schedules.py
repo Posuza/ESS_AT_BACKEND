@@ -5,7 +5,8 @@ from sqlalchemy import select
 from app.core.table_registry import get_table
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from app.api.dependencies.employee import employee_required
+from app.api.dependencies.hr import hr_required
+from app.api.dependencies.team import team_required
 from app.core import get_db
 from app.models.employees import Employees
 from app.api.endpoints.team_schedules import team_codes
@@ -16,7 +17,7 @@ router = APIRouter()
 
 
 def check_employee_scope(db, actor, mode, employee_code):
-    access(db, actor, mode)
+
     if mode == "team" and employee_code not in team_codes(db, actor):
         raise HTTPException(403, "Employee outside your team")
     employee = db.get(Employees, employee_code)
@@ -43,33 +44,66 @@ def resolve_range(db, employee_code, start, end, *, base_only=False):
     return result
 
 
-@router.get("/{mode}/resolved-schedule")
-@employee_required
-def resolved_schedule(mode: Mode, employee_code: str, work_date: date,
+@router.get("/hr/resolved-schedule")
+@hr_required(parameter="actor")
+def hr_resolved_schedule(employee_code: str, work_date: date,
                       db: Session = Depends(get_db), actor: Employees = None):
+    mode = "hr"
     check_employee_scope(db, actor, mode, employee_code)
     return resolve_schedule(db, employee_code, work_date)
 
 
-@router.get("/{mode}/resolved-schedules")
-@employee_required
-def resolved_schedules(mode: Mode, employee_code: str, start: date, end: date,
+
+@router.get("/team/resolved-schedule")
+@team_required(parameter="actor")
+def team_resolved_schedule(employee_code: str, work_date: date,
+                      db: Session = Depends(get_db), actor: Employees = None):
+    mode = "team"
+    check_employee_scope(db, actor, mode, employee_code)
+    return resolve_schedule(db, employee_code, work_date)
+
+
+@router.get("/hr/resolved-schedules")
+@hr_required(parameter="actor")
+def hr_resolved_schedules(employee_code: str, start: date, end: date,
                        db: Session = Depends(get_db), actor: Employees = None):
+    mode = "hr"
     check_employee_scope(db, actor, mode, employee_code)
     return resolve_range(db, employee_code, start, end)
 
-@router.get("/{mode}/monthly-base")
-@employee_required
-def monthly_base(mode: Mode, employee_code: str, start: date, end: date,
+
+@router.get("/team/resolved-schedules")
+@team_required(parameter="actor")
+def team_resolved_schedules(employee_code: str, start: date, end: date,
+                       db: Session = Depends(get_db), actor: Employees = None):
+    mode = "team"
+    check_employee_scope(db, actor, mode, employee_code)
+    return resolve_range(db, employee_code, start, end)
+
+@router.get("/hr/monthly-base")
+@hr_required(parameter="actor")
+def hr_monthly_base(employee_code: str, start: date, end: date,
                  db: Session = Depends(get_db), actor: Employees = None):
+    mode = "hr"
     check_employee_scope(db, actor, mode, employee_code)
     return resolve_range(db, employee_code, start, end, base_only=True)
 
 
-@router.get("/{mode}/monthly-adjustments")
-@employee_required
-def monthly_adjustments(mode: Mode, employee_code: str, start: date, end: date,
+
+@router.get("/team/monthly-base")
+@team_required(parameter="actor")
+def team_monthly_base(employee_code: str, start: date, end: date,
+                 db: Session = Depends(get_db), actor: Employees = None):
+    mode = "team"
+    check_employee_scope(db, actor, mode, employee_code)
+    return resolve_range(db, employee_code, start, end, base_only=True)
+
+
+@router.get("/hr/monthly-adjustments")
+@hr_required(parameter="actor")
+def hr_monthly_adjustments(employee_code: str, start: date, end: date,
                         db: Session = Depends(get_db), actor: Employees = None):
+    mode = "hr"
     check_employee_scope(db, actor, mode, employee_code)
     # Return authoritative overlays only. Base rows remain independently available,
     # including when an adjustment causes a conflict.
@@ -77,10 +111,57 @@ def monthly_adjustments(mode: Mode, employee_code: str, start: date, end: date,
             if row["error"] or (row["schedule"] and row["schedule"]["adjustment_codes"])]
 
 
-@router.get("/{mode}/monthly-adjustment-history")
-@employee_required
-def monthly_adjustment_history(mode: Mode, employee_code: str, start: date, end: date,
+
+@router.get("/team/monthly-adjustments")
+@team_required(parameter="actor")
+def team_monthly_adjustments(employee_code: str, start: date, end: date,
+                        db: Session = Depends(get_db), actor: Employees = None):
+    mode = "team"
+    check_employee_scope(db, actor, mode, employee_code)
+    # Return authoritative overlays only. Base rows remain independently available,
+    # including when an adjustment causes a conflict.
+    return [row for row in resolve_range(db, employee_code, start, end)
+            if row["error"] or (row["schedule"] and row["schedule"]["adjustment_codes"])]
+
+
+@router.get("/hr/monthly-adjustment-history")
+@hr_required(parameter="actor")
+def hr_monthly_adjustment_history(employee_code: str, start: date, end: date,
                                db: Session = Depends(get_db), actor: Employees = None):
+    mode = "hr"
+    check_employee_scope(db, actor, mode, employee_code)
+    if not 1 <= (end-start).days+1 <= 31:
+        raise HTTPException(422, "Select a date range of 1 to 31 days")
+    assignments = get_table(db, "at_employee_group_assignment")
+    calendar = get_table(db, "at_calendar_item")
+    history = get_table(db, "at_emp_shift_log")
+    owners = set(db.scalars(select(assignments.c.assignment_code).where(assignments.c.employee_code==employee_code)))
+    if not owners:
+        return {}
+    dates = dict(db.execute(select(calendar.c.calendar_item_code,calendar.c.work_date).where(calendar.c.work_date.between(start,end))).all())
+    result = {}
+    for row in db.execute(select(history).where(history.c.action.in_(("ADJUSTMENT_CREATE","ADJUSTMENT_UPDATE","ADJUSTMENT_CANCEL"))).order_by(history.c.changed_at.desc(),history.c.emp_shift_log_code.desc())).mappings():
+        affected = set()
+        for key in ("before_data","after_data"):
+            try:
+                data = row[key] if isinstance(row[key],dict) else json.loads(row[key] or "null")
+            except (TypeError,ValueError):
+                continue
+            if not isinstance(data,dict) or data.get("assignment_code") not in owners:
+                continue
+            for field in ("from_calendar_item_code","to_calendar_item_code"):
+                if data.get(field) in dates:
+                    affected.add(str(dates[data[field]]))
+        for day in affected:
+            result.setdefault(day,[]).append(dict(row))
+    return result
+
+
+@router.get("/team/monthly-adjustment-history")
+@team_required(parameter="actor")
+def team_monthly_adjustment_history(employee_code: str, start: date, end: date,
+                               db: Session = Depends(get_db), actor: Employees = None):
+    mode = "team"
     check_employee_scope(db, actor, mode, employee_code)
     if not 1 <= (end-start).days+1 <= 31:
         raise HTTPException(422, "Select a date range of 1 to 31 days")
