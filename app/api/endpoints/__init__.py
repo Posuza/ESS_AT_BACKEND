@@ -1,9 +1,9 @@
 from fastapi import APIRouter, Depends
 from functools import wraps
 import inspect
-from app.api.dependencies.admin import require_admin
-from app.api.dependencies.hr import require_hr_scope
-from app.api.dependencies.team import require_team_scope
+from app.api.dependencies.admin import admin_required
+from app.api.dependencies.hr import hr_required
+from app.api.dependencies.team import team_required
 
 from .attendance_records import router as attendance_records_router
 from .attendance_readiness import router as attendance_readiness_router
@@ -97,17 +97,17 @@ def scoped_location_router(source, area, guard):
             def endpoint(**kwargs):
                 return handler(mode=area, **kwargs)
             endpoint.__signature__ = signature.replace(parameters=[
-                param.replace(default=Depends(guard)) if param.name == actor_name else param
+                param.replace(default=None) if param.name == actor_name else param
                 for param in signature.parameters.values() if param.name != "mode"
             ])
             endpoint.__name__ = f"{area}_{handler.__name__}"
-            return endpoint
+            return guard(parameter=actor_name)(endpoint)
         path = route.path.removeprefix(source.prefix)
         scoped.add_api_route(path, bind(route.endpoint), methods=list(route.methods),
                              response_model=route.response_model, status_code=route.status_code,
                              name=f"{area}_{route.name}", tags=route.tags)
     return scoped
 
-for area, guard in (("admin", require_admin), ("hr", require_hr_scope), ("team", require_team_scope)):
+for area, guard in (("admin", admin_required), ("hr", hr_required), ("team", team_required)):
     api_router.include_router(scoped_location_router(site_location_router, area, guard), prefix=f"/{area}/locations/site-locations", tags=["site_locations"])
     api_router.include_router(scoped_location_router(user_location_assignments_router, area, guard), prefix=f"/{area}/locations")
