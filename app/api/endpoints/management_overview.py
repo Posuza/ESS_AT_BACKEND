@@ -23,7 +23,7 @@ from app.models.fields import Field
 from app.models.route import Route
 from app.models.site_location import SiteLocation
 from app.services.attendance_schedule import resolve_attendance_plan
-from app.api.dependencies.team import team_required, visible_management_employee_codes, visible_team_employee_codes
+from app.api.dependencies.team import team_required, visible_team_employee_codes
 from app.api.dependencies.hr import hr_required
 from app.api.dependencies.admin import admin_required
 from app.models.roles import Role
@@ -89,7 +89,7 @@ def _overview(db, actor, work_date, visible_codes):
 @router.get("/team/overview")
 @team_required(parameter="actor")
 def team_overview(work_date: date | None = Query(default=None), db: Session = Depends(get_db), actor: Employees = None):
-    codes = visible_team_employee_codes(db, actor, include_peers=True)
+    codes = visible_team_employee_codes(db, actor)
     return _overview(db, actor, work_date, codes)
 
 
@@ -110,4 +110,4 @@ def admin_overview(work_date: date | None = Query(default=None), db: Session = D
 @router.get("/overview")
 @team_required(parameter="actor")
 def get_management_overview(work_date: date | None = Query(default=None), db: Session = Depends(get_db), actor: Employees = None):
-    return _overview(db, actor, work_date, visible_team_employee_codes(db, actor, include_peers=True))
+    return _overview(db, actor, work_date, visible_team_employee_codes(db, actor))
