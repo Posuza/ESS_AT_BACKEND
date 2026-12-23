@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 from functools import wraps
 import inspect
 from app.api.dependencies.admin import admin_required
@@ -75,7 +75,14 @@ from fastapi.routing import APIRoute
 employee_location_router = APIRouter()
 for route in site_location_router.routes:
     if isinstance(route, APIRoute) and route.methods == {"GET"} and route.path in ("/", "/{location_id}"):
-        employee_location_router.routes.append(route)
+        def bind_employee(handler):
+            signature = inspect.signature(handler)
+            def endpoint(**kwargs):
+                return handler(mode=None, **kwargs)
+            endpoint.__annotations__ = {k: v for k, v in handler.__annotations__.items() if k != "mode"}
+            endpoint.__signature__ = signature.replace(parameters=[p for p in signature.parameters.values() if p.name != "mode"])
+            return endpoint
+        employee_location_router.add_api_route(route.path, bind_employee(route.endpoint), methods=["GET"], response_model=route.response_model)
 api_router.include_router(employee_location_router, prefix="/site-locations", tags=["site_locations"])
 
 api_router.include_router(
@@ -93,9 +100,9 @@ def scoped_location_router(source, area, guard):
         def bind(handler):
             signature = inspect.signature(handler)
             actor_name = "actor" if "actor" in signature.parameters else "_actor"
-            @wraps(handler)
             def endpoint(**kwargs):
                 return handler(mode=area, **kwargs)
+            endpoint.__annotations__ = {k: v for k, v in handler.__annotations__.items() if k != 'mode'}
             endpoint.__signature__ = signature.replace(parameters=[
                 param.replace(default=None) if param.name == actor_name else param
                 for param in signature.parameters.values() if param.name != "mode"
