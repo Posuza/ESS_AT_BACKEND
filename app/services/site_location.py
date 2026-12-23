@@ -5,7 +5,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from app.core.table_registry import get_table
 from app.core.code_sequences import writer_lock
-from app.api.dependencies.team import resolve_management_scope, visible_management_employee_codes, visible_team_employee_codes
+from app.services.management_capabilities import team_employee_codes
 
 from fastapi import HTTPException, status
 from sqlalchemy import exists, select
@@ -29,15 +29,11 @@ from app.schemas.site_location import (
 LOCATION_ASSIGNED_MESSAGE = "สถานที่นี้ถูกกำหนดอยู่ในกลุ่มสิทธิ์สถานที่ กรุณานำสถานที่ออกจากกลุ่มก่อนเปลี่ยนสถานะหรือลบ"
 
 def location_owner_codes(db, actor, *, mode=None):
-    if mode is None:
-        return set()
-    from app.api.dependencies.location import resolve_selected_scope
-    selected = resolve_selected_scope(db, actor, mode)
-    if selected is None:
-        raise HTTPException(403, "Management permission required")
-    if selected.kind == "ALL":
+    if mode in {"hr", "admin"}:
         return None
-    return {actor.employee_code, *visible_team_employee_codes(db, actor)}
+    if mode == "team":
+        return {actor.employee_code, *team_employee_codes(db, actor)}
+    return set()
 
 def location_assigned(db, code):
     t = get_table(db, "at_location_assignment")
