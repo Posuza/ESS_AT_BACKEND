@@ -7,14 +7,14 @@ from app.api.dependencies.team import team_required
 from app.services.hr_workspace import build_hr_workspace
 from app.core import get_db
 from app.models.employees import Employees
-from app.api.dependencies.team import visible_management_employee_codes
+from app.api.dependencies.team import visible_management_employee_codes, visible_team_employee_codes
 router=APIRouter(prefix="/team-schedules", tags=["team_schedules"], dependencies=[Depends(require_team_scope)])
 
 require_team_manager = require_team_scope
 
 
 def team_codes(db: Session, actor: Employees) -> set[str]:
-    return {*visible_management_employee_codes(db, actor, team_only=True), actor.employee_code}
+    return {*visible_team_employee_codes(db, actor), actor.employee_code}
 
 
 @router.get('/workspace')
