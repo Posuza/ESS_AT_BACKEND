@@ -50,7 +50,7 @@ def put(db,name,values,filters=None):
     return db.execute(stmt.values(**data))
 
 # ESS_LOCATION_ORG_SCOPE_V3
-from app.api.dependencies.team import resolve_management_scope, visible_management_employee_codes
+from app.api.dependencies.team import resolve_management_scope, visible_management_employee_codes, visible_team_employee_codes
 
 def allowed_team(db, actor, *, mode=None):
     if mode is None or not actor or not actor.is_active:
@@ -61,7 +61,7 @@ def allowed_team(db, actor, *, mode=None):
         raise HTTPException(403, "Management permission required")
     if selected.kind == "ALL":
         return None
-    return set(visible_management_employee_codes(db, actor, team_only=True, include_inactive=True))
+    return set(visible_team_employee_codes(db, actor, include_inactive=True))
 
 def require_hr(db,actor,*,mode=None):
     allowed_team(db,actor,mode=mode)
