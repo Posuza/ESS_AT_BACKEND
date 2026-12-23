@@ -107,16 +107,6 @@ def resolve_team_scope(db: Session, actor: Employees) -> ManagementScope | None:
 
 
 
-def resolve_management_scope(db: Session, actor: Employees, *, team_only: bool = False) -> ManagementScope | None:
-    if actor.is_active not in (True, 1):
-        return None
-    if not team_only:
-        role = db.get(Role, actor.role_id)
-        if role and role.role_name.strip().lower() in HR_ADMIN_ROLES:
-            return ManagementScope("ALL")
-    return resolve_team_scope(db, actor)
-
-
 def management_employee_filter(scope: ManagementScope):
     """Employees in the authorized organization subtree."""
     field = Employees.field_id == scope.field_id
@@ -130,26 +120,6 @@ def management_employee_filter(scope: ManagementScope):
         return and_(field, department, division)
     return and_(field, department, division, Employees.routes_id == scope.route_id)
 
-
-def visible_management_employee_codes(db: Session, actor: Employees, *, team_only: bool = False, include_peers: bool = False, include_inactive: bool = False) -> list[str]:
-    """Return employees in the authorized scope for scoped attendance CRUD.
-
-    include_peers is retained for compatibility. Inactive records are only
-    included when explicitly requested for historical authorization.
-    """
-    scope = resolve_management_scope(db, actor, team_only=team_only)
-    if scope is None:
-        return []
-    query = select(Employees.employee_code)
-    if not include_inactive:
-        query = query.where(Employees.is_active.is_(True))
-    if scope.kind != "ALL":
-        query = query.where(management_employee_filter(scope))
-    return list(db.scalars(query.order_by(Employees.employee_code)))
-
-
-def can_manage_employee(db: Session, actor: Employees, target: Employees, *, team_only: bool = False) -> bool:
-    return target.employee_code in visible_management_employee_codes(db, actor, team_only=team_only)
 
 def visible_team_employee_codes(db: Session, actor: Employees, *, include_peers: bool = False, include_inactive: bool = False) -> list[str]:
     scope = resolve_team_scope(db, actor)
