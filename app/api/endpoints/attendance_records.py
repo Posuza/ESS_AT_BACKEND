@@ -490,7 +490,7 @@ def get_personal_attendance_record_detail(
 # ESS_ATTENDANCE_RECORDING_V5
 
 
-from app.api.dependencies.team import team_required, visible_management_employee_codes, visible_team_employee_codes
+from app.api.dependencies.team import team_required, visible_team_employee_codes
 from app.api.dependencies.hr import hr_required
 from app.api.dependencies.admin import admin_required
 
