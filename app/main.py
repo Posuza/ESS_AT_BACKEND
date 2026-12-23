@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from starlette.concurrency import run_in_threadpool
+from app.core.audit_logger import drain_audit_queue
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -59,7 +61,10 @@ async def lifespan(app: FastAPI):
         from app.core.schema_init import initialize_attendance_tables
         initialize_attendance_tables(engine)
 
-    yield
+    try:
+        yield
+    finally:
+        await run_in_threadpool(drain_audit_queue)
 
 
 app = FastAPI(
