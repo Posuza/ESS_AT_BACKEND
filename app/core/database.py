@@ -21,6 +21,7 @@ engine = create_engine(
     # ใช้ร่วมกันระหว่าง FastAPI และ PDF Worker
     pool_size=10,
     max_overflow=10,
+    pool_timeout=15,
 
     future=True,
 )
