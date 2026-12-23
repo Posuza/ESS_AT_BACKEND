@@ -32,7 +32,12 @@ def validated_location_mode(
 ):
     path = request.scope.get("route").path
     mode = next((area for area in ("admin", "hr", "team") if f"/{area}/locations/" in path), None)
-    if mode is not None and resolve_selected_scope(db, actor, mode) is None:
+    if mode is None:
+        # Personal attendance may read site metadata, never manage it.
+        if request.method == "GET" and "/site-locations" in path and "/management-permissions" not in path:
+            return None
+        raise HTTPException(403, "Explicit management location route required")
+    if resolve_selected_scope(db, actor, mode) is None:
         raise HTTPException(403, "Management permission required")
     return mode
 
