@@ -6,11 +6,11 @@ from app.api.dependencies.team import team_required
 from app.services.hr_workspace import build_hr_workspace
 from app.core import get_db
 from app.models.employees import Employees
-from app.api.dependencies.team import visible_team_employee_codes
+from app.services.management_capabilities import team_employee_codes
 router=APIRouter(prefix="/team-schedules", tags=["team_schedules"])
 
 def team_codes(db: Session, actor: Employees) -> set[str]:
-    return {*visible_team_employee_codes(db, actor), actor.employee_code}
+    return {*team_employee_codes(db, actor), actor.employee_code}
 
 
 @router.get('/workspace')
