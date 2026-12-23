@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from app.core.db.engine import get_db
 from app.core.registries import dependencies_message as messages
 from app.models.employees import Employees
-from .employee import get_current_employee
+from .employee import _get_current_employee
 from .common.decorator_support import optional_decorator
 
 from app.models.roles import Role
@@ -35,9 +35,9 @@ def can_manage_hr(db, actor):
     return actor is not None and is_hr_member(db, actor)
 
 
-def require_hr_scope(
+def _require_hr_scope(
     db: Session = Depends(get_db),
-    actor: Employees = Depends(get_current_employee),
+    actor: Employees = Depends(_get_current_employee),
 ) -> Employees:
     if not can_manage_hr(db, actor):
         raise HTTPException(status_code=403, detail=messages.HR_SCOPE_REQUIRED)
@@ -45,4 +45,4 @@ def require_hr_scope(
 
 
 def hr_required(func=None, *, parameter=None):
-    return optional_decorator(require_hr_scope, func, parameter=parameter)
+    return optional_decorator(_require_hr_scope, func, parameter=parameter)
