@@ -8,8 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.dependencies.authorization.evaluator import Assignment, Authority, Identity, Policy, decide
-from app.api.dependencies.authorization.runtime import _identity
+from app.services.policy_runtime.evaluator import Assignment, Authority, Identity, Policy, decide
+from app.services.policy_runtime.runtime import _identity
 from app.core import get_db
 from app.core.security.request_actor import extract_actor_employee_code
 from app.models.action_registry import ActionRegistryRecord

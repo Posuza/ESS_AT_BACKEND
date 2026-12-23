@@ -98,3 +98,8 @@ def guard_required(dependency: Callable):
         return wrapper
 
     return decorate
+
+
+def optional_decorator(dependency, func=None, *, parameter=None):
+    decorate = guard_required(dependency) if parameter is None else inject_dependency(dependency, parameter=parameter)
+    return decorate if func is None else decorate(func)

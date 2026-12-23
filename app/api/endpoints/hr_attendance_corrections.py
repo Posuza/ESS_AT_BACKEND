@@ -10,8 +10,7 @@ from app.core.table_registry import get_table
 from app.core.at_auditlog import dedicated_history
 from sqlalchemy import select, insert, update, Table, MetaData, Date, DateTime, JSON, func, case, or_
 from sqlalchemy.orm import Session
-# Legacy: from app.api.dependencies import require_hr_or_admin
-from app.api.dependencies.decorators.simple_authorization import require_hr_management
+from app.api.dependencies.authorization.hr import require_hr_scope
 from app.core import get_db
 from app.core.code_sequences import next_number, writer_lock
 from app.models.employees import Employees
@@ -92,7 +91,7 @@ class Correction(BaseModel):
     reason: str = Field(min_length=3, max_length=1000)
 
 @router.get('/employees/{employee_code}')
-def list_sessions(employee_code: str, from_date: date, to_date: date, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_management)):
+def list_sessions(employee_code: str, from_date: date, to_date: date, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_scope)):
     if to_date < from_date or (to_date-from_date).days > 92: raise HTTPException(422,'Select at most 93 days')
     result=[]
     r=table(db,'at_time_record')
@@ -124,12 +123,12 @@ def list_sessions(employee_code: str, from_date: date, to_date: date, db: Sessio
     return result
 
 @router.get('/shifts/{shift_code}/history')
-def history(shift_code: str, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_management)):
+def history(shift_code: str, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_scope)):
     return read(db,'at_time_record_log',filters=dict(emp_shift_code=shift_code),order=('-changed_at','-time_record_log_code'))
 
 @router.post('/shifts/{shift_code}')
 @dedicated_history
-def correct(shift_code: str, body: Correction, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_management)):
+def correct(shift_code: str, body: Correction, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_scope)):
     r,events,final=full_snapshot(db,shift_code)
     if any(r[k]!=v for k,v in [('time_record_code',body.expected_record_code),('checkin',body.expected_checkin),('checkout',body.expected_checkout),('updated_at',body.expected_updated_at)]): raise HTTPException(409,'Record changed. Reload before editing.')
     fields=body.model_fields_set if hasattr(body,'model_fields_set') else body.__fields_set__
@@ -157,7 +156,7 @@ class LifecycleCorrection(BaseModel):
 
 @router.post('/shifts/{shift_code}/lifecycle')
 @dedicated_history
-def lifecycle(shift_code: str, body: LifecycleCorrection, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_management)):
+def lifecycle(shift_code: str, body: LifecycleCorrection, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_scope)):
     if not void_enabled():
         raise HTTPException(503, 'Attendance cancellation is not enabled')
     reason=body.reason.strip()
@@ -231,7 +230,7 @@ class AttendancePreview(BaseModel):
     expected_record_code: str
 
 @router.post('/shifts/{shift_code}/preview')
-def preview_attendance(shift_code: str, body: AttendancePreview, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_management)):
+def preview_attendance(shift_code: str, body: AttendancePreview, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_scope)):
     record,_,_=full_snapshot(db,shift_code)
     if not record['is_active'] or record['is_deleted'] or record['time_record_code']!=body.expected_record_code:
         raise HTTPException(409,'Existing active attendance required')
@@ -343,7 +342,7 @@ def full_version(r,events):
     return hashlib.sha256(json.dumps([r,events],sort_keys=True,default=str).encode()).hexdigest()
 
 @router.get('/shifts/{shift_code}/full')
-def full_detail(shift_code: str, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_management)):
+def full_detail(shift_code: str, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_scope)):
     r,events,final=full_snapshot(db,shift_code)
     return {'record':r,'version':full_version(r,events),'final_checkout_code':final['time_checkout_code'] if final else None,'checkout_editable':bool(final) or (not r['checkout'] and not events),'locations':read(db,'at_site_location','location_id location_name latitude longitude is_active',order=('location_name',)),'assignments':hr_assignment_options(db,r['employee_code'],r['work_date'])}
 
@@ -361,7 +360,7 @@ def full_image(db,r,direction,data,saved):
 
 @router.post('/shifts/{shift_code}/full')
 @dedicated_history
-def full_correct(shift_code: str, body: FullCorrection, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_management)):
+def full_correct(shift_code: str, body: FullCorrection, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_scope)):
     reason=body.reason.strip()
     if len(reason)<3: raise HTTPException(422,'Correction reason required')
     saved=[]
@@ -468,7 +467,7 @@ def hr_create_context(db, shift_code, employee_code=None, work_date=None):
     return s,r,full_version(s,[plan.snapshot])
 
 @router.get('/shifts/{shift_code}/create')
-def hr_create_detail(shift_code: str, employee_code: str, work_date: date, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_management)):
+def hr_create_detail(shift_code: str, employee_code: str, work_date: date, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_scope)):
     s,r,version=hr_create_context(db,shift_code,employee_code,work_date)
     return dict(record=r,version=version,checkout_editable=True,final_checkout_code=None,locations=read(db,'at_site_location','location_id location_name latitude longitude is_active',order=('location_name',)),assignments=hr_assignment_options(db,r['employee_code'],r['work_date']))
 
@@ -478,7 +477,7 @@ def hr_create_punch(db,s,p,d,ts):
 
 @router.post('/shifts/{shift_code}/create')
 @dedicated_history
-def hr_create_attendance(shift_code: str, body: HRCreateAttendance, employee_code: str, work_date: date, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_management)):
+def hr_create_attendance(shift_code: str, body: HRCreateAttendance, employee_code: str, work_date: date, db: Session=Depends(get_db), actor: Employees=Depends(require_hr_scope)):
     saved=[]
     try:
         reason=body.reason.strip()

@@ -1,38 +1,17 @@
-# Dependencies (V5.3)
+# Endpoint dependencies
 
-One parent package owns endpoint authentication, authorization, decorators and resource integration. Public API: `from app.api.dependencies import active_employee_required, action_required, get_db`.
+Live authorization uses three checks:
 
-- `authentication/employee.py`: authenticated active employee and audit identity.
-- `authentication/token.py`: adapter to the existing core JWT verifier.
-- `authorization/`: role, permission, scope, management, registered-action and route guards; policy evaluator, context, attendance action runtime and management visibility rules.
-- `decorators/`: authentication and authorization declarations, FastAPI injection machinery, shared helpers and old decorator-name adapters.
-- `resources/`: shared database and request context adapters; actual session lifecycle and audit storage stay in core.
+- `@employee_required` in `employee.py` verifies the token and loads an active employee for each request.
+- `@team_required` in `authorization/team.py` resolves the current PRMS position mapping to FIELD, DEPARTMENT, or DIVISION visibility. The target employee must be inside that scope.
+- `@hr_required` in `authorization/hr.py` allows active employees in the verified HR department and division. HR write endpoints also protect privileged targets and record audit changes.
 
-The obsolete flat dependency modules and old authorization package are removed. Use canonical subpackages or the public namespace exports. Identical legacy evaluators and attendance-action runtimes were consolidated. Prefer canonical imports for new code.
+`@admin_required` in `authorization/admin.py` checks the system administrator role. It does not grant HR membership or Team scope.
 
-Keep the router decorator outermost; guards must all succeed before HTTP dispatch. Keep target-specific authorization in service/endpoint operations. Do not invoke protected endpoints as services. Do not bypass policy actions with role checks. Do not use raw JWT claims without existing verification.
+Each endpoint imports the decorators it uses directly. For example, an HR route stacks `@employee_required` and `@hr_required`. `authorization/team.py` owns Team position mapping and employee visibility; `authorization/hr.py` owns HR membership and protected target checks. `utils/workspace_access.py` combines those rules for report visibility, and `utils/workspace_location.py` handles the location management mode. Routers attach the Team or Admin guard directly. `decorator_support.py` only handles FastAPI signature binding. The self attendance action check lives in `app/services/attendance_access.py`.
 
-No schema or policy changes are intended. The existing audit table is `at_auditlog`; complete the V3 migration if it has not yet been applied. Use the same `get_db` callable to share a request session.
+The Action Registry, Policy, Authority, and assignment tables remain available as historical data. No live endpoint uses them to grant access. Their evaluator, context loader, and runtime helpers live in `app/services/policy_runtime` because attendance presentation and simulation code still import them. Do not add action grant decorators to new endpoints.
 
-Run `python -m unittest discover -s tests -p 'test_dependency_*.py' -v` with the installed Starlette test client dependency. Verify the full backend startup, authorized attendance and scheduling operations, and audit writes locally before deploying.
+Removed forwarding modules and legacy action, permission, and role decorator adapters have no live endpoint callers.
 
-## Optional short decorator namespaces (V5.1)
-
-```python
-from app.api.dependencies import authen, authorize, get_db
-
-@router.get("/workspace")
-@authen.employee
-@authorize.admin
-@authorize.permissions("attendance.write")
-def workspace(current_employee: Employees = None, db: Session = Depends(get_db)):
-    ...
-```
-
-These are direct aliases, not a second authentication or authorization engine.
-Use `authen.employee` (or `authen.active_employee`); `authorize.admin`, `hr`,
-`roles`, `permissions`, `action`, `management_scope`, `management_actor`,
-`hr_scope`, or `route_access`. The original decorators remain supported and
-can be mixed with these aliases. The router decorator must be outermost.
-Action guards remain self-targeted: enforce actual target access in services.
-Existing endpoint declarations use the namespace style after the V5.2 migration.
+Keep the FastAPI router decorator outermost. Check target employee access in the endpoint or service before returning or changing data.

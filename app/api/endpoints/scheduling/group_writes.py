@@ -1,7 +1,7 @@
 """HR-only scheduling configuration writes."""
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
-from app.api.dependencies import authen
+from app.api.dependencies.employee import employee_required
 from app.core import get_db
 from app.models.employees import Employees
 from app.schemas.group_scheduling import EmployeeGroupCreate, EmployeeGroupUpdate, GroupShiftCreate
@@ -11,19 +11,19 @@ from .common import write_access
 router = APIRouter()
 
 @router.post("/hr/catalog/employee-groups", status_code=201)
-@authen.employee
+@employee_required
 def create_group(payload: EmployeeGroupCreate, db: Session = Depends(get_db), actor: Employees = None):
     write_access(db, actor, "hr")
     return group_create(db, payload, actor.employee_code)
 
 @router.put("/hr/catalog/employee-groups/{code}")
-@authen.employee
+@employee_required
 def update_group(code: str, payload: EmployeeGroupUpdate, db: Session = Depends(get_db), actor: Employees = None):
     write_access(db, actor, "hr")
     return group_update(db, code, payload, actor.employee_code)
 
 @router.post("/hr/catalog/group-shifts", status_code=201)
-@authen.employee
+@employee_required
 def create_shift(payload: GroupShiftCreate, db: Session = Depends(get_db), actor: Employees = None):
     write_access(db, actor, "hr")
     return shift_create(db, payload, actor.employee_code)
@@ -35,33 +35,33 @@ from app.api.endpoints.team_schedules import team_codes
 from .common import Mode
 
 @router.post("/hr/catalog/calendar-items", status_code=201)
-@authen.employee
+@employee_required
 def create_calendar(payload: CalendarCreate, db: Session = Depends(get_db), actor: Employees = None):
     write_access(db,actor,"hr")
     return calendar_create(db,payload,actor.employee_code)
 
 @router.post("/hr/catalog/calendar-items/bulk", status_code=201)
-@authen.employee
+@employee_required
 def create_calendar_bulk(payload: CalendarBulkCreate, db: Session = Depends(get_db), actor: Employees = None):
     write_access(db,actor,"hr")
     return calendar_bulk_create(db,payload.items,actor.employee_code)
 
 
 @router.put("/hr/catalog/calendar-items/{code}")
-@authen.employee
+@employee_required
 def update_calendar(code: str, payload: CalendarUpdate, db: Session = Depends(get_db), actor: Employees = None):
     write_access(db,actor,"hr")
     return calendar_update(db,code,payload,actor.employee_code)
 
 
 @router.post("/hr/catalog/employee-group-assignments", status_code=201)
-@authen.employee
+@employee_required
 def create_assignment(payload: AssignmentCreate, db: Session = Depends(get_db), actor: Employees = None):
     write_access(db,actor,"hr")
     return assignment_create(db,payload,actor.employee_code)
 
 @router.post("/{mode}/catalog/emp-shift-adjustments", status_code=201)
-@authen.employee
+@employee_required
 def create_adjustment(mode: Mode, payload: AdjustmentCreate, db: Session = Depends(get_db), actor: Employees = None):
     write_access(db,actor,mode)
     return adjustment_create(db,payload,actor.employee_code,
@@ -72,7 +72,7 @@ from app.schemas.group_scheduling import AdjustmentCancel
 from app.services.scheduling.calendar_assignment import adjustment_cancel
 
 @router.post("/{mode}/catalog/emp-shift-adjustments/{code}/cancel")
-@authen.employee
+@employee_required
 def cancel_adjustment(mode: Mode, code: str, payload: AdjustmentCancel,
                       db: Session = Depends(get_db), actor: Employees = None):
     write_access(db,actor,mode)
@@ -83,7 +83,7 @@ def cancel_adjustment(mode: Mode, code: str, payload: AdjustmentCancel,
 from app.services.scheduling.calendar_assignment import adjustment_update
 
 @router.put("/{mode}/catalog/emp-shift-adjustments/{code}")
-@authen.employee
+@employee_required
 def update_adjustment(mode: Mode, code: str, payload: AdjustmentCreate,
                       db: Session = Depends(get_db), actor: Employees = None):
     write_access(db,actor,mode)

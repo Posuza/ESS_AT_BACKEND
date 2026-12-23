@@ -5,7 +5,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from app.core.table_registry import get_table
 from app.core.code_sequences import writer_lock
-from app.api.dependencies.authorization.management_scope import resolve_management_scope, visible_management_employee_codes
+from app.api.dependencies.authorization.team import resolve_management_scope, visible_management_employee_codes
 
 from fastapi import HTTPException, status
 from sqlalchemy import exists, select
@@ -31,7 +31,7 @@ LOCATION_ASSIGNED_MESSAGE = "สถานที่นี้ถูกกำหน
 def location_owner_codes(db, actor):
     mode = db.info.get("location_management_mode")
     if mode == "hr":
-        from app.api.dependencies.simple_authorize import can_manage_hr
+        from app.api.dependencies.authorization.hr import can_manage_hr
         if not can_manage_hr(db, actor):
             raise HTTPException(403, "HR management required")
         return None

@@ -7,7 +7,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from app.core.table_registry import get_table
 
-from app.api.dependencies import authen, authorize
+from app.api.dependencies.employee import employee_required
 from app.core import get_db
 from app.core.constants import DBConstants
 from app.models.employees import Employees
@@ -20,7 +20,7 @@ from app.schemas.site_location import (
 )
 from app.services.site_location import SiteLocationService, location_access, location_assigned, location_owner_codes
 
-from app.api.dependencies.authorization.workspace_location import location_management_mode
+from app.api.dependencies.utils.workspace_location import location_management_mode
 
 router = APIRouter(dependencies=[Depends(location_management_mode)])
 
@@ -30,7 +30,7 @@ router = APIRouter(dependencies=[Depends(location_management_mode)])
     response_model=SiteLocationResponse,
     status_code=status.HTTP_201_CREATED,
 )
-@authen.employee
+@employee_required
 def create_site_location(
     payload: SiteLocationCreate,
     db: Session = Depends(get_db),
@@ -47,7 +47,7 @@ def create_site_location(
     response_model=list[SiteLocationResponse],
     status_code=status.HTTP_200_OK,
 )
-@authen.employee(parameter="_actor")
+@employee_required(parameter="_actor")
 def get_site_locations(
     skip: int = Query(DBConstants.DEFAULT_PAGE_SKIP, ge=0),
     limit: int = Query(
@@ -88,7 +88,7 @@ def get_site_locations(
 
 
 @router.get("/{location_id}/management-permissions")
-@authen.employee
+@employee_required
 def location_permissions(location_id: int, db: Session = Depends(get_db), actor: Employees = None):
     row = SiteLocationService.get_site_location_by_id(db, location_id)
     return {"can_manage": bool(actor.is_active and location_access(db, actor, row)),
@@ -100,7 +100,7 @@ def location_permissions(location_id: int, db: Session = Depends(get_db), actor:
     response_model=SiteLocationResponse,
     status_code=status.HTTP_200_OK,
 )
-@authen.employee(parameter="_actor")
+@employee_required(parameter="_actor")
 def get_site_location_by_id(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
@@ -117,7 +117,7 @@ def get_site_location_by_id(
     response_model=SiteLocationResponse,
     status_code=status.HTTP_200_OK,
 )
-@authen.employee
+@employee_required
 def update_site_location(
     payload: SiteLocationUpdate,
     location_id: int = Path(..., gt=0),
@@ -141,7 +141,7 @@ def update_site_location(
     response_model=SiteLocationResponse,
     status_code=status.HTTP_200_OK,
 )
-@authen.employee
+@employee_required
 def deactivate_site_location(
     _payload: SiteLocationAction,
     location_id: int = Path(..., gt=0),
@@ -161,7 +161,7 @@ def deactivate_site_location(
     response_model=SiteLocationResponse,
     status_code=status.HTTP_200_OK,
 )
-@authen.employee
+@employee_required
 def activate_site_location(
     _payload: SiteLocationAction,
     location_id: int = Path(..., gt=0),
@@ -180,7 +180,7 @@ def activate_site_location(
     "/{location_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
-@authen.employee
+@employee_required
 def delete_site_location(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),

@@ -5,7 +5,7 @@ from sqlalchemy import select
 from app.core.table_registry import get_table
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from app.api.dependencies import authen
+from app.api.dependencies.employee import employee_required
 from app.core import get_db
 from app.models.employees import Employees
 from app.api.endpoints.team_schedules import team_codes
@@ -44,7 +44,7 @@ def resolve_range(db, employee_code, start, end, *, base_only=False):
 
 
 @router.get("/{mode}/resolved-schedule")
-@authen.employee
+@employee_required
 def resolved_schedule(mode: Mode, employee_code: str, work_date: date,
                       db: Session = Depends(get_db), actor: Employees = None):
     check_employee_scope(db, actor, mode, employee_code)
@@ -52,14 +52,14 @@ def resolved_schedule(mode: Mode, employee_code: str, work_date: date,
 
 
 @router.get("/{mode}/resolved-schedules")
-@authen.employee
+@employee_required
 def resolved_schedules(mode: Mode, employee_code: str, start: date, end: date,
                        db: Session = Depends(get_db), actor: Employees = None):
     check_employee_scope(db, actor, mode, employee_code)
     return resolve_range(db, employee_code, start, end)
 
 @router.get("/{mode}/monthly-base")
-@authen.employee
+@employee_required
 def monthly_base(mode: Mode, employee_code: str, start: date, end: date,
                  db: Session = Depends(get_db), actor: Employees = None):
     check_employee_scope(db, actor, mode, employee_code)
@@ -67,7 +67,7 @@ def monthly_base(mode: Mode, employee_code: str, start: date, end: date,
 
 
 @router.get("/{mode}/monthly-adjustments")
-@authen.employee
+@employee_required
 def monthly_adjustments(mode: Mode, employee_code: str, start: date, end: date,
                         db: Session = Depends(get_db), actor: Employees = None):
     check_employee_scope(db, actor, mode, employee_code)
@@ -78,7 +78,7 @@ def monthly_adjustments(mode: Mode, employee_code: str, start: date, end: date,
 
 
 @router.get("/{mode}/monthly-adjustment-history")
-@authen.employee
+@employee_required
 def monthly_adjustment_history(mode: Mode, employee_code: str, start: date, end: date,
                                db: Session = Depends(get_db), actor: Employees = None):
     check_employee_scope(db, actor, mode, employee_code)

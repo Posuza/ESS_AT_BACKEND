@@ -1,1 +1,0 @@
-"""Endpoint dependency subsystem: resources."""

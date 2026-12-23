@@ -9,14 +9,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import (
-    authen,
-    authorize,
-    simple_authorize,
-    check_registered_action,
-    require_hr_or_admin,
-    require_hr_scope,
-)
+from app.api.dependencies.authorization.hr import hr_required
+from app.api.dependencies.authorization.hr import require_hr_scope
+from app.api.dependencies.employee import employee_required
 from app.core import get_db
 from app.models.employees import Employees
 from app.models.audit_logs import AuditLog
@@ -26,24 +21,15 @@ from app.models.divisions import Divisions
 from app.models.site_location import SiteLocation
 from app.schemas.site_location import SiteLocationBase, SiteLocationCreate, SiteLocationUpdate
 from app.services.site_location import SiteLocationService
-from app.api.dependencies.authorization.management_scope import visible_management_employee_codes, hr_visible_employee_codes
+from app.api.dependencies.authorization.team import visible_management_employee_codes
+from app.api.dependencies.authorization.hr import hr_visible_employee_codes
+from app.api.dependencies.authorization.hr import can_update_hr_employee
 from app.services.hr_workspace import _full_hr_access, build_hr_workspace, protected_company_account
 
 router = APIRouter(prefix="/hr", tags=["hr_workspace"])
 
 
 require_hr_reader = require_hr_scope
-
-
-def _employee_policy_permission(db: Session, actor: Employees, target: Employees, operation: str, fields: set[str] | None = None) -> None:
-    """Fail closed unless the registered employee action is active and policy allows the target."""
-    if not _full_hr_access(db, actor) and target.employee_code not in visible_management_employee_codes(db, actor, team_only=True):
-        raise HTTPException(status_code=403, detail="Employee is outside management scope")
-    check_registered_action(
-        db, actor, target, code=f"employee.{operation}",
-        resource="employee", operation=operation,
-        changed_fields=tuple(sorted(fields or ())),
-    )
 
 
 def _audit_employee_write(db: Session, actor: Employees, target: Employees, request: Request, action: str, changes: dict) -> None:
@@ -66,10 +52,8 @@ class EmployeeHRUpdate(BaseModel):
 
 
 @router.get("/workspace")
-@authen.employee
-# @authorize.hr_scope
-# @simple_authorize.hr_read
-@simple_authorize.hr
+@employee_required
+@hr_required
 def workspace(
     db: Session = Depends(get_db),
     actor: Employees = None,
@@ -78,10 +62,8 @@ def workspace(
 
 
 @router.get("/employees/{employee_code}")
-@authen.employee
-# @authorize.hr_scope
-# @simple_authorize.hr_read
-@simple_authorize.hr
+@employee_required
+@hr_required
 def hr_employee_detail(
     employee_code: str,
     db: Session = Depends(get_db),
@@ -108,10 +90,8 @@ def hr_employee_detail(
 
 
 @router.patch("/employees/{employee_code}")
-@authen.employee
-# @authorize.hr_scope
-# @simple_authorize.hr_read
-@simple_authorize.hr
+@employee_required
+@hr_required
 def update_employee(
     employee_code: str,
     payload: EmployeeHRUpdate,
@@ -123,7 +103,7 @@ def update_employee(
     if employee is None:
         raise HTTPException(status_code=404, detail="Employee not found")
     # _employee_policy_permission(db, actor, employee, "update", set(payload.model_fields_set))
-    if not simple_authorize.can_update_hr_employee(db, actor, employee):
+    if not can_update_hr_employee(db, actor, employee):
         raise HTTPException(status_code=403, detail="HR employee write access denied")
     if protected_company_account(db, employee):
         raise HTTPException(status_code=403, detail="Privileged employee accounts require a separate approval workflow")
@@ -163,10 +143,8 @@ class EmployeeStatusUpdate(BaseModel):
 
 
 @router.patch("/employees/{employee_code}/status")
-@authen.employee
-# @authorize.hr_scope
-# @simple_authorize.hr_read
-@simple_authorize.hr
+@employee_required
+@hr_required
 def change_employee_status(
     employee_code: str,
     payload: EmployeeStatusUpdate,
@@ -183,7 +161,7 @@ def change_employee_status(
     if payload.is_active or not employee.is_active:
         raise HTTPException(status_code=409, detail="Reactivation requires a separately approved workflow")
     # _employee_policy_permission(db, actor, employee, "update", {"is_active"})
-    if not simple_authorize.can_update_hr_employee(db, actor, employee):
+    if not can_update_hr_employee(db, actor, employee):
         raise HTTPException(status_code=403, detail="HR employee write access denied")
     employee.is_active = False
     employee.updated_by = actor.employee_code
@@ -196,9 +174,8 @@ def change_employee_status(
 
 
 @router.post("/locations", status_code=201)
-@authen.employee
-# @authorize.hr
-@simple_authorize.hr
+@employee_required
+@hr_required
 def create_hr_location(
     payload: SiteLocationBase,
     db: Session = Depends(get_db),
@@ -212,9 +189,8 @@ def create_hr_location(
 
 
 @router.patch("/locations/{location_id}")
-@authen.employee
-# @authorize.hr
-@simple_authorize.hr
+@employee_required
+@hr_required
 def update_hr_location(
     location_id: int,
     payload: SiteLocationUpdate,

@@ -8,9 +8,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.dependencies.authorization.evaluator import decide
-from app.api.dependencies.authorization.context import load_active_context
-from app.api.dependencies.authorization.runtime import _identity
+from app.services.policy_runtime.evaluator import decide
+from app.services.policy_runtime.context import load_active_context
+from app.services.policy_runtime.runtime import _identity
 from app.core import get_db
 from app.core.security.request_actor import extract_actor_employee_code
 from app.models.action_registry import ActionRegistryRecord
@@ -23,7 +23,7 @@ from app.models.fields import Field
 from app.models.route import Route
 from app.models.site_location import SiteLocation
 from app.services.attendance_schedule import resolve_attendance_plan
-from app.api.dependencies.authorization.management_scope import resolve_workspace_scope, visible_workspace_employee_codes
+from app.api.dependencies.utils.workspace_access import resolve_workspace_scope, visible_workspace_employee_codes
 from app.models.roles import Role
 
 router = APIRouter(prefix="/management", tags=["management"])

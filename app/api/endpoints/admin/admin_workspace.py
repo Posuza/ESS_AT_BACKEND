@@ -3,7 +3,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import authorize, require_admin
+from app.api.dependencies.authorization.admin import admin_required
+from app.api.dependencies.authorization.admin import require_admin
 from app.core import get_db
 from app.models.employees import Employees
 from app.schemas.admin_catalog import AdminCatalogItem, AdminCatalogSection, AdminWorkspaceResponse, ShiftCatalogItem
@@ -13,7 +14,7 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 
 
 @router.get("/catalog/{section}", response_model=list[AdminCatalogItem])
-@authorize.admin(parameter="_current_admin")
+@admin_required(parameter="_current_admin")
 def get_catalog_section(
     section: AdminCatalogSection,
     db: Session = Depends(get_db),
@@ -23,7 +24,7 @@ def get_catalog_section(
 
 
 @router.get("/workspace", response_model=AdminWorkspaceResponse)
-@authorize.admin(parameter="current_admin")
+@admin_required(parameter="current_admin")
 def get_admin_workspace(
     db: Session = Depends(get_db),
     current_admin: Employees = None,
@@ -32,7 +33,7 @@ def get_admin_workspace(
 
 
 @router.get("/group-shifts", response_model=list[ShiftCatalogItem])
-@authorize.admin(parameter="_current_admin")
+@admin_required(parameter="_current_admin")
 def list_group_shifts(
     db: Session = Depends(get_db),
     _current_admin: Employees = None,

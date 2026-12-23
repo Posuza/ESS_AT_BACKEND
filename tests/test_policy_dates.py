@@ -1,6 +1,6 @@
 import unittest
 from datetime import date, datetime
-from app.api.dependencies.authorization.evaluator import Assignment, Authority, Identity, Policy, decide
+from app.services.policy_runtime.evaluator import Assignment, Authority, Identity, Policy, decide
 
 class PolicyDateTests(unittest.TestCase):
     def test_effective_dates(self):

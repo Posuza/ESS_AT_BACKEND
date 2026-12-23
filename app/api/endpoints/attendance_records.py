@@ -10,11 +10,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import case, func, select, literal
 from sqlalchemy.orm import Session, aliased
 
-from app.api.dependencies import authen
-from app.api.dependencies.authorization.context import load_active_context as _active_context
+from app.api.dependencies.employee import employee_required
+from app.services.policy_runtime.context import load_active_context as _active_context
 from app.api.endpoints.user.attendance_records import list_attendance_records as list_schedule_aware_records
-from app.api.dependencies.authorization.evaluator import decide
-from app.api.dependencies.authorization.runtime import _identity
+from app.services.policy_runtime.evaluator import decide
+from app.services.policy_runtime.runtime import _identity
 from app.core import get_db
 from app.models.action_registry import ActionRegistryRecord
 from app.models.employees import Employees
@@ -32,7 +32,7 @@ from app.services.attendance_window import build_attendance_window, build_plan_w
 from app.services.attendance_window import build_recording_window, build_shift_recording_window
 from app.services.session_attendance import selected_plan
 from app.services.time_record import TimeRecordService
-from app.api.dependencies.authorization.management_scope import can_manage_workspace_employee, resolve_workspace_scope, visible_workspace_employee_codes
+from app.api.dependencies.utils.workspace_access import can_manage_workspace_employee, resolve_workspace_scope, visible_workspace_employee_codes
 
 router = APIRouter(prefix="/attendance", tags=["attendance"])
 
@@ -48,7 +48,7 @@ def _can_read_employee(db: Session, actor: Employees, employee: Employees) -> bo
 
 
 @router.get("/sessions")
-@authen.employee
+@employee_required
 def get_my_sessions(db: Session = Depends(get_db), actor: Employees = None) -> list[dict]:
     now = datetime.now(ZoneInfo("Asia/Bangkok")).replace(tzinfo=None)
     result = []
@@ -64,7 +64,7 @@ def get_my_sessions(db: Session = Depends(get_db), actor: Employees = None) -> l
 
 
 @router.get("/context")
-@authen.employee
+@employee_required
 def get_attendance_context(
     work_date: date | None = Query(default=None),
     schedule_session_id: str | None = Query(None),
@@ -234,7 +234,7 @@ def get_attendance_context(
 
 
 @router.get("/records")
-@authen.employee
+@employee_required
 def list_attendance_records(
     scope: Literal["self", "authorized", "management"] = Query(default="authorized"),
     from_date: date | None = Query(default=None),
@@ -376,7 +376,7 @@ def list_attendance_records(
 
 
 @router.get("/management/summary")
-@authen.employee
+@employee_required
 def list_management_attendance_summary(
     from_date: date,
     to_date: date,
@@ -389,7 +389,7 @@ def list_management_attendance_summary(
 
 
 @router.get("/management/records")
-@authen.employee
+@employee_required
 def list_management_attendance_records(
     from_date: date | None = Query(default=None),
     to_date: date | None = Query(default=None),
@@ -404,7 +404,7 @@ def list_management_attendance_records(
 
 
 @router.get("/management/employees/{employee_code}/records")
-@authen.employee
+@employee_required
 def list_management_employee_attendance_records(
     employee_code: str,
     from_date: date = Query(...),
@@ -426,7 +426,7 @@ def list_management_employee_attendance_records(
 
 
 @router.get("/personal/records")
-@authen.employee
+@employee_required
 def list_personal_attendance_records(
     from_date: date | None = Query(default=None),
     to_date: date | None = Query(default=None),
@@ -441,7 +441,7 @@ def list_personal_attendance_records(
 
 
 @router.get("/records/{time_record_id}")
-@authen.employee
+@employee_required
 def get_attendance_record_detail(
     time_record_id: str,
     scope: Literal["self", "authorized"] = Query(default="self"),
@@ -545,7 +545,7 @@ def get_attendance_record_detail(
 
 
 @router.get("/management/records/{time_record_id}")
-@authen.employee
+@employee_required
 def get_management_attendance_record_detail(
     time_record_id: str,
     db: Session = Depends(get_db),
@@ -562,7 +562,7 @@ def get_management_attendance_record_detail(
 
 
 @router.get("/personal/records/{time_record_id}")
-@authen.employee
+@employee_required
 def get_personal_attendance_record_detail(
     time_record_id: str,
     db: Session = Depends(get_db),

@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import authorize
+from app.api.dependencies.authorization.admin import admin_required
 from app.core import get_db, settings
 from app.models.employees import Employees
 from app.models.time_record import TimeRecord
@@ -138,7 +138,7 @@ def _append_event(
 
 
 @router.post("/requests", status_code=201)
-@authorize.admin(parameter="admin")
+@admin_required(parameter="admin")
 def create_simulated_request(
     payload: SimulatedRequestInput,
     db: Session = Depends(get_db),
@@ -165,7 +165,7 @@ def create_simulated_request(
 
 
 @router.post("/requests/{request_id}/decisions", status_code=201)
-@authorize.admin(parameter="admin")
+@admin_required(parameter="admin")
 def record_simulated_decision(
     request_id: str,
     payload: SimulatedDecisionInput,
@@ -211,7 +211,7 @@ def record_simulated_decision(
 
 
 @router.post("/evaluate")
-@authorize.admin(parameter="_admin")
+@admin_required(parameter="_admin")
 def evaluate_simulation(
     payload: SimulationInput,
     _admin: Employees = None,
@@ -229,7 +229,7 @@ class PolicySimulationInput(BaseModel):
 
 
 @router.post("/policy-evaluate")
-@authorize.admin(parameter="_admin")
+@admin_required(parameter="_admin")
 def evaluate_policy_simulation(
     payload: PolicySimulationInput,
     db: Session = Depends(get_db),
@@ -251,7 +251,7 @@ class ScopeSimulationInput(BaseModel):
 
 
 @router.post('/scope-evaluate')
-@authorize.admin(parameter="_admin")
+@admin_required(parameter="_admin")
 def evaluate_scope_simulation(
     payload: ScopeSimulationInput,
     db: Session = Depends(get_db),
@@ -265,7 +265,7 @@ def evaluate_scope_simulation(
 
 
 @router.get("/")
-@authorize.admin(parameter="_admin")
+@admin_required(parameter="_admin")
 def list_simulated_requests(
     db: Session = Depends(get_db),
     _admin: Employees = None,

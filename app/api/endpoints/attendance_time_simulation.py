@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import authorize
+from app.api.dependencies.authorization.admin import admin_required
 from app.core import get_db, settings
 from app.models.employees import Employees
 from app.services.attendance_schedule import resolve_attendance_plan
@@ -111,7 +111,7 @@ def evaluate_time_rule(db: Session, payload: TimeSimulationInput) -> dict:
 
 
 @router.post("/evaluate")
-@authorize.admin(parameter="_admin")
+@admin_required(parameter="_admin")
 def evaluate(
     payload: TimeSimulationInput,
     db: Session = Depends(get_db),
@@ -122,7 +122,7 @@ def evaluate(
 
 
 @router.get("/rules")
-@authorize.admin(parameter="_admin")
+@admin_required(parameter="_admin")
 def list_time_rules(
     db: Session = Depends(get_db),
     _admin: Employees = None,

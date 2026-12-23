@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import authorize
+from app.api.dependencies.authorization.admin import admin_required
 from app.core import get_db
 from app.core.constants import DBConstants
 from app.schemas.audit_logs import AuditLogCreate, AuditLogResponse
@@ -17,7 +17,7 @@ router = APIRouter()
     response_model=AuditLogResponse,
     status_code=status.HTTP_200_OK,
 )
-@authorize.admin
+@admin_required
 def get_audit_log_by_id(
     log_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
@@ -33,7 +33,7 @@ def get_audit_log_by_id(
     response_model=list[AuditLogResponse],
     status_code=status.HTTP_200_OK,
 )
-@authorize.admin
+@admin_required
 def get_audit_logs(
     skip: int = Query(DBConstants.DEFAULT_PAGE_SKIP, ge=0),
     limit: int = Query(

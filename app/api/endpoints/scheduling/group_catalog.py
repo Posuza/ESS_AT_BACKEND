@@ -4,7 +4,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from app.api.dependencies import authen
+from app.api.dependencies.employee import employee_required
 from app.core import get_db
 from app.core.table_registry import get_table
 from app.models.employees import Employees
@@ -24,7 +24,7 @@ TABLES = {
 }
 
 @router.get("/{mode}/catalog/{resource}")
-@authen.employee
+@employee_required
 def list_catalog(mode: Mode, resource: Resource,
                  employee_code: str | None = None,
                  employee_group_code: str | None = None,

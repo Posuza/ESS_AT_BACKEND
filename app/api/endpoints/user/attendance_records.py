@@ -9,10 +9,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import case, func, select, literal
 from sqlalchemy.orm import Session, aliased
 
-from app.api.dependencies import authen
+from app.api.dependencies.employee import employee_required
 from app.api.endpoints.management.management_overview import _active_context
-from app.api.dependencies.authorization.evaluator import decide
-from app.api.dependencies.authorization.runtime import _identity
+from app.services.policy_runtime.evaluator import decide
+from app.services.policy_runtime.runtime import _identity
 from app.core import get_db
 from app.models.action_registry import ActionRegistryRecord
 from app.models.employees import Employees
@@ -95,7 +95,7 @@ def _can_read_employee(db: Session, actor: Employees, employee: Employees) -> bo
 
 
 @router.get("/context")
-@authen.employee
+@employee_required
 def get_attendance_context(
     work_date: date | None = Query(default=None),
     db: Session = Depends(get_db),
@@ -246,7 +246,7 @@ def get_attendance_context(
 
 
 @router.get("/personal/records")
-@authen.employee
+@employee_required
 def list_personal_attendance_records(
     from_date: date | None = Query(default=None),
     to_date: date | None = Query(default=None),
@@ -257,7 +257,7 @@ def list_personal_attendance_records(
 
 
 @router.get("/personal/records/{time_record_id}")
-@authen.employee
+@employee_required
 def get_personal_attendance_record_detail(
     time_record_id: str,
     db: Session = Depends(get_db),
@@ -267,7 +267,7 @@ def get_personal_attendance_record_detail(
 
 
 @router.get("/records")
-@authen.employee
+@employee_required
 def list_attendance_records(
     scope: Literal["self", "authorized"] = Query(default="authorized"),
     from_date: date | None = Query(default=None),
@@ -495,7 +495,7 @@ def list_attendance_records(
 
 
 @router.get("/records/{time_record_id}")
-@authen.employee
+@employee_required
 def get_attendance_record_detail(
     time_record_id: str,
     scope: Literal["self", "authorized"] = Query(default="self"),

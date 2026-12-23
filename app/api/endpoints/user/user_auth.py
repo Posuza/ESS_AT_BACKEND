@@ -1,4 +1,4 @@
-from app.api.dependencies import authen
+from app.api.dependencies.employee import employee_required
 from app.core.at_auditlog import at_auditlog as audit
 from app.core.db.engine import get_db
 from app.core.security.security import create_access_token
@@ -134,7 +134,7 @@ async def employee_login(
 
 # Employee logout (no token revocation, just audit logging)
 @router.post("/logout", response_model=LogoutResponse)
-@authen.employee(parameter="current_employee")
+@employee_required(parameter="current_employee")
 async def employee_logout(
     current_employee: Employee = None,
     request: Request = None,

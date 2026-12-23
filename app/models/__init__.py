@@ -15,6 +15,7 @@ from .name_prefixs import NamePrefix
 from .positions import Position
 from .report_export_job import ReportExportJob
 from .roles import Role
+from .rbac import RbacCapabilityGroup, RbacPositionMapping
 from .route import Route
 
 from .site_location import SiteLocation
@@ -38,6 +39,8 @@ __all__ = [
     "Position",
     "ReportExportJob",
     "Role",
+    "RbacCapabilityGroup",
+    "RbacPositionMapping",
     "Route",
     "SiteLocation",
     "TimeRecord",

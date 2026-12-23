@@ -2,18 +2,14 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select, or_
 from sqlalchemy.orm import Session
-from app.api.dependencies import (
-    authen,
-    authorize,
-    simple_authorize,
-    ROUTE_ACCESS,
-    require_team_scope,
-)
+from app.api.dependencies.authorization.team import require_team_scope
+from app.api.dependencies.authorization.team import team_required
+from app.api.dependencies.employee import employee_required
 from app.services.hr_workspace import build_hr_workspace
 from app.core import get_db
 from app.models.employees import Employees
-from app.api.dependencies.authorization.management_scope import visible_management_employee_codes
-router=APIRouter(prefix="/team-schedules", tags=["team_schedules"], dependencies=ROUTE_ACCESS["team_manager"])
+from app.api.dependencies.authorization.team import visible_management_employee_codes
+router=APIRouter(prefix="/team-schedules", tags=["team_schedules"], dependencies=[Depends(require_team_scope)])
 
 require_team_manager = require_team_scope
 
@@ -23,9 +19,8 @@ def team_codes(db: Session, actor: Employees) -> set[str]:
 
 
 @router.get('/workspace')
-@authen.employee
-# @authorize.management_scope
-@simple_authorize.team
+@employee_required
+@team_required
 def team_workspace(db:Session=Depends(get_db),actor: Employees = None):
     data=build_hr_workspace(db=db,actor=actor,include_self=True,team_mode=True); codes=team_codes(db,actor)
     employees=[e for e in data['employees'] if e['employee_code'] in codes]

@@ -1,7 +1,7 @@
 """Authenticated employee readiness; never accepts an employee code from the UI."""
 from __future__ import annotations
 from pydantic import AliasChoices
-from app.api.dependencies import authen
+from app.api.dependencies.employee import employee_required
 from app.core.at_auditlog import audit_event
 from app.core.registries.service import at_audit_message as audit_messages
 
@@ -31,7 +31,7 @@ class ReadinessSubmission(BaseModel):
 
 
 @router.get("/readiness")
-@authen.employee
+@employee_required
 def get_my_readiness(
     work_date: date | None = None,
     schedule_session_id: str | None = None,
@@ -45,7 +45,7 @@ def get_my_readiness(
 
 
 @router.get("/readiness-list", response_model=ReadyEmployeeList)
-@authen.employee
+@employee_required
 def get_peer_readiness(
     work_date: date | None = None,
     params: ReadinessListQuery = Depends(),
@@ -56,7 +56,7 @@ def get_peer_readiness(
 
 
 @router.get("/readiness-list/{employee_code}/details", response_model=ReadyEmployeeDayDetail)
-@authen.employee
+@employee_required
 def get_peer_readiness_day_detail(
     employee_code: str,
     work_date: date,
@@ -73,7 +73,7 @@ def get_peer_readiness_day_detail(
 
 
 @router.post("/readiness")
-@authen.employee
+@employee_required
 @audit_event(audit_messages.AT_READINESS)
 def set_my_readiness(
     payload: ReadinessSubmission | None = None,

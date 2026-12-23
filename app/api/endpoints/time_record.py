@@ -1,7 +1,8 @@
 # app/api/endpoints/time_record.py
 
 from __future__ import annotations
-from app.api.dependencies import authen, simple_authorize
+from app.api.dependencies.employee import employee_required
+from app.services.attendance_access import attendance_action
 from app.core.at_auditlog import audit_event, dedicated_history
 from app.core.registries.service import at_audit_message as audit_messages
 
@@ -15,7 +16,7 @@ from sqlalchemy import select
 from app.core import get_db
 from app.core.constants import DBConstants
 from app.core.error_messages import OPEN_TIME_RECORD_NOT_FOUND_DETAIL
-from app.api.dependencies.authorization.runtime import (
+from app.services.policy_runtime.runtime import (
     ActionDecision,
     decide_attendance_action,
     record_attendance_action,
@@ -54,7 +55,7 @@ def _require_attendance_action(
 ) -> ActionDecision:
     # Legacy dynamic authorization (preserved for redesign):
     # decision = decide_attendance_action(db, employee, action_code, work_date)
-    decision = simple_authorize.attendance_action(employee, action_code)
+    decision = attendance_action(employee, action_code)
     # Legacy action-log write: record_attendance_action(db, decision, employee.employee_code, work_date, resource_id)
     if decision.result != "ALLOW":
         raise HTTPException(
@@ -95,7 +96,7 @@ def _is_open_time_record_not_found(error: HTTPException) -> bool:
 
 
 @router.get("/eligibility/{employee_code}")
-@authen.employee(parameter="current_employee")
+@employee_required(parameter="current_employee")
 def get_attendance_eligibility(
     employee_code: str,
     work_date: date = Query(...),
@@ -122,7 +123,7 @@ def get_attendance_eligibility(
     for kind in ("checkin", "checkout"):
         # Legacy dynamic authorization (preserved for redesign):
         # decision = decide_attendance_action(db, current_employee, f"attendance.{kind}", work_date)
-        decision = simple_authorize.attendance_action(current_employee, f"attendance.{kind}")
+        decision = attendance_action(current_employee, f"attendance.{kind}")
         if decision.result != "ALLOW":
             reasons[kind] = "ต้องได้รับอนุมัติก่อน" if decision.result == "REQUIRE_APPROVAL" else "ไม่ได้รับอนุญาตตามนโยบายการลงเวลา"
             continue
@@ -170,7 +171,7 @@ def get_attendance_eligibility(
     response_model=TimeRecordResponse,
     status_code=status.HTTP_201_CREATED,
 )
-@authen.employee(parameter="current_employee")
+@employee_required(parameter="current_employee")
 @audit_event(audit_messages.AT_CHECKOUT)
 def create_checkout_event(
     payload: TimeRecordCheckOut,
@@ -210,7 +211,7 @@ def create_checkout_event(
     response_model=TimeRecordResponse,
     status_code=status.HTTP_201_CREATED,
 )
-@authen.employee(parameter="current_employee")
+@employee_required(parameter="current_employee")
 @audit_event(audit_messages.AT_CHECKIN)
 @dedicated_history
 def create_time_record(
@@ -242,7 +243,7 @@ def create_time_record(
     "/latest/attendance/{employee_code}",
     response_model=TimeRecordResponse | None,
 )
-@authen.employee(parameter="current_employee")
+@employee_required(parameter="current_employee")
 def get_latest_attendance_record(
     employee_code: str,
     work_date: date = Query(...),
@@ -264,7 +265,7 @@ def get_latest_attendance_record(
     "/{time_record_id}/checkout-records",
     response_model=list[TimeCheckoutResponse],
 )
-@authen.employee(parameter="current_employee")
+@employee_required(parameter="current_employee")
 def get_checkout_history(
     time_record_id: str = Path(..., pattern=r"^tr[0-9]+$"),
     db: Session = Depends(get_db),
@@ -298,7 +299,7 @@ def get_checkout_history(
     response_model=TimeRecordResponse | None,
     status_code=status.HTTP_200_OK,
 )
-@authen.employee(parameter="current_employee")
+@employee_required(parameter="current_employee")
 def get_open_attendance_time_record_by_employee(
     employee_code: str = Path(
         ...,
@@ -343,7 +344,7 @@ def get_open_attendance_time_record_by_employee(
     response_model=TimeRecordResponse | None,
     status_code=status.HTTP_200_OK,
 )
-@authen.employee(parameter="current_employee")
+@employee_required(parameter="current_employee")
 def get_open_time_record_by_employee(
     employee_code: str = Path(
         ...,
@@ -376,7 +377,7 @@ def get_open_time_record_by_employee(
     response_model=list[TimeRecordListItemResponse],
     status_code=status.HTTP_200_OK,
 )
-@authen.employee(parameter="current_employee")
+@employee_required(parameter="current_employee")
 def get_time_record_list_items(
     skip: int = Query(DBConstants.DEFAULT_PAGE_SKIP, ge=0),
     limit: int = Query(
@@ -412,7 +413,7 @@ def get_time_record_list_items(
     response_model=TimeRecordResponse,
     status_code=status.HTTP_200_OK,
 )
-@authen.employee(parameter="current_employee")
+@employee_required(parameter="current_employee")
 def get_time_record_by_id(
     time_record_id: str = Path(..., pattern=r"^tr[0-9]+$"),
     db: Session = Depends(get_db),
@@ -433,7 +434,7 @@ def get_time_record_by_id(
     response_model=list[TimeRecordResponse],
     status_code=status.HTTP_200_OK,
 )
-@authen.employee(parameter="current_employee")
+@employee_required(parameter="current_employee")
 def get_time_records(
     skip: int = Query(DBConstants.DEFAULT_PAGE_SKIP, ge=0),
     limit: int = Query(
@@ -469,7 +470,7 @@ def get_time_records(
     response_model=TimeRecordResponse,
     status_code=status.HTTP_200_OK,
 )
-@authen.employee(parameter="current_employee")
+@employee_required(parameter="current_employee")
 @audit_event(audit_messages.AT_CHECKOUT)
 @dedicated_history
 def update_time_record(

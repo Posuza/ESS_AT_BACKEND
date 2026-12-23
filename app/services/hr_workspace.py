@@ -7,9 +7,9 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.dependencies.authorization.context import load_active_context
-from app.api.dependencies.authorization.evaluator import decide
-from app.api.dependencies.authorization.runtime import _identity
+from app.services.policy_runtime.context import load_active_context
+from app.services.policy_runtime.evaluator import decide
+from app.services.policy_runtime.runtime import _identity
 from app.models.action_registry import ActionRegistryRecord
 from app.models.departments import Department
 from app.models.divisions import Divisions
@@ -21,11 +21,12 @@ from app.models.roles import Role
 from app.core.table_registry import get_table
 from app.models.site_location import SiteLocation
 from app.services.site_location import location_owner_codes, location_assigned
-from app.api.dependencies.authorization.management_scope import visible_management_employee_codes, hr_visible_employee_codes
+from app.api.dependencies.authorization.team import visible_management_employee_codes
+from app.api.dependencies.authorization.hr import hr_visible_employee_codes
 
 
 def _full_hr_access(db: Session, actor: Employees) -> bool:
-    from app.api.dependencies.simple_authorize import can_manage_hr
+    from app.api.dependencies.authorization.hr import can_manage_hr
     return can_manage_hr(db, actor)
 
 
@@ -62,7 +63,7 @@ def build_hr_workspace(db: Session, actor: Employees, *, include_self: bool = Fa
     #                      day=date.today(), assignments=assignments, authorities=authorities, policies=policy_map,
     #                      changed_fields=sorted(editable_fields))
     #     return verdict.result == "ALLOW"
-    from app.api.dependencies.simple_authorize import can_update_hr_employee
+    from app.api.dependencies.authorization.hr import can_update_hr_employee
 
     def can_update(target: Employees) -> bool:
         return not team_mode and can_update_hr_employee(db, actor, target)

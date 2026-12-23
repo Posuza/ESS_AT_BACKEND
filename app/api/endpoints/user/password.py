@@ -1,4 +1,4 @@
-from app.api.dependencies import authen
+from app.api.dependencies.employee import employee_required
 from app.core.at_auditlog import at_auditlog as audit
 from app.core.db.engine import get_db, get_session
 from app.core.registries.response_helper import response
@@ -119,7 +119,7 @@ async def forgot_password(
 
 
 @router.post("/change-password", response_model=MessageResponse)
-@authen.employee(parameter="current_employee")
+@employee_required(parameter="current_employee")
 async def change_password(
     req: Request,
     request: ChangePasswordRequest,
