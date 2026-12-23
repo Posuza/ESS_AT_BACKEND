@@ -16,14 +16,7 @@ from app.models.positions import Position
 from app.models.roles import Role
 from app.core.table_registry import get_table
 from app.models.site_location import SiteLocation
-from app.services.site_location import location_owner_codes, location_assigned
-from app.api.dependencies.team import visible_management_employee_codes
-from app.api.dependencies.hr import hr_visible_employee_codes
-
-
-def _full_hr_access(db: Session, actor: Employees) -> bool:
-    from app.api.dependencies.hr import can_manage_hr
-    return can_manage_hr(db, actor)
+from app.services.site_location import location_assigned
 
 
 def protected_company_account(db: Session, target: Employees) -> bool:
@@ -31,21 +24,16 @@ def protected_company_account(db: Session, target: Employees) -> bool:
     return role is None or target.role_id == 90 or role.role_name.strip().lower() in {"admin", "super admin", "hr"}
 
 
-def build_hr_workspace(db: Session, actor: Employees, *, include_self: bool = False, team_mode: bool = False) -> dict:
-    full_access = not team_mode and _full_hr_access(db, actor)
-    visible_codes = (set(visible_management_employee_codes(db, actor, team_only=True)) if team_mode else None if full_access else set())
-    if visible_codes is not None and include_self:
-        visible_codes.add(actor.employee_code)
+def build_hr_workspace(db: Session, *, visible_codes: set[str] | None) -> dict:
+    full_access = visible_codes is None
     departments = list(db.scalars(select(Department).order_by(Department.department_name)))
     divisions = list(db.scalars(select(Divisions).order_by(Divisions.division_name)))
     employee_query = select(Employees).order_by(Employees.employee_code)
     if visible_codes is not None:
         employee_query = employee_query.where(Employees.employee_code.in_(visible_codes))
     employees = list(db.scalars(employee_query))
-    from app.api.dependencies.hr import can_update_hr_employee
-
     def can_update(target: Employees) -> bool:
-        return not team_mode and can_update_hr_employee(db, actor, target)
+        return full_access and not protected_company_account(db, target)
     fields = list(db.scalars(select(OrganizationField).order_by(OrganizationField.field_name)))
     positions = list(db.scalars(select(Position).order_by(Position.position_name)))
     # The team workspace is scoped to employees; canonical catalogs have their own access rules.
@@ -57,7 +45,6 @@ def build_hr_workspace(db: Session, actor: Employees, *, include_self: bool = Fa
     # policies = list(db.scalars(select(PolicyRecord).order_by(PolicyRecord.policy_code))) if full_access else []
     policies = []  # Legacy governance is isolated from the core workspace.
     locations = list(db.scalars(select(SiteLocation).order_by(SiteLocation.location_id)))
-    location_owners = None if full_access else {actor.employee_code, *visible_codes}
     if not full_access:
         field_ids = {e.field_id for e in employees}
         department_ids = {e.department_id for e in employees}
@@ -79,7 +66,7 @@ def build_hr_workspace(db: Session, actor: Employees, *, include_self: bool = Fa
         "schedules": [],
         "assignments": [],
         "overrides": [],
-        "locations": [{"can_manage": location_owners is None or l.created_by in location_owners, "is_assigned": location_assigned(db, l.location_code), "id": l.location_id, "location_code": l.location_code, "contract_code": l.contract_code, "name": l.location_name, "latitude": float(l.latitude), "longitude": float(l.longitude), "radius_meter": l.radius_meter, "grace_meter": l.grace_meter, "remark": l.remark, "location_detail": l.location_detail, "is_active": bool(l.is_active),
+        "locations": [{"can_manage": True, "is_assigned": location_assigned(db, l.location_code), "id": l.location_id, "location_code": l.location_code, "contract_code": l.contract_code, "name": l.location_name, "latitude": float(l.latitude), "longitude": float(l.longitude), "radius_meter": l.radius_meter, "grace_meter": l.grace_meter, "remark": l.remark, "location_detail": l.location_detail, "is_active": bool(l.is_active),
                          "created_by": l.created_by, "updated_by": l.updated_by,
                          "created_at": l.created_at.isoformat() if l.created_at else None,
                          "updated_at": l.updated_at.isoformat() if l.updated_at else None} for l in locations],
