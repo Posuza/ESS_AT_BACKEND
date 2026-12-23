@@ -20,7 +20,6 @@ from app.models.divisions import Divisions
 from app.models.site_location import SiteLocation
 from app.schemas.site_location import SiteLocationBase, SiteLocationCreate, SiteLocationUpdate
 from app.services.site_location import SiteLocationService
-from app.api.dependencies.team import visible_management_employee_codes
 from app.api.dependencies.hr import hr_visible_employee_codes
 from app.api.dependencies.hr import can_update_hr_employee
 from app.services.hr_workspace import _full_hr_access, build_hr_workspace, protected_company_account
@@ -98,7 +97,6 @@ def update_employee(
     employee = db.get(Employees, employee_code)
     if employee is None:
         raise HTTPException(status_code=404, detail="Employee not found")
-    # _employee_policy_permission(db, actor, employee, "update", set(payload.model_fields_set))
     if not can_update_hr_employee(db, actor, employee):
         raise HTTPException(status_code=403, detail="HR employee write access denied")
     if protected_company_account(db, employee):
@@ -155,7 +153,6 @@ def change_employee_status(
     # The evaluator denies inactive targets. Reactivation needs independent approval.
     if payload.is_active or not employee.is_active:
         raise HTTPException(status_code=409, detail="Reactivation requires a separately approved workflow")
-    # _employee_policy_permission(db, actor, employee, "update", {"is_active"})
     if not can_update_hr_employee(db, actor, employee):
         raise HTTPException(status_code=403, detail="HR employee write access denied")
     employee.is_active = False
