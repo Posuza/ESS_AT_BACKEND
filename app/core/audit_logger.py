@@ -5,7 +5,7 @@ import logging
 import re
 from threading import Lock, Thread
 from queue import Queue, Full
-from time import sleep
+from time import sleep, monotonic
 from ipaddress import ip_address as parse_ip
 from typing import Optional
 
@@ -42,6 +42,19 @@ def _audit_worker():
             sleep(1)
         finally:
             _audit_queue.task_done()
+
+
+def drain_audit_queue(timeout=10):
+    """Wait for accepted entries, without hanging application shutdown."""
+    deadline = monotonic() + timeout
+    with _audit_queue.all_tasks_done:
+        while _audit_queue.unfinished_tasks:
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                _logger.error("Attendance audit shutdown drain timed out")
+                return False
+            _audit_queue.all_tasks_done.wait(remaining)
+    return True
 
 
 def enqueue_audit(payload):
