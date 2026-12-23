@@ -33,3 +33,30 @@ def test_protected_frontend_routes_reject_anonymous():
         ):
             response = client.get(path)
             assert response.status_code in (401, 403), (path, response.status_code)
+
+
+def test_role_routes_bind_exact_guard_and_hide_actor():
+    from fastapi.routing import APIRoute
+    from app.api.dependencies.team import require_team_scope
+    from app.api.dependencies.hr import require_hr_scope
+    from app.api.dependencies.admin import require_admin
+    guards = {"team": require_team_scope, "hr": require_hr_scope, "admin": require_admin}
+    for area, guard in guards.items():
+        routes = [route for route in app.routes if isinstance(route, APIRoute)
+                  and route.path.startswith((f"/api/attendance/{area}/", f"/api/management/{area}/"))]
+        assert len(routes) == 7, (area, [route.path for route in routes])
+        for route in routes:
+            assert any(dep.call is guard and dep.name == "actor" for dep in route.dependant.dependencies), route.path
+            assert not any(param.name in ("actor", "team_only", "management_mode") for param in route.dependant.query_params), route.path
+
+
+def test_no_duplicate_attendance_role_routes():
+    from fastapi.routing import APIRoute
+    seen = set()
+    for route in app.routes:
+        if not isinstance(route, APIRoute) or not route.path.startswith(("/api/attendance/", "/api/management/")):
+            continue
+        for method in route.methods:
+            key = (route.path, method)
+            assert key not in seen, key
+            seen.add(key)
