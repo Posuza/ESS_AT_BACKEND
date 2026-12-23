@@ -8,6 +8,9 @@ from zoneinfo import ZoneInfo
 from app.core.table_registry import get_table
 
 from app.api.dependencies.employee import employee_required
+from app.api.dependencies.hr import hr_required
+from app.api.dependencies.team import team_required
+from app.api.dependencies.admin import admin_required
 from app.core import get_db
 from app.core.constants import DBConstants
 from app.models.employees import Employees
@@ -25,12 +28,6 @@ from app.services.site_location import SiteLocationService, location_access, loc
 router = APIRouter()
 
 
-@router.post(
-    "/",
-    response_model=SiteLocationResponse,
-    status_code=status.HTTP_201_CREATED,
-)
-@employee_required
 def create_site_location(
     payload: SiteLocationCreate,
     db: Session = Depends(get_db),
@@ -43,12 +40,6 @@ def create_site_location(
     )
 
 
-@router.get(
-    "/",
-    response_model=list[SiteLocationResponse],
-    status_code=status.HTTP_200_OK,
-)
-@employee_required(parameter="_actor")
 def get_site_locations(
     skip: int = Query(DBConstants.DEFAULT_PAGE_SKIP, ge=0),
     limit: int = Query(
@@ -89,20 +80,12 @@ def get_site_locations(
     }) for row in locations]
 
 
-@router.get("/{location_id}/management-permissions")
-@employee_required
 def location_permissions(location_id: int, db: Session = Depends(get_db), actor: Employees = None, mode: str | None = None):
     row = SiteLocationService.get_site_location_by_id(db, location_id)
     return {"can_manage": bool(actor.is_active and location_access(db, actor, row, mode=mode)),
             "is_assigned": location_assigned(db, row.location_code)}
 
 
-@router.get(
-    "/{location_id}",
-    response_model=SiteLocationResponse,
-    status_code=status.HTTP_200_OK,
-)
-@employee_required(parameter="_actor")
 def get_site_location_by_id(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
@@ -115,12 +98,6 @@ def get_site_location_by_id(
     )
 
 
-@router.patch(
-    "/{location_id}",
-    response_model=SiteLocationResponse,
-    status_code=status.HTTP_200_OK,
-)
-@employee_required
 def update_site_location(
     payload: SiteLocationUpdate,
     location_id: int = Path(..., gt=0),
@@ -140,12 +117,6 @@ def update_site_location(
     )
 
 
-@router.patch(
-    "/{location_id}/deactivate",
-    response_model=SiteLocationResponse,
-    status_code=status.HTTP_200_OK,
-)
-@employee_required
 def deactivate_site_location(
     _payload: SiteLocationAction,
     location_id: int = Path(..., gt=0),
@@ -162,12 +133,6 @@ def deactivate_site_location(
     )
 
 
-@router.patch(
-    "/{location_id}/activate",
-    response_model=SiteLocationResponse,
-    status_code=status.HTTP_200_OK,
-)
-@employee_required
 def activate_site_location(
     _payload: SiteLocationAction,
     location_id: int = Path(..., gt=0),
@@ -184,11 +149,6 @@ def activate_site_location(
     )
 
 
-@router.delete(
-    "/{location_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-)
-@employee_required
 def delete_site_location(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
@@ -204,3 +164,342 @@ def delete_site_location(
     )
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# Explicit guarded routes; shared handlers are not exposed directly.
+@router.post(
+    "/hr/locations/site-locations/",
+    response_model=SiteLocationResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+@hr_required(parameter="actor")
+def hr_create_site_location(
+    payload: SiteLocationCreate,
+    db: Session = Depends(get_db),
+    actor: Employees = None) -> SiteLocationResponse:
+    return create_site_location(payload=payload, db=db, actor=actor, mode="hr")
+
+@router.post(
+    "/team/locations/site-locations/",
+    response_model=SiteLocationResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+@team_required(parameter="actor")
+def team_create_site_location(
+    payload: SiteLocationCreate,
+    db: Session = Depends(get_db),
+    actor: Employees = None) -> SiteLocationResponse:
+    return create_site_location(payload=payload, db=db, actor=actor, mode="team")
+
+@router.post(
+    "/admin/locations/site-locations/",
+    response_model=SiteLocationResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+@admin_required(parameter="actor")
+def admin_create_site_location(
+    payload: SiteLocationCreate,
+    db: Session = Depends(get_db),
+    actor: Employees = None) -> SiteLocationResponse:
+    return create_site_location(payload=payload, db=db, actor=actor, mode="admin")
+
+@router.get(
+    "/hr/locations/site-locations/",
+    response_model=list[SiteLocationResponse],
+    status_code=status.HTTP_200_OK,
+)
+@hr_required(parameter="_actor")
+def hr_get_site_locations(
+    skip: int = Query(DBConstants.DEFAULT_PAGE_SKIP, ge=0),
+    limit: int = Query(
+        DBConstants.DEFAULT_PAGE_LIMIT,
+        ge=1,
+        le=DBConstants.MAX_PAGE_LIMIT),
+    is_active: bool | None = Query(default=None),
+    location_name: str | None = Query(
+        default=None,
+        min_length=1,
+        max_length=DBConstants.LOCATION_NAME_LENGTH),
+    include_permissions: bool = Query(False),
+    db: Session = Depends(get_db),
+    _actor: Employees = None) -> list[SiteLocationResponse]:
+    return get_site_locations(skip=skip, limit=limit, is_active=is_active, location_name=location_name, include_permissions=include_permissions, db=db, _actor=_actor, mode="hr")
+
+@router.get(
+    "/team/locations/site-locations/",
+    response_model=list[SiteLocationResponse],
+    status_code=status.HTTP_200_OK,
+)
+@team_required(parameter="_actor")
+def team_get_site_locations(
+    skip: int = Query(DBConstants.DEFAULT_PAGE_SKIP, ge=0),
+    limit: int = Query(
+        DBConstants.DEFAULT_PAGE_LIMIT,
+        ge=1,
+        le=DBConstants.MAX_PAGE_LIMIT),
+    is_active: bool | None = Query(default=None),
+    location_name: str | None = Query(
+        default=None,
+        min_length=1,
+        max_length=DBConstants.LOCATION_NAME_LENGTH),
+    include_permissions: bool = Query(False),
+    db: Session = Depends(get_db),
+    _actor: Employees = None) -> list[SiteLocationResponse]:
+    return get_site_locations(skip=skip, limit=limit, is_active=is_active, location_name=location_name, include_permissions=include_permissions, db=db, _actor=_actor, mode="team")
+
+@router.get(
+    "/admin/locations/site-locations/",
+    response_model=list[SiteLocationResponse],
+    status_code=status.HTTP_200_OK,
+)
+@admin_required(parameter="_actor")
+def admin_get_site_locations(
+    skip: int = Query(DBConstants.DEFAULT_PAGE_SKIP, ge=0),
+    limit: int = Query(
+        DBConstants.DEFAULT_PAGE_LIMIT,
+        ge=1,
+        le=DBConstants.MAX_PAGE_LIMIT),
+    is_active: bool | None = Query(default=None),
+    location_name: str | None = Query(
+        default=None,
+        min_length=1,
+        max_length=DBConstants.LOCATION_NAME_LENGTH),
+    include_permissions: bool = Query(False),
+    db: Session = Depends(get_db),
+    _actor: Employees = None) -> list[SiteLocationResponse]:
+    return get_site_locations(skip=skip, limit=limit, is_active=is_active, location_name=location_name, include_permissions=include_permissions, db=db, _actor=_actor, mode="admin")
+
+@router.get(
+    "/site-locations/",
+    response_model=list[SiteLocationResponse],
+    status_code=status.HTTP_200_OK,
+)
+@employee_required(parameter="_actor")
+def employee_get_site_locations(
+    skip: int = Query(DBConstants.DEFAULT_PAGE_SKIP, ge=0),
+    limit: int = Query(
+        DBConstants.DEFAULT_PAGE_LIMIT,
+        ge=1,
+        le=DBConstants.MAX_PAGE_LIMIT),
+    is_active: bool | None = Query(default=None),
+    location_name: str | None = Query(
+        default=None,
+        min_length=1,
+        max_length=DBConstants.LOCATION_NAME_LENGTH),
+    include_permissions: bool = Query(False),
+    db: Session = Depends(get_db),
+    _actor: Employees = None) -> list[SiteLocationResponse]:
+    return get_site_locations(skip=skip, limit=limit, is_active=is_active, location_name=location_name, include_permissions=include_permissions, db=db, _actor=_actor, mode=None)
+
+@router.get("/hr/locations/site-locations/{location_id}/management-permissions")
+@hr_required(parameter="actor")
+def hr_location_permissions(location_id: int, db: Session = Depends(get_db), actor: Employees = None):
+    return location_permissions(location_id=location_id, db=db, actor=actor, mode="hr")
+
+@router.get("/team/locations/site-locations/{location_id}/management-permissions")
+@team_required(parameter="actor")
+def team_location_permissions(location_id: int, db: Session = Depends(get_db), actor: Employees = None):
+    return location_permissions(location_id=location_id, db=db, actor=actor, mode="team")
+
+@router.get("/admin/locations/site-locations/{location_id}/management-permissions")
+@admin_required(parameter="actor")
+def admin_location_permissions(location_id: int, db: Session = Depends(get_db), actor: Employees = None):
+    return location_permissions(location_id=location_id, db=db, actor=actor, mode="admin")
+
+@router.get(
+    "/hr/locations/site-locations/{location_id}",
+    response_model=SiteLocationResponse,
+    status_code=status.HTTP_200_OK,
+)
+@hr_required(parameter="_actor")
+def hr_get_site_location_by_id(
+    location_id: int = Path(..., gt=0),
+    db: Session = Depends(get_db),
+    _actor: Employees = None) -> SiteLocationResponse:
+    return get_site_location_by_id(location_id=location_id, db=db, _actor=_actor, mode="hr")
+
+@router.get(
+    "/team/locations/site-locations/{location_id}",
+    response_model=SiteLocationResponse,
+    status_code=status.HTTP_200_OK,
+)
+@team_required(parameter="_actor")
+def team_get_site_location_by_id(
+    location_id: int = Path(..., gt=0),
+    db: Session = Depends(get_db),
+    _actor: Employees = None) -> SiteLocationResponse:
+    return get_site_location_by_id(location_id=location_id, db=db, _actor=_actor, mode="team")
+
+@router.get(
+    "/admin/locations/site-locations/{location_id}",
+    response_model=SiteLocationResponse,
+    status_code=status.HTTP_200_OK,
+)
+@admin_required(parameter="_actor")
+def admin_get_site_location_by_id(
+    location_id: int = Path(..., gt=0),
+    db: Session = Depends(get_db),
+    _actor: Employees = None) -> SiteLocationResponse:
+    return get_site_location_by_id(location_id=location_id, db=db, _actor=_actor, mode="admin")
+
+@router.get(
+    "/site-locations/{location_id}",
+    response_model=SiteLocationResponse,
+    status_code=status.HTTP_200_OK,
+)
+@employee_required(parameter="_actor")
+def employee_get_site_location_by_id(
+    location_id: int = Path(..., gt=0),
+    db: Session = Depends(get_db),
+    _actor: Employees = None) -> SiteLocationResponse:
+    return get_site_location_by_id(location_id=location_id, db=db, _actor=_actor, mode=None)
+
+@router.patch(
+    "/hr/locations/site-locations/{location_id}",
+    response_model=SiteLocationResponse,
+    status_code=status.HTTP_200_OK,
+)
+@hr_required(parameter="actor")
+def hr_update_site_location(
+    payload: SiteLocationUpdate,
+    location_id: int = Path(..., gt=0),
+    db: Session = Depends(get_db),
+    actor: Employees = None) -> SiteLocationResponse:
+    return update_site_location(payload=payload, location_id=location_id, db=db, actor=actor, mode="hr")
+
+@router.patch(
+    "/team/locations/site-locations/{location_id}",
+    response_model=SiteLocationResponse,
+    status_code=status.HTTP_200_OK,
+)
+@team_required(parameter="actor")
+def team_update_site_location(
+    payload: SiteLocationUpdate,
+    location_id: int = Path(..., gt=0),
+    db: Session = Depends(get_db),
+    actor: Employees = None) -> SiteLocationResponse:
+    return update_site_location(payload=payload, location_id=location_id, db=db, actor=actor, mode="team")
+
+@router.patch(
+    "/admin/locations/site-locations/{location_id}",
+    response_model=SiteLocationResponse,
+    status_code=status.HTTP_200_OK,
+)
+@admin_required(parameter="actor")
+def admin_update_site_location(
+    payload: SiteLocationUpdate,
+    location_id: int = Path(..., gt=0),
+    db: Session = Depends(get_db),
+    actor: Employees = None) -> SiteLocationResponse:
+    return update_site_location(payload=payload, location_id=location_id, db=db, actor=actor, mode="admin")
+
+@router.patch(
+    "/hr/locations/site-locations/{location_id}/deactivate",
+    response_model=SiteLocationResponse,
+    status_code=status.HTTP_200_OK,
+)
+@hr_required(parameter="actor")
+def hr_deactivate_site_location(
+    _payload: SiteLocationAction,
+    location_id: int = Path(..., gt=0),
+    db: Session = Depends(get_db),
+    actor: Employees = None) -> SiteLocationResponse:
+    return deactivate_site_location(_payload=_payload, location_id=location_id, db=db, actor=actor, mode="hr")
+
+@router.patch(
+    "/team/locations/site-locations/{location_id}/deactivate",
+    response_model=SiteLocationResponse,
+    status_code=status.HTTP_200_OK,
+)
+@team_required(parameter="actor")
+def team_deactivate_site_location(
+    _payload: SiteLocationAction,
+    location_id: int = Path(..., gt=0),
+    db: Session = Depends(get_db),
+    actor: Employees = None) -> SiteLocationResponse:
+    return deactivate_site_location(_payload=_payload, location_id=location_id, db=db, actor=actor, mode="team")
+
+@router.patch(
+    "/admin/locations/site-locations/{location_id}/deactivate",
+    response_model=SiteLocationResponse,
+    status_code=status.HTTP_200_OK,
+)
+@admin_required(parameter="actor")
+def admin_deactivate_site_location(
+    _payload: SiteLocationAction,
+    location_id: int = Path(..., gt=0),
+    db: Session = Depends(get_db),
+    actor: Employees = None) -> SiteLocationResponse:
+    return deactivate_site_location(_payload=_payload, location_id=location_id, db=db, actor=actor, mode="admin")
+
+@router.patch(
+    "/hr/locations/site-locations/{location_id}/activate",
+    response_model=SiteLocationResponse,
+    status_code=status.HTTP_200_OK,
+)
+@hr_required(parameter="actor")
+def hr_activate_site_location(
+    _payload: SiteLocationAction,
+    location_id: int = Path(..., gt=0),
+    db: Session = Depends(get_db),
+    actor: Employees = None) -> SiteLocationResponse:
+    return activate_site_location(_payload=_payload, location_id=location_id, db=db, actor=actor, mode="hr")
+
+@router.patch(
+    "/team/locations/site-locations/{location_id}/activate",
+    response_model=SiteLocationResponse,
+    status_code=status.HTTP_200_OK,
+)
+@team_required(parameter="actor")
+def team_activate_site_location(
+    _payload: SiteLocationAction,
+    location_id: int = Path(..., gt=0),
+    db: Session = Depends(get_db),
+    actor: Employees = None) -> SiteLocationResponse:
+    return activate_site_location(_payload=_payload, location_id=location_id, db=db, actor=actor, mode="team")
+
+@router.patch(
+    "/admin/locations/site-locations/{location_id}/activate",
+    response_model=SiteLocationResponse,
+    status_code=status.HTTP_200_OK,
+)
+@admin_required(parameter="actor")
+def admin_activate_site_location(
+    _payload: SiteLocationAction,
+    location_id: int = Path(..., gt=0),
+    db: Session = Depends(get_db),
+    actor: Employees = None) -> SiteLocationResponse:
+    return activate_site_location(_payload=_payload, location_id=location_id, db=db, actor=actor, mode="admin")
+
+@router.delete(
+    "/hr/locations/site-locations/{location_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+@hr_required(parameter="actor")
+def hr_delete_site_location(
+    location_id: int = Path(..., gt=0),
+    db: Session = Depends(get_db),
+    actor: Employees = None) -> Response:
+    return delete_site_location(location_id=location_id, db=db, actor=actor, mode="hr")
+
+@router.delete(
+    "/team/locations/site-locations/{location_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+@team_required(parameter="actor")
+def team_delete_site_location(
+    location_id: int = Path(..., gt=0),
+    db: Session = Depends(get_db),
+    actor: Employees = None) -> Response:
+    return delete_site_location(location_id=location_id, db=db, actor=actor, mode="team")
+
+@router.delete(
+    "/admin/locations/site-locations/{location_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+@admin_required(parameter="actor")
+def admin_delete_site_location(
+    location_id: int = Path(..., gt=0),
+    db: Session = Depends(get_db),
+    actor: Employees = None) -> Response:
+    return delete_site_location(location_id=location_id, db=db, actor=actor, mode="admin")
