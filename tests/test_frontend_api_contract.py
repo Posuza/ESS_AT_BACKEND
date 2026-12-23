@@ -8,12 +8,15 @@ def test_frontend_attendance_contract():
         "/api/attendance/sessions": ["get"],
         "/api/attendance/context": ["get"],
         "/api/attendance/readiness": ["get", "post"],
-        "/api/attendance/management/summary": ["get"],
         "/api/attendance/personal/records": ["get"],
-        "/api/attendance/management/records": ["get"],
         "/api/time-records/": ["get", "post"],
         "/api/site-locations/": ["get", "post"],
     }
+    for area in ("team", "hr", "admin"):
+        for suffix in ("summary", "records", "records/{time_record_id}", "employees/{employee_code}/records"):
+            expected[f"/api/attendance/{area}/{suffix}"] = ["get"]
+        for suffix in ("overview", "readiness", "readiness/{employee_code}/details"):
+            expected[f"/api/management/{area}/{suffix}"] = ["get"]
     for path, methods in expected.items():
         assert path in paths, path
         for method in methods:
@@ -25,8 +28,8 @@ def test_protected_frontend_routes_reject_anonymous():
         for path in (
             "/api/attendance/sessions",
             "/api/attendance/context",
-            "/api/attendance/management/summary",
-            "/api/attendance/management/records",
+            *(f"/api/attendance/{area}/{suffix}" for area in ("team", "hr", "admin") for suffix in ("summary", "records")),
+            *(f"/api/management/{area}/{suffix}" for area in ("team", "hr", "admin") for suffix in ("overview", "readiness")),
         ):
             response = client.get(path)
             assert response.status_code in (401, 403), (path, response.status_code)
