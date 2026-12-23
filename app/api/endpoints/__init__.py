@@ -1,4 +1,6 @@
 from fastapi import APIRouter, Depends
+from functools import wraps
+import inspect
 from app.api.dependencies.admin import require_admin
 from app.api.dependencies.hr import require_hr_scope
 from app.api.dependencies.team import require_team_scope
@@ -82,7 +84,30 @@ api_router.include_router(
     tags=["time_records"],
 )
 
-# Explicit scoped location routes; each request validates the selected scope.
+# Bind each management endpoint to its own actor dependency and fixed scope.
+def scoped_location_router(source, area, guard):
+    scoped = APIRouter(prefix=source.prefix)
+    for route in source.routes:
+        if not isinstance(route, APIRoute):
+            continue
+        def bind(handler):
+            signature = inspect.signature(handler)
+            actor_name = "actor" if "actor" in signature.parameters else "_actor"
+            @wraps(handler)
+            def endpoint(**kwargs):
+                return handler(mode=area, **kwargs)
+            endpoint.__signature__ = signature.replace(parameters=[
+                param.replace(default=Depends(guard)) if param.name == actor_name else param
+                for param in signature.parameters.values() if param.name != "mode"
+            ])
+            endpoint.__name__ = f"{area}_{handler.__name__}"
+            return endpoint
+        path = route.path.removeprefix(source.prefix)
+        scoped.add_api_route(path, bind(route.endpoint), methods=list(route.methods),
+                             response_model=route.response_model, status_code=route.status_code,
+                             name=f"{area}_{route.name}", tags=route.tags)
+    return scoped
+
 for area, guard in (("admin", require_admin), ("hr", require_hr_scope), ("team", require_team_scope)):
-    api_router.include_router(site_location_router, prefix=f"/{area}/locations/site-locations", dependencies=[Depends(guard)], tags=["site_locations"])
-    api_router.include_router(user_location_assignments_router, prefix=f"/{area}/locations", dependencies=[Depends(guard)])
+    api_router.include_router(scoped_location_router(site_location_router, area, guard), prefix=f"/{area}/locations/site-locations", tags=["site_locations"])
+    api_router.include_router(scoped_location_router(user_location_assignments_router, area, guard), prefix=f"/{area}/locations")
