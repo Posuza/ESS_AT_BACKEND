@@ -77,3 +77,8 @@ api_router.include_router(
     prefix="/time-records",
     tags=["time_records"],
 )
+
+# Explicit scoped location routes; each request validates the selected scope.
+for area in ("admin", "hr", "team"):
+    api_router.include_router(site_location_router, prefix=f"/{area}/locations/site-locations", tags=["site_locations"])
+    api_router.include_router(user_location_assignments_router, prefix=f"/{area}/locations")
