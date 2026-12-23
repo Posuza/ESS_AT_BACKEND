@@ -16,7 +16,7 @@ from .common.decorator_support import optional_decorator
 
 
 
-def get_current_employee(request: Request, db: Session = Depends(get_db)) -> Employees:
+def _get_current_employee(request: Request, db: Session = Depends(get_db)) -> Employees:
     """Validate the signed Bearer token before trusting employee identity."""
     employee_code = extract_actor_employee_code(request)
     employee = db.query(Employees).filter(Employees.employee_code == employee_code).first()
@@ -38,9 +38,9 @@ def employee_required(func=None, *, parameter=None):
     def decorate(handler):
         params = signature(handler).parameters
         selected = parameter or next((name for name in ("current_employee", "actor") if name in params), None)
-        return optional_decorator(get_current_employee, handler, parameter=selected)
+        return optional_decorator(_get_current_employee, handler, parameter=selected)
 
     return decorate if func is None else decorate(func)
 
 
-__all__ = ["get_current_employee", "employee_required"]
+__all__ = ["employee_required"]
