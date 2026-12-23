@@ -495,35 +495,35 @@ from app.api.dependencies.hr import hr_required
 from app.api.dependencies.admin import admin_required
 
 @router.get("/team/summary")
-@team_required
+@team_required(parameter="actor")
 def team_attendance_summary(from_date: date, to_date: date, params: AttendanceSummaryQuery = Depends(), db: Session = Depends(get_db), actor: Employees = None):
     codes = visible_management_employee_codes(db, actor, team_only=True)
     return attendance_summary(db, actor, params, from_date, to_date, authorized_employee_codes=codes)
 
 @router.get("/hr/summary")
-@hr_required
+@hr_required(parameter="actor")
 def hr_attendance_summary(from_date: date, to_date: date, params: AttendanceSummaryQuery = Depends(), db: Session = Depends(get_db), actor: Employees = None):
     codes = list(db.scalars(select(Employees.employee_code).where(Employees.is_active.is_(True))))
     return attendance_summary(db, actor, params, from_date, to_date, authorized_employee_codes=codes)
 
 @router.get("/admin/summary")
-@admin_required
+@admin_required(parameter="actor")
 def admin_attendance_summary(from_date: date, to_date: date, params: AttendanceSummaryQuery = Depends(), db: Session = Depends(get_db), actor: Employees = None):
     codes = list(db.scalars(select(Employees.employee_code).where(Employees.is_active.is_(True))))
     return attendance_summary(db, actor, params, from_date, to_date, authorized_employee_codes=codes)
 
 @router.get("/team/records")
-@team_required
+@team_required(parameter="actor")
 def team_records(from_date: date | None = Query(default=None), to_date: date | None = Query(default=None), db: Session = Depends(get_db), actor: Employees = None):
     return _list_attendance_records(visible_management_employee_codes(db, actor, team_only=True), from_date, to_date, db, actor)
 
 @router.get("/team/records/{time_record_id}")
-@team_required
+@team_required(parameter="actor")
 def team_record_detail(time_record_id: str, db: Session = Depends(get_db), actor: Employees = None):
     return _get_attendance_record_detail(time_record_id, visible_management_employee_codes(db, actor, team_only=True), db, actor)
 
 @router.get("/team/employees/{employee_code}/records")
-@team_required
+@team_required(parameter="actor")
 def team_employee_records(employee_code: str, from_date: date, to_date: date, db: Session = Depends(get_db), actor: Employees = None):
     if employee_code not in visible_management_employee_codes(db, actor, team_only=True):
         raise HTTPException(403, "Employee is outside authorized scope")
@@ -534,17 +534,17 @@ def team_employee_records(employee_code: str, from_date: date, to_date: date, db
     return {**report, "actor": actor.employee_code}
 
 @router.get("/hr/records")
-@hr_required
+@hr_required(parameter="actor")
 def hr_records(from_date: date | None = Query(default=None), to_date: date | None = Query(default=None), db: Session = Depends(get_db), actor: Employees = None):
     return _list_attendance_records(list(db.scalars(select(Employees.employee_code).where(Employees.is_active.is_(True)))), from_date, to_date, db, actor)
 
 @router.get("/hr/records/{time_record_id}")
-@hr_required
+@hr_required(parameter="actor")
 def hr_record_detail(time_record_id: str, db: Session = Depends(get_db), actor: Employees = None):
     return _get_attendance_record_detail(time_record_id, list(db.scalars(select(Employees.employee_code).where(Employees.is_active.is_(True)))), db, actor)
 
 @router.get("/hr/employees/{employee_code}/records")
-@hr_required
+@hr_required(parameter="actor")
 def hr_employee_records(employee_code: str, from_date: date, to_date: date, db: Session = Depends(get_db), actor: Employees = None):
     if employee_code not in list(db.scalars(select(Employees.employee_code).where(Employees.is_active.is_(True)))):
         raise HTTPException(403, "Employee is outside authorized scope")
@@ -555,17 +555,17 @@ def hr_employee_records(employee_code: str, from_date: date, to_date: date, db: 
     return {**report, "actor": actor.employee_code}
 
 @router.get("/admin/records")
-@admin_required
+@admin_required(parameter="actor")
 def admin_records(from_date: date | None = Query(default=None), to_date: date | None = Query(default=None), db: Session = Depends(get_db), actor: Employees = None):
     return _list_attendance_records(list(db.scalars(select(Employees.employee_code).where(Employees.is_active.is_(True)))), from_date, to_date, db, actor)
 
 @router.get("/admin/records/{time_record_id}")
-@admin_required
+@admin_required(parameter="actor")
 def admin_record_detail(time_record_id: str, db: Session = Depends(get_db), actor: Employees = None):
     return _get_attendance_record_detail(time_record_id, list(db.scalars(select(Employees.employee_code).where(Employees.is_active.is_(True)))), db, actor)
 
 @router.get("/admin/employees/{employee_code}/records")
-@admin_required
+@admin_required(parameter="actor")
 def admin_employee_records(employee_code: str, from_date: date, to_date: date, db: Session = Depends(get_db), actor: Employees = None):
     if employee_code not in list(db.scalars(select(Employees.employee_code).where(Employees.is_active.is_(True)))):
         raise HTTPException(403, "Employee is outside authorized scope")
