@@ -51,7 +51,7 @@ def workspace(
     db: Session = Depends(get_db),
     actor: Employees = None,
 ) -> dict:
-    return build_hr_workspace(db, actor)
+    return build_hr_workspace(db, visible_codes=None)
 
 
 @router.get("/employees/{employee_code}")
