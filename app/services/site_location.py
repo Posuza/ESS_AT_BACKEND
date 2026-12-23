@@ -30,7 +30,7 @@ LOCATION_ASSIGNED_MESSAGE = "สถานที่นี้ถูกกำหน
 
 def location_owner_codes(db, actor, *, mode=None):
     if mode is not None:
-        from app.api.dependencies.common.workspace_access import resolve_selected_scope
+        from app.api.dependencies.location import resolve_selected_scope
         selected = resolve_selected_scope(db, actor, mode)
         if selected is None:
             raise HTTPException(403, "Management permission required")
