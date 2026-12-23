@@ -3,7 +3,9 @@ from __future__ import annotations
 import contextvars
 import logging
 import re
-from threading import Lock
+from threading import Lock, Thread
+from queue import Queue, Full
+from time import sleep
 from ipaddress import ip_address as parse_ip
 from typing import Optional
 
@@ -23,6 +25,35 @@ _audit_write_lock = Lock()
 def _persist_audit(payload):
     with _audit_write_lock:
         return _service.create(payload)
+
+
+_audit_queue = Queue(maxsize=5000)
+_worker_lock = Lock()
+_worker = None
+
+
+def _audit_worker():
+    while True:
+        payload = _audit_queue.get()
+        try:
+            _persist_audit(payload)
+        except Exception:
+            _logger.exception("Attendance audit persistence failed")
+            sleep(1)
+        finally:
+            _audit_queue.task_done()
+
+
+def enqueue_audit(payload):
+    global _worker
+    with _worker_lock:
+        if _worker is None or not _worker.is_alive():
+            _worker = Thread(target=_audit_worker, name="attendance-audit-writer", daemon=True)
+            _worker.start()
+    try:
+        _audit_queue.put_nowait(payload)
+    except Full:
+        _logger.error("Attendance audit queue full; event not persisted")
 
 
 # ─── Request context (auto-injected from middleware) ────────────────────────
@@ -165,7 +196,7 @@ class _AuditWrapper:
             )
             queue = getattr(req.state, "at_audit_pending", None) if req is not None else None
             if queue is None:
-                _persist_audit(payload)
+                enqueue_audit(payload)
             elif len(queue) < 100:
                 queue.append(payload)
             else:
