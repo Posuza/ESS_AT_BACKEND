@@ -87,27 +87,27 @@ def _overview(db, actor, work_date, visible_codes):
 
 
 @router.get("/team/overview")
-@team_required
+@team_required(parameter="actor")
 def team_overview(work_date: date | None = Query(default=None), db: Session = Depends(get_db), actor: Employees = None):
     codes = visible_management_employee_codes(db, actor, team_only=True, include_peers=True)
     return _overview(db, actor, work_date, codes)
 
 
 @router.get("/hr/overview")
-@hr_required
+@hr_required(parameter="actor")
 def hr_overview(work_date: date | None = Query(default=None), db: Session = Depends(get_db), actor: Employees = None):
     codes = list(db.scalars(select(Employees.employee_code).where(Employees.is_active.is_(True))))
     return _overview(db, actor, work_date, codes)
 
 
 @router.get("/admin/overview")
-@admin_required
+@admin_required(parameter="actor")
 def admin_overview(work_date: date | None = Query(default=None), db: Session = Depends(get_db), actor: Employees = None):
     codes = list(db.scalars(select(Employees.employee_code).where(Employees.is_active.is_(True))))
     return _overview(db, actor, work_date, codes)
 
 
 @router.get("/overview")
-@team_required
+@team_required(parameter="actor")
 def get_management_overview(work_date: date | None = Query(default=None), db: Session = Depends(get_db), actor: Employees = None):
     return _overview(db, actor, work_date, visible_management_employee_codes(db, actor, team_only=True, include_peers=True))
