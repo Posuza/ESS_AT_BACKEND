@@ -11,7 +11,6 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies.hr import hr_required
 from app.api.dependencies.hr import require_hr_scope
-from app.api.dependencies.employee import employee_required
 from app.core import get_db
 from app.models.employees import Employees
 from app.models.audit_logs import AuditLog
@@ -52,8 +51,7 @@ class EmployeeHRUpdate(BaseModel):
 
 
 @router.get("/workspace")
-@employee_required
-@hr_required
+@hr_required(parameter="actor")
 def workspace(
     db: Session = Depends(get_db),
     actor: Employees = None,
@@ -62,8 +60,7 @@ def workspace(
 
 
 @router.get("/employees/{employee_code}")
-@employee_required
-@hr_required
+@hr_required(parameter="actor")
 def hr_employee_detail(
     employee_code: str,
     db: Session = Depends(get_db),
@@ -90,8 +87,7 @@ def hr_employee_detail(
 
 
 @router.patch("/employees/{employee_code}")
-@employee_required
-@hr_required
+@hr_required(parameter="actor")
 def update_employee(
     employee_code: str,
     payload: EmployeeHRUpdate,
@@ -143,8 +139,7 @@ class EmployeeStatusUpdate(BaseModel):
 
 
 @router.patch("/employees/{employee_code}/status")
-@employee_required
-@hr_required
+@hr_required(parameter="actor")
 def change_employee_status(
     employee_code: str,
     payload: EmployeeStatusUpdate,
@@ -174,8 +169,7 @@ def change_employee_status(
 
 
 @router.post("/locations", status_code=201)
-@employee_required
-@hr_required
+@hr_required(parameter="actor")
 def create_hr_location(
     payload: SiteLocationBase,
     db: Session = Depends(get_db),
@@ -189,8 +183,7 @@ def create_hr_location(
 
 
 @router.patch("/locations/{location_id}")
-@employee_required
-@hr_required
+@hr_required(parameter="actor")
 def update_hr_location(
     location_id: int,
     payload: SiteLocationUpdate,
