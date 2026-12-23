@@ -20,7 +20,7 @@ from app.schemas.site_location import (
 )
 from app.services.site_location import SiteLocationService, location_access, location_assigned, location_owner_codes
 
-from app.api.dependencies.location import validated_location_mode, ManagementMode
+
 
 router = APIRouter()
 
@@ -34,7 +34,7 @@ router = APIRouter()
 def create_site_location(
     payload: SiteLocationCreate,
     db: Session = Depends(get_db),
-    mode: ManagementMode | None = Depends(validated_location_mode),
+    mode: str | None = None,
     actor: Employees = None,
 ) -> SiteLocationResponse:
     return SiteLocationService.create_site_location(
@@ -64,7 +64,7 @@ def get_site_locations(
     ),
     include_permissions: bool = Query(False),
     db: Session = Depends(get_db),
-    mode: ManagementMode | None = Depends(validated_location_mode),
+    mode: str | None = None,
     _actor: Employees = None,
 ) -> list[SiteLocationResponse]:
     locations = SiteLocationService.get_site_locations(
@@ -91,7 +91,7 @@ def get_site_locations(
 
 @router.get("/{location_id}/management-permissions")
 @employee_required
-def location_permissions(location_id: int, db: Session = Depends(get_db), actor: Employees = None, mode: ManagementMode | None = Depends(validated_location_mode)):
+def location_permissions(location_id: int, db: Session = Depends(get_db), actor: Employees = None, mode: str | None = None):
     row = SiteLocationService.get_site_location_by_id(db, location_id)
     return {"can_manage": bool(actor.is_active and location_access(db, actor, row, mode=mode)),
             "is_assigned": location_assigned(db, row.location_code)}
@@ -106,7 +106,7 @@ def location_permissions(location_id: int, db: Session = Depends(get_db), actor:
 def get_site_location_by_id(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
-    mode: ManagementMode | None = Depends(validated_location_mode),
+    mode: str | None = None,
     _actor: Employees = None,
 ) -> SiteLocationResponse:
     return SiteLocationService.get_site_location_by_id(
@@ -125,11 +125,10 @@ def update_site_location(
     payload: SiteLocationUpdate,
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
-    mode: ManagementMode | None = Depends(validated_location_mode),
+    mode: str | None = None,
     actor: Employees = None,
 ) -> SiteLocationResponse:
-    role = db.get(Role, actor.role_id)
-    can_edit_all = role is not None and role.role_name.strip().lower() in {"hr", "admin", "super admin"}
+    can_edit_all = mode in {'hr', 'admin'}
     return SiteLocationService.update_site_location(
         db=db,
         location_id=location_id,
@@ -151,7 +150,7 @@ def deactivate_site_location(
     _payload: SiteLocationAction,
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
-    mode: ManagementMode | None = Depends(validated_location_mode),
+    mode: str | None = None,
     actor: Employees = None,
 ) -> SiteLocationResponse:
     return SiteLocationService.deactivate_site_location(
@@ -173,7 +172,7 @@ def activate_site_location(
     _payload: SiteLocationAction,
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
-    mode: ManagementMode | None = Depends(validated_location_mode),
+    mode: str | None = None,
     actor: Employees = None,
 ) -> SiteLocationResponse:
     return SiteLocationService.activate_site_location(
@@ -193,7 +192,7 @@ def activate_site_location(
 def delete_site_location(
     location_id: int = Path(..., gt=0),
     db: Session = Depends(get_db),
-    mode: ManagementMode | None = Depends(validated_location_mode),
+    mode: str | None = None,
     actor: Employees = None,
 ) -> Response:
     SiteLocationService.delete_site_location(
