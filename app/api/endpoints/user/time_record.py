@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy.orm import Session
+from sqlalchemy import select
 
 from app.core import get_db
 from app.core.constants import DBConstants
@@ -29,9 +30,13 @@ from app.schemas.time_record import (
 )
 from app.services.time_record import TimeRecordService
 from app.services.attendance_schedule import resolve_attendance_plan
-from app.services.attendance_window import build_attendance_window
+from app.services.attendance_window import build_attendance_window, build_plan_window
+from app.services.attendance_window import build_recording_window
+from app.services.session_attendance import selected_plan, punch_plan
+from app.services.work_readiness import is_ready_for_work_date
 from app.models.time_record import TimeRecord
-from sqlalchemy import select
+from app.models.time_checkout import TimeCheckout
+from app.schemas.time_checkout import TimeCheckoutResponse
 
 router = APIRouter(tags=["Time Records"])
 
@@ -48,7 +53,8 @@ def _require_attendance_action(
     work_date: date,
     resource_id: str,
 ) -> ActionDecision:
-    # Legacy: decision = decide_attendance_action(db, employee, action_code, work_date)
+    # Legacy dynamic authorization (preserved for redesign):
+    # decision = decide_attendance_action(db, employee, action_code, work_date)
     decision = attendance_action(employee, action_code)
     # Legacy action-log write: record_attendance_action(db, decision, employee.employee_code, work_date, resource_id)
     if decision.result != "ALLOW":
@@ -94,25 +100,29 @@ def _is_open_time_record_not_found(error: HTTPException) -> bool:
 def get_attendance_eligibility(
     employee_code: str,
     work_date: date = Query(...),
+    schedule_session_id: str | None = Query(None),
+    emp_shift_code: str | None = Query(None),
     db: Session = Depends(get_db),
     current_employee: Employees = None,
-):
-    """Read-only preflight; final POST/PATCH repeats validation."""
+) -> dict:
+    """Read-only check-in/out preflight; write endpoints validate again."""
     _require_owner(employee_code, current_employee)
     now = datetime.now(ZoneInfo("Asia/Bangkok")).replace(tzinfo=None)
-    from app.services.session_attendance import selected_plan
-    from app.services.attendance_window import build_plan_window
-    plan = selected_plan(db, employee_code, work_date, now=now)
-    window_info = {"checkin": None, "checkout": None}
+    if emp_shift_code is not None and schedule_session_id is not None and emp_shift_code != schedule_session_id:
+        raise HTTPException(422, "Conflicting employee shift codes")
+    schedule_session_id = emp_shift_code or schedule_session_id
+    plan = selected_plan(db, employee_code, work_date, schedule_session_id, now)
+    windows: dict[str, dict[str, str] | None] = {"checkin": None, "checkout": None}
     allowed = {"checkin": False, "checkout": False}
     reasons = {"checkin": "", "checkout": ""}
-    open_record = db.scalar(select(TimeRecord).where(
-        TimeRecord.employee_code == employee_code,
-        TimeRecord.work_date == work_date,
-        TimeRecord.checkout.is_(None),
-    ).order_by(TimeRecord.time_record_id.desc()).limit(1))
+    # A completed checkout does not close eligibility for another checkout.
+    # Only one check-in may exist for the employee/work date.
+    main_record = TimeRecordService._get_latest_attendance_time_record_by_employee_raw(
+        db, employee_code, work_date, plan.schedule_session_id if plan else None,
+    )
     for kind in ("checkin", "checkout"):
-        # Legacy: decision = decide_attendance_action(db, current_employee, f"attendance.{kind}", work_date)
+        # Legacy dynamic authorization (preserved for redesign):
+        # decision = decide_attendance_action(db, current_employee, f"attendance.{kind}", work_date)
         decision = attendance_action(current_employee, f"attendance.{kind}")
         if decision.result != "ALLOW":
             reasons[kind] = "ต้องได้รับอนุมัติก่อน" if decision.result == "REQUIRE_APPROVAL" else "ไม่ได้รับอนุญาตตามนโยบายการลงเวลา"
@@ -121,14 +131,20 @@ def get_attendance_eligibility(
             reasons[kind] = "ไม่มีตารางงานหรือกะงานที่อนุญาตสำหรับวันนี้"
             continue
         try:
-            window = build_plan_window(db, plan)
-        except HTTPException as exc:
-            reasons[kind] = str(exc.detail)
+            window = build_recording_window(db, plan)
+        except HTTPException as error:
+            reasons[kind] = str(error.detail)
             continue
         start, end = ((window.checkin_open, window.checkin_close) if kind == "checkin" else (window.checkout_open, window.checkout_close))
-        window_info[kind] = {"start": start.isoformat(timespec="minutes"), "end": end.isoformat(timespec="minutes")}
+        windows[kind] = {"start": start.isoformat(timespec="minutes"), "end": end.isoformat(timespec="minutes")}
         if not start <= now <= end:
             reasons[kind] = f"อยู่นอกช่วงเวลาที่อนุญาต ({start:%H:%M}–{end:%H:%M} น.)"
+        elif kind == "checkin" and not is_ready_for_work_date(db, employee_code, work_date, session_id=plan.schedule_session_id):
+            reasons[kind] = "กรุณากด Ready to Work ที่หน้าหลักก่อนลงเวลาเข้างาน"
+        elif kind == "checkin" and main_record is not None:
+            reasons[kind] = "บันทึกเวลาเข้างานสำหรับกะนี้แล้ว"
+        elif kind == "checkout" and main_record is None:
+            reasons[kind] = "กรุณาบันทึกเวลาเข้างานก่อนออกงาน"
         else:
             allowed[kind] = True
     return {
@@ -136,12 +152,17 @@ def get_attendance_eligibility(
         "work_date": work_date.isoformat(),
         "server_time": now.isoformat(timespec="seconds"),
         "shift_id": plan.shift_id if plan else None,
+        "schedule_session_id": plan.schedule_session_id if plan else None,
+        "day_code": plan.snapshot.get("day_code") if plan and plan.snapshot else None,
+        "day_item_code": plan.snapshot.get("day_item_code") if plan and plan.snapshot else None,
+        "day_item_version": plan.snapshot.get("session_version") if plan and plan.snapshot else None,
+        "time_record_id": main_record.time_record_id if main_record else None,
         "can_checkin": allowed["checkin"],
         "can_checkout": allowed["checkout"],
         "checkin_reason": reasons["checkin"],
         "checkout_reason": reasons["checkout"],
-        "checkin_window": window_info["checkin"],
-        "checkout_window": window_info["checkout"],
+        "checkin_window": windows["checkin"],
+        "checkout_window": windows["checkout"],
     }
 
 
@@ -159,7 +180,7 @@ def create_checkout_event(
     db: Session = Depends(get_db),
     current_employee: Employees = None,
 ) -> TimeRecordResponse:
-    """Record an extra checkout when no matching open attendance row exists."""
+    """Compatibility route: append a checkout to the existing one check-in."""
     if payload.assignment_id is not None:
         raise HTTPException(status_code=422, detail="Checkpoint checkout is not supported here")
     _require_owner(employee_code, current_employee)
@@ -169,13 +190,15 @@ def create_checkout_event(
         db, current_employee, "attendance.checkout", work_date, resource_id,
     )
     try:
-        # Do not steal an open check-in: normal PATCH closes the latest one.
-        existing = TimeRecordService._get_open_attendance_time_record_by_employee_raw(
+        existing = TimeRecordService._get_latest_attendance_time_record_by_employee_raw(
             db, employee_code, work_date,
         )
-        if existing is not None:
-            raise HTTPException(status_code=409, detail="Open attendance check-in exists; use normal checkout")
-        return TimeRecordService.create_standalone_checkout(db, employee_code, work_date, payload)
+        if existing is None:
+            raise HTTPException(status_code=409, detail="Please check in before checkout")
+        if existing.schedule_session_id is not None:
+            raise HTTPException(409, detail="Published checkout requires exact time record ID")
+        from app.services.time_checkout import TimeCheckoutService
+        return TimeCheckoutService.append_checkout(db, existing, payload)
     except HTTPException as error:
         _record_failed_attendance_action(
             db, decision, current_employee, work_date, resource_id, error,
@@ -200,6 +223,9 @@ def create_time_record(
         raise HTTPException(status_code=422, detail="Checkpoint assignments are retired; use an attendance schedule")
     _require_owner(payload.employee_code, current_employee)
     _require_owner(payload.created_by, current_employee)
+    plan = punch_plan(db, current_employee.employee_code, payload.work_date, payload.schedule_session_id)
+    if not is_ready_for_work_date(db, current_employee.employee_code, payload.work_date, session_id=plan.schedule_session_id if plan else None):
+        raise HTTPException(status_code=409, detail="กรุณากด Ready to Work ที่หน้าหลักก่อนลงเวลาเข้างาน")
     resource_id = f"{current_employee.employee_code}:{payload.work_date}"
     decision = _require_attendance_action(
         db, current_employee, "attendance.checkin", payload.work_date, resource_id,
@@ -211,6 +237,49 @@ def create_time_record(
             db, decision, current_employee, payload.work_date, resource_id, error,
         )
         raise
+
+
+@router.get(
+    "/latest/attendance/{employee_code}",
+    response_model=TimeRecordResponse | None,
+)
+@employee_required(parameter="current_employee")
+def get_latest_attendance_record(
+    employee_code: str,
+    work_date: date = Query(...),
+    schedule_session_id: str | None = Query(None),
+    emp_shift_code: str | None = Query(None),
+    db: Session = Depends(get_db),
+    current_employee: Employees = None,
+) -> TimeRecordResponse | None:
+    """Return the main attendance record even after checkout (self only)."""
+    _require_owner(employee_code, current_employee)
+    if emp_shift_code is not None and schedule_session_id is not None and emp_shift_code != schedule_session_id:
+        raise HTTPException(422, "Conflicting employee shift codes")
+    schedule_session_id = emp_shift_code or schedule_session_id
+    plan = selected_plan(db, employee_code, work_date, schedule_session_id)
+    return TimeRecordService._get_latest_attendance_time_record_by_employee_raw(db, employee_code, work_date, plan.schedule_session_id if plan else None)
+
+
+@router.get(
+    "/{time_record_id}/checkout-records",
+    response_model=list[TimeCheckoutResponse],
+)
+@employee_required(parameter="current_employee")
+def get_checkout_history(
+    time_record_id: str = Path(..., pattern=r"^tr[0-9]+$"),
+    db: Session = Depends(get_db),
+    current_employee: Employees = None,
+) -> list[TimeCheckoutResponse]:
+    """Read checkout evidence for own main attendance record only."""
+    parent = TimeRecordService.get_time_record_by_id(db, time_record_id)
+    _require_owner(parent.employee_code, current_employee)
+    return list(db.scalars(
+        select(TimeCheckout)
+        .where(TimeCheckout.time_record_id == time_record_id)
+        .order_by(TimeCheckout.id.desc())
+        .limit(200)
+    ).all())
 
 
 # =========================================================
@@ -346,7 +415,7 @@ def get_time_record_list_items(
 )
 @employee_required(parameter="current_employee")
 def get_time_record_by_id(
-    time_record_id: int = Path(..., gt=0),
+    time_record_id: str = Path(..., pattern=r"^tr[0-9]+$"),
     db: Session = Depends(get_db),
     current_employee: Employees = None,
 ) -> TimeRecordResponse:
@@ -406,7 +475,7 @@ def get_time_records(
 @dedicated_history
 def update_time_record(
     payload: TimeRecordCheckOut,
-    time_record_id: int = Path(..., gt=0),
+    time_record_id: str = Path(..., pattern=r"^tr[0-9]+$"),
     db: Session = Depends(get_db),
     current_employee: Employees = None,
 ) -> TimeRecordResponse:
@@ -428,3 +497,5 @@ def update_time_record(
             db, decision, current_employee, record.work_date, resource_id, error,
         )
         raise
+
+# ESS_ATTENDANCE_RECORDING_V5
