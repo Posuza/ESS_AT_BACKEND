@@ -15,3 +15,8 @@ The Action Registry, Policy, Authority, and assignment tables remain available a
 Removed forwarding modules and legacy action, permission, and role decorator adapters have no live endpoint callers.
 
 Keep the FastAPI router decorator outermost. Check target employee access in the endpoint or service before returning or changing data.
+
+
+### Current ownership
+
+Employee, Admin, HR and Team rules live in `employee.py`, `admin.py`, `hr.py` and `team.py`. Shared workspace rules live in `common/workspace_access.py`; location mode and decorator helpers live in `common/`. Import directly from these owners. Old service and dependency paths are transitional compatibility aliases only.
