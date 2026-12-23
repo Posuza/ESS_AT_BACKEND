@@ -7,10 +7,6 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.services.policy_runtime.context import load_active_context
-from app.services.policy_runtime.evaluator import decide
-from app.services.policy_runtime.runtime import _identity
-from app.models.action_registry import ActionRegistryRecord
 from app.models.departments import Department
 from app.models.divisions import Divisions
 from app.models.employees import Employees
@@ -46,23 +42,6 @@ def build_hr_workspace(db: Session, actor: Employees, *, include_self: bool = Fa
     if visible_codes is not None:
         employee_query = employee_query.where(Employees.employee_code.in_(visible_codes))
     employees = list(db.scalars(employee_query))
-    # update_action = db.scalar(select(ActionRegistryRecord).where(ActionRegistryRecord.action_code == "employee.update"))
-    # try:
-    #     update_definition = json.loads(update_action.action_json) if update_action else None
-    # except (TypeError, ValueError):
-    #     update_definition = None
-    # update_enabled = bool(update_action and update_action.is_active and update_action.default_approval in {"NONE", "BY_POLICY"} and isinstance(update_definition, dict)
-    #                       and update_definition.get("resource") == "employee"
-    #                       and update_definition.get("operation") == "update")
-    # assignments, authorities, policy_map = load_active_context(db) if update_enabled else ([], {}, {})
-    # editable_fields = {"first_name", "last_name", "department_id", "division_id", "phone_number", "email"}
-    # def can_update(target: Employees) -> bool:
-    #     if not update_enabled or protected_company_account(db, target) or not target.is_active:
-    #         return False
-    #     verdict = decide(actor=_identity(actor), target=_identity(target), resource="employee", operation="update",
-    #                      day=date.today(), assignments=assignments, authorities=authorities, policies=policy_map,
-    #                      changed_fields=sorted(editable_fields))
-    #     return verdict.result == "ALLOW"
     from app.api.dependencies.hr import can_update_hr_employee
 
     def can_update(target: Employees) -> bool:
@@ -78,7 +57,7 @@ def build_hr_workspace(db: Session, actor: Employees, *, include_self: bool = Fa
     # policies = list(db.scalars(select(PolicyRecord).order_by(PolicyRecord.policy_code))) if full_access else []
     policies = []  # Legacy governance is isolated from the core workspace.
     locations = list(db.scalars(select(SiteLocation).order_by(SiteLocation.location_id)))
-    location_owners = None if full_access else {actor.employee_code, *visible_management_employee_codes(db, actor, team_only=True)}
+    location_owners = None if full_access else {actor.employee_code, *visible_codes}
     if not full_access:
         field_ids = {e.field_id for e in employees}
         department_ids = {e.department_id for e in employees}
