@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.dependencies.admin import admin_required
-from app.api.dependencies.employee import employee_required, get_current_employee
+from app.api.dependencies.employee import employee_required
 from app.api.dependencies.hr import hr_required
 from app.api.dependencies.team import team_required
 from app.core.db.engine import get_db
@@ -72,7 +72,7 @@ def test_missing_or_invalid_session_is_rejected(api, path, headers):
         ("Super_Admin", False, False, {"employee", "admin"}),
     ],
 )
-def test_role_guards_are_independent(api, role, hr_member, team_member, expected):
+def test_role_guards_are_independent(api, role, hr_member, team_member, expected, monkeypatch):
     app, client, db, calls = api
     field_id = 2
     department_id = 12 if hr_member else 3
@@ -80,8 +80,12 @@ def test_role_guards_are_independent(api, role, hr_member, team_member, expected
     actor = SimpleNamespace(
         employee_code="TEST01", is_active=True, role_id=1, position_id=7,
         field_id=field_id, department_id=department_id, division_id=division_id,
+        first_name='Test', last_name='Employee', email='test@example.invalid',
     )
-    app.dependency_overrides[get_current_employee] = lambda: actor
+    for guard_module in ('employee', 'hr', 'team', 'admin'):
+        monkeypatch.setattr(f'app.api.dependencies.{guard_module}.extract_actor_employee_code', lambda request: actor.employee_code)
+    db.query.return_value.filter.return_value.first.return_value = actor
+    db.scalar.return_value = actor.employee_code
     rows = {
         (Role, 1): SimpleNamespace(role_name=role),
         (Position, 7): SimpleNamespace(is_active=True),
