@@ -12,15 +12,12 @@ from .common.decorator_support import optional_decorator
 from app.models.roles import Role
 
 
-def is_admin(db: Session, actor: Employees) -> bool:
-    role = db.get(Role, actor.role_id)
-    return role is not None and role.role_name.strip().lower().replace("_", " ") in {"admin", "super admin"}
-
 def require_admin(
     db: Session = Depends(get_db),
     actor: Employees = Depends(get_current_employee),
 ) -> Employees:
-    if not is_admin(db, actor):
+    role = db.get(Role, actor.role_id)
+    if role is None or role.role_name.strip().lower().replace("_", " ") not in {"admin", "super admin"}:
         raise HTTPException(status_code=403, detail=messages.ACCESS_DENIED_ROLE)
     return actor
 
