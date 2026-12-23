@@ -16,9 +16,7 @@ from app.schemas.auth.auth import (
     LogoutResponse,
 )
 from app.services.auth.auth import employee_auth_service
-from app.api.dependencies.team import resolve_management_scope
-from app.api.dependencies.hr import can_view_hr_workspace
-from app.api.dependencies.hr import can_manage_hr
+from app.services.management_capabilities import team_scope, hr_membership
 from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.orm import Session
 
@@ -31,7 +29,7 @@ def get_management_capability(
     db: Session = Depends(get_db),
     actor: Employee = None,
 ) -> dict[str, bool]:
-    return {"can_manage": resolve_management_scope(db, actor) is not None, "can_manage_team": resolve_management_scope(db, actor, team_only=True) is not None, "can_manage_hr": can_manage_hr(db, actor), "can_view_hr": can_manage_hr(db, actor)}
+    return {"can_manage": team_scope(db, actor) is not None, "can_manage_team": team_scope(db, actor) is not None, "can_manage_hr": hr_membership(db, actor), "can_view_hr": hr_membership(db, actor)}
 
 
 # Employee registration
@@ -172,10 +170,10 @@ async def employee_login(
             "position_name": position_name,
             "department_id": employee_department_id,
             "position_id": employee_position_id,
-            "can_manage": resolve_management_scope(db, employee) is not None,
-            "can_manage_team": resolve_management_scope(db, employee, team_only=True) is not None,
-            "can_manage_hr": can_manage_hr(db, employee),
-            "can_view_hr": can_manage_hr(db, employee),  # Legacy response alias
+            "can_manage": team_scope(db, employee) is not None,
+            "can_manage_team": team_scope(db, employee) is not None,
+            "can_manage_hr": hr_membership(db, employee),
+            "can_view_hr": hr_membership(db, employee),  # Legacy response alias
             "department_name": department_name,
 
             # เพิ่มสำหรับให้ Frontend รู้ว่า user มีเขต/สายตรวจหรือไม่
