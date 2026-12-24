@@ -12,7 +12,6 @@ from pydantic import BaseModel, Field
 from typing import Literal, Annotated
 from sqlalchemy.orm import Session
 
-from app.api.endpoints.user.attendance_records import _can_read_employee
 from app.core import get_db
 from app.models.employees import Employees
 from app.schemas.work_readiness_list import ReadinessListQuery, ReadyEmployeeDayDetail, ReadyEmployeeList
@@ -68,7 +67,7 @@ def get_peer_readiness_day_detail(
     target = db.get(Employees, employee_code)
     return build_readiness_day_detail(
         db, employee_code, work_date,
-        attendance_access=bool(target and _can_read_employee(db, actor, target)),
+        attendance_access=bool(target and actor.employee_code == target.employee_code),
     )
 
 
