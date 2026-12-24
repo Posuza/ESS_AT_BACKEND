@@ -1,6 +1,13 @@
 """Current self attendance action check."""
 
-from app.services.policy_runtime.runtime import ActionDecision
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class ActionDecision:
+    result: str
+    reason: str
+    action_code: str
 
 
 def attendance_action(actor, action_code):
