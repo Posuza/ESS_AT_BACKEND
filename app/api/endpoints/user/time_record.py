@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 from app.api.dependencies.employee import employee_required
-from app.services.attendance_access import ActionDecision, attendance_action
 from app.core.at_auditlog import audit_event, dedicated_history
 from app.core.registries.service import at_audit_message as audit_messages
 
@@ -39,34 +38,6 @@ router = APIRouter(tags=["Time Records"])
 def _require_owner(employee_code: str, current_employee: Employees) -> None:
     if employee_code != current_employee.employee_code:
         raise HTTPException(status_code=403, detail="Attendance belongs to another employee")
-
-
-def _require_attendance_action(
-    db: Session,
-    employee: Employees,
-    action_code: str,
-    work_date: date,
-    resource_id: str,
-) -> ActionDecision:
-    decision = attendance_action(employee, action_code)
-    if decision.result != "ALLOW":
-        raise HTTPException(
-            status_code=409 if decision.result == "REQUIRE_APPROVAL" else 403,
-            detail=decision.reason,
-        )
-    return decision
-
-
-def _record_failed_attendance_action(
-    db: Session,
-    decision: ActionDecision,
-    employee: Employees,
-    work_date: date,
-    resource_id: str,
-    error: HTTPException,
-) -> None:
-    db.rollback()
-    # Request audit middleware records failures; do not write at_action_logs.
 
 
 def _is_open_time_record_not_found(error: HTTPException) -> bool:
@@ -107,10 +78,6 @@ def get_attendance_eligibility(
         db, employee_code, work_date, plan.schedule_session_id if plan else None,
     )
     for kind in ("checkin", "checkout"):
-        decision = attendance_action(current_employee, f"attendance.{kind}")
-        if decision.result != "ALLOW":
-            reasons[kind] = "ต้องได้รับอนุมัติก่อน" if decision.result == "REQUIRE_APPROVAL" else "ไม่ได้รับอนุญาตตามนโยบายการลงเวลา"
-            continue
         if plan is None or plan.shift_id is None or plan.day_type != "WORK":
             reasons[kind] = "ไม่มีตารางงานหรือกะงานที่อนุญาตสำหรับวันนี้"
             continue
@@ -169,10 +136,6 @@ def create_checkout_event(
         raise HTTPException(status_code=422, detail="Checkpoint checkout is not supported here")
     _require_owner(employee_code, current_employee)
     _require_owner(payload.updated_by, current_employee)
-    resource_id = f"{employee_code}:{work_date}:checkout-event"
-    decision = _require_attendance_action(
-        db, current_employee, "attendance.checkout", work_date, resource_id,
-    )
     try:
         existing = TimeRecordService._get_latest_attendance_time_record_by_employee_raw(
             db, employee_code, work_date,
@@ -183,10 +146,8 @@ def create_checkout_event(
             raise HTTPException(409, detail="Published checkout requires exact time record ID")
         from app.services.time_checkout import TimeCheckoutService
         return TimeCheckoutService.append_checkout(db, existing, payload)
-    except HTTPException as error:
-        _record_failed_attendance_action(
-            db, decision, current_employee, work_date, resource_id, error,
-        )
+    except HTTPException:
+        db.rollback()
         raise
 
 
@@ -210,16 +171,10 @@ def create_time_record(
     plan = punch_plan(db, current_employee.employee_code, payload.work_date, payload.schedule_session_id)
     if not is_ready_for_work_date(db, current_employee.employee_code, payload.work_date, session_id=plan.schedule_session_id if plan else None):
         raise HTTPException(status_code=409, detail="กรุณากด Ready to Work ที่หน้าหลักก่อนลงเวลาเข้างาน")
-    resource_id = f"{current_employee.employee_code}:{payload.work_date}"
-    decision = _require_attendance_action(
-        db, current_employee, "attendance.checkin", payload.work_date, resource_id,
-    )
     try:
         return TimeRecordService.create_time_record(db=db, payload=payload)
-    except HTTPException as error:
-        _record_failed_attendance_action(
-            db, decision, current_employee, payload.work_date, resource_id, error,
-        )
+    except HTTPException:
+        db.rollback()
         raise
 
 
@@ -468,18 +423,12 @@ def update_time_record(
     _require_owner(payload.updated_by, current_employee)
     record = TimeRecordService.get_time_record_by_id(db=db, time_record_id=time_record_id)
     _require_owner(record.employee_code, current_employee)
-    resource_id = str(time_record_id)
-    decision = _require_attendance_action(
-        db, current_employee, "attendance.checkout", record.work_date, resource_id,
-    )
     try:
         return TimeRecordService.update_time_record(
             db=db, time_record_id=time_record_id, payload=payload,
         )
-    except HTTPException as error:
-        _record_failed_attendance_action(
-            db, decision, current_employee, record.work_date, resource_id, error,
-        )
+    except HTTPException:
+        db.rollback()
         raise
 
 # ESS_ATTENDANCE_RECORDING_V5
