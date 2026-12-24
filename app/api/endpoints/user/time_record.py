@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 from app.api.dependencies.employee import employee_required
-from app.services.attendance_access import attendance_action
+from app.services.attendance_access import ActionDecision, attendance_action
 from app.core.at_auditlog import audit_event, dedicated_history
 from app.core.registries.service import at_audit_message as audit_messages
 
@@ -16,11 +16,6 @@ from sqlalchemy import select
 from app.core import get_db
 from app.core.constants import DBConstants
 from app.core.error_messages import OPEN_TIME_RECORD_NOT_FOUND_DETAIL
-from app.services.policy_runtime.runtime import (
-    ActionDecision,
-    decide_attendance_action,
-    record_attendance_action,
-)
 from app.models.employees import Employees
 from app.schemas.time_record import (
     TimeRecordCheckIn,
@@ -53,10 +48,7 @@ def _require_attendance_action(
     work_date: date,
     resource_id: str,
 ) -> ActionDecision:
-    # Legacy dynamic authorization (preserved for redesign):
-    # decision = decide_attendance_action(db, employee, action_code, work_date)
     decision = attendance_action(employee, action_code)
-    # Legacy action-log write: record_attendance_action(db, decision, employee.employee_code, work_date, resource_id)
     if decision.result != "ALLOW":
         raise HTTPException(
             status_code=409 if decision.result == "REQUIRE_APPROVAL" else 403,
@@ -74,12 +66,6 @@ def _record_failed_attendance_action(
     error: HTTPException,
 ) -> None:
     db.rollback()
-    # failed = ActionDecision(
-    #     "DENY", str(error.detail), decision.action_code,
-    #     decision.assignment_id, decision.policy_id, decision.authority_id,
-    # )
-    # record_attendance_action(db, failed, employee.employee_code, work_date, resource_id)
-    # db.commit()
     # Request audit middleware records failures; do not write at_action_logs.
 
 
@@ -121,8 +107,6 @@ def get_attendance_eligibility(
         db, employee_code, work_date, plan.schedule_session_id if plan else None,
     )
     for kind in ("checkin", "checkout"):
-        # Legacy dynamic authorization (preserved for redesign):
-        # decision = decide_attendance_action(db, current_employee, f"attendance.{kind}", work_date)
         decision = attendance_action(current_employee, f"attendance.{kind}")
         if decision.result != "ALLOW":
             reasons[kind] = "ต้องได้รับอนุมัติก่อน" if decision.result == "REQUIRE_APPROVAL" else "ไม่ได้รับอนุญาตตามนโยบายการลงเวลา"
