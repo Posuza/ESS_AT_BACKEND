@@ -4,8 +4,6 @@ from .management.attendance_records import router as attendance_records_router
 from .attendance_readiness import router as attendance_readiness_router
 from .team_schedules import router as team_schedules_router
 from .scheduling import router as schedule_planning_router
-from .admin.attendance_approval_simulation import router as attendance_approval_simulation_router
-from .admin.attendance_time_simulation import router as attendance_time_simulation_router
 from .admin.audit_logs import router as audit_logs_router
 from .auth import router as auth_router
 from .admin.admin_auth import router as admin_auth_router
@@ -33,8 +31,6 @@ api_router.include_router(attendance_records_router)
 api_router.include_router(attendance_readiness_router)
 api_router.include_router(team_schedules_router)
 api_router.include_router(schedule_planning_router)
-# api_router.include_router(attendance_approval_simulation_router)  # Legacy action-log simulations; isolated from core attendance.
-# api_router.include_router(attendance_time_simulation_router)  # Legacy action-log simulations; isolated from core attendance.
 api_router.include_router(management_overview_router)
 api_router.include_router(management_readiness_router)
 api_router.include_router(hr_workspace_router)
