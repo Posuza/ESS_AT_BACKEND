@@ -19,7 +19,7 @@ from app.models.route import Route
 from app.models.site_location import SiteLocation
 from app.services.attendance_schedule import resolve_attendance_plan
 from app.api.dependencies.team import team_required
-from app.services.management_capabilities import team_employee_codes
+from app.api.dependencies.team import team_employee_codes
 from app.api.dependencies.hr import hr_required
 from app.api.dependencies.admin import admin_required
 
