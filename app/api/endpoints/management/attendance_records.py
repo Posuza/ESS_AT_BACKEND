@@ -11,12 +11,8 @@ from sqlalchemy import case, func, select, literal
 from sqlalchemy.orm import Session, aliased
 
 from app.api.dependencies.employee import employee_required
-from app.services.policy_runtime.context import load_active_context as _active_context
 from app.api.endpoints.user.attendance_records import list_attendance_records as list_schedule_aware_records
-from app.services.policy_runtime.evaluator import decide
-from app.services.policy_runtime.runtime import _identity
 from app.core import get_db
-from app.models.action_registry import ActionRegistryRecord
 from app.models.employees import Employees
 from app.models.positions import Position
 from app.models.roles import Role
@@ -235,7 +231,7 @@ def _list_attendance_records(
     include_schedule: bool = False,
     ) -> dict:
     if include_schedule:
-        return list_schedule_aware_records("self", from_date, to_date, True, db, actor)
+        return list_schedule_aware_records(from_date, to_date, True, db, actor)
     visible_codes = list(dict.fromkeys(visible_codes))
     checkin_site = aliased(SiteLocation)
     checkout_site = aliased(SiteLocation)
@@ -531,7 +527,7 @@ def team_employee_records(employee_code: str, from_date: date, to_date: date, db
     employee = db.get(Employees, employee_code)
     if employee is None:
         raise HTTPException(404, "Employee not found")
-    report = list_schedule_aware_records("self", from_date, to_date, True, db, employee)
+    report = list_schedule_aware_records(from_date, to_date, True, db, employee)
     return {**report, "actor": actor.employee_code}
 
 @router.get("/hr/records")
@@ -552,7 +548,7 @@ def hr_employee_records(employee_code: str, from_date: date, to_date: date, db: 
     employee = db.get(Employees, employee_code)
     if employee is None:
         raise HTTPException(404, "Employee not found")
-    report = list_schedule_aware_records("self", from_date, to_date, True, db, employee)
+    report = list_schedule_aware_records(from_date, to_date, True, db, employee)
     return {**report, "actor": actor.employee_code}
 
 @router.get("/admin/records")
@@ -573,5 +569,5 @@ def admin_employee_records(employee_code: str, from_date: date, to_date: date, d
     employee = db.get(Employees, employee_code)
     if employee is None:
         raise HTTPException(404, "Employee not found")
-    report = list_schedule_aware_records("self", from_date, to_date, True, db, employee)
+    report = list_schedule_aware_records(from_date, to_date, True, db, employee)
     return {**report, "actor": actor.employee_code}
