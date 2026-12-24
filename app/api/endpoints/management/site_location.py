@@ -14,7 +14,6 @@ from app.api.dependencies.admin import admin_required
 from app.core import get_db
 from app.core.constants import DBConstants
 from app.models.employees import Employees
-from app.models.roles import Role
 from app.schemas.site_location import (
     SiteLocationAction,
     SiteLocationCreate,
@@ -54,8 +53,6 @@ def get_site_locations(
     ),
     include_permissions: bool = Query(False),
     db: Session = Depends(get_db),
-    _actor: Employees = None,
-    can_manage: bool = False,
 ) -> list[SiteLocationResponse]:
     locations = SiteLocationService.get_site_locations(
         db=db,
@@ -73,7 +70,6 @@ def get_site_locations(
         filters.extend([assignment.c.is_deleted == 0, assignment.c.end_date >= today])
     assigned = set(db.scalars(select(assignment.c.location_code).where(*filters).distinct()).all())
     return [SiteLocationResponse.model_validate(row).model_copy(update={
-        "can_manage": can_manage,
         "is_assigned": row.location_code in assigned,
     }) for row in locations]
 
@@ -210,7 +206,10 @@ def hr_get_site_locations(
     include_permissions: bool = Query(False),
     db: Session = Depends(get_db),
     _actor: Employees = None) -> list[SiteLocationResponse]:
-    return get_site_locations(skip=skip, limit=limit, is_active=is_active, location_name=location_name, include_permissions=include_permissions, db=db, _actor=_actor, can_manage=True)
+    locations = get_site_locations(skip=skip, limit=limit, is_active=is_active, location_name=location_name, include_permissions=include_permissions, db=db)
+    if not include_permissions:
+        return locations
+    return [SiteLocationResponse.model_validate(row).model_copy(update={"can_manage": True}) for row in locations]
 
 @router.get(
     "/team/locations/site-locations/",
@@ -232,7 +231,10 @@ def team_get_site_locations(
     include_permissions: bool = Query(False),
     db: Session = Depends(get_db),
     _actor: Employees = None) -> list[SiteLocationResponse]:
-    return get_site_locations(skip=skip, limit=limit, is_active=is_active, location_name=location_name, include_permissions=include_permissions, db=db, _actor=_actor, can_manage=True)
+    locations = get_site_locations(skip=skip, limit=limit, is_active=is_active, location_name=location_name, include_permissions=include_permissions, db=db)
+    if not include_permissions:
+        return locations
+    return [SiteLocationResponse.model_validate(row).model_copy(update={"can_manage": True}) for row in locations]
 
 @router.get(
     "/admin/locations/site-locations/",
@@ -254,7 +256,10 @@ def admin_get_site_locations(
     include_permissions: bool = Query(False),
     db: Session = Depends(get_db),
     _actor: Employees = None) -> list[SiteLocationResponse]:
-    return get_site_locations(skip=skip, limit=limit, is_active=is_active, location_name=location_name, include_permissions=include_permissions, db=db, _actor=_actor, can_manage=True)
+    locations = get_site_locations(skip=skip, limit=limit, is_active=is_active, location_name=location_name, include_permissions=include_permissions, db=db)
+    if not include_permissions:
+        return locations
+    return [SiteLocationResponse.model_validate(row).model_copy(update={"can_manage": True}) for row in locations]
 
 @router.get(
     "/site-locations/",
@@ -276,7 +281,10 @@ def employee_get_site_locations(
     include_permissions: bool = Query(False),
     db: Session = Depends(get_db),
     _actor: Employees = None) -> list[SiteLocationResponse]:
-    return get_site_locations(skip=skip, limit=limit, is_active=is_active, location_name=location_name, include_permissions=include_permissions, db=db, _actor=_actor, can_manage=False)
+    locations = get_site_locations(skip=skip, limit=limit, is_active=is_active, location_name=location_name, include_permissions=include_permissions, db=db)
+    if not include_permissions:
+        return locations
+    return [SiteLocationResponse.model_validate(row).model_copy(update={"can_manage": False}) for row in locations]
 
 @router.get("/hr/locations/site-locations/{location_id}/management-permissions")
 @hr_required(parameter="actor")
