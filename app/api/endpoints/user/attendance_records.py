@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from datetime import date, datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -10,11 +9,7 @@ from sqlalchemy import case, func, select, literal
 from sqlalchemy.orm import Session, aliased
 
 from app.api.dependencies.employee import employee_required
-from app.services.policy_runtime.context import load_active_context as _active_context
-from app.services.policy_runtime.evaluator import decide
-from app.services.policy_runtime.runtime import _identity
 from app.core import get_db
-from app.models.action_registry import ActionRegistryRecord
 from app.models.employees import Employees
 from app.models.positions import Position
 from app.models.site_location import SiteLocation
@@ -65,33 +60,7 @@ def _record_location(site: SiteLocation | None, location_type: str | None, actio
 
 
 def _can_read_employee(db: Session, actor: Employees, employee: Employees) -> bool:
-    if actor.employee_code == employee.employee_code:
-        return True
-    action = db.scalar(select(ActionRegistryRecord.action_json).where(
-        ActionRegistryRecord.action_code == "employee.read",
-        ActionRegistryRecord.is_active.is_(True),
-    ))
-    try:
-        definition = json.loads(action) if action else None
-    except (TypeError, ValueError):
-        definition = None
-    if not (
-        isinstance(definition, dict)
-        and definition.get("resource") == "employee"
-        and definition.get("operation") == "read"
-    ):
-        return False
-    assignments, authorities, policies = _active_context(db)
-    return decide(
-        actor=_identity(actor),
-        target=_identity(employee),
-        resource="employee",
-        operation="read",
-        day=datetime.now(ZoneInfo("Asia/Bangkok")).date(),
-        assignments=assignments,
-        authorities=authorities,
-        policies=policies,
-    ).result == "ALLOW"
+    return actor.employee_code == employee.employee_code
 
 
 @router.get("/context")
@@ -282,30 +251,7 @@ def list_attendance_records(
         raise HTTPException(status_code=400, detail="Scheduled-day report requires a personal date range")
     if include_schedule:
         return employee_shift_attendance_report(db, actor, from_date, to_date)
-    action = db.scalar(select(ActionRegistryRecord.action_json).where(
-        ActionRegistryRecord.action_code == "employee.read",
-        ActionRegistryRecord.is_active.is_(True),
-    ))
-    try:
-        definition = json.loads(action) if action else None
-    except (TypeError, ValueError):
-        definition = None
-    can_read_staff = scope == "authorized" and (
-        isinstance(definition, dict)
-        and definition.get("resource") == "employee"
-        and definition.get("operation") == "read"
-    )
-    assignments, authorities, policies = _active_context(db)
-    today = datetime.now(ZoneInfo("Asia/Bangkok")).date()
     visible_codes = [actor.employee_code]
-    if can_read_staff:
-        for target in db.scalars(select(Employees).where(Employees.is_active.is_(True))):
-            if target.employee_code != actor.employee_code and decide(
-                actor=_identity(actor), target=_identity(target),
-                resource="employee", operation="read", day=today,
-                assignments=assignments, authorities=authorities, policies=policies,
-            ).result == "ALLOW":
-                visible_codes.append(target.employee_code)
     checkin_site = aliased(SiteLocation)
     checkout_site = aliased(SiteLocation)
     image_count = sum(
@@ -373,7 +319,6 @@ def list_attendance_records(
 
     records = []
     recorded_dates = set()
-    ot_policy_cache: dict[tuple[str, date], bool] = {}
     schedule_metadata_cache: dict[tuple[int | None, int | None], dict] = {}
 
     def schedule_metadata_for(plan: AttendancePlan | None = None, *, assignment_id=None, schedule_id=None) -> dict:
@@ -396,16 +341,6 @@ def list_attendance_records(
 
     def ot_schedule_for(employee_code: str, work_date: date, shift: object | None) -> str | None:
         if shift is None or shift.overtime_mode != "FIXED" or not shift.overtime_start_time or not shift.overtime_end_time:
-            return None
-        key = (employee_code, work_date)
-        if key not in ot_policy_cache:
-            employee = db.get(Employees, employee_code)
-            identity = _identity(employee) if employee is not None else None
-            ot_policy_cache[key] = bool(identity and decide(
-                actor=identity, target=identity, resource="attendance", operation="ot_request",
-                day=work_date, assignments=assignments, authorities=authorities, policies=policies,
-            ).result in {"ALLOW", "REQUIRE_APPROVAL"})
-        if not ot_policy_cache[key]:
             return None
         return f"{_format_time(shift.overtime_start_time)}–{_format_time(shift.overtime_end_time)}"
 
