@@ -10,7 +10,7 @@ from app.core import get_db
 from app.api.dependencies.employee import employee_required
 from app.models.employees import Employees
 from app.api.dependencies.team import team_required
-from app.services.management_capabilities import team_employee_codes
+from app.api.dependencies.team import team_employee_codes
 from app.api.dependencies.hr import hr_required
 from app.api.dependencies.admin import admin_required
 from sqlalchemy import select
