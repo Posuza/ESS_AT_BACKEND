@@ -16,7 +16,8 @@ from app.schemas.auth.auth import (
     LogoutResponse,
 )
 from app.services.auth.auth import employee_auth_service
-from app.services.management_capabilities import team_scope, hr_membership
+from app.api.dependencies.team import team_scope
+from app.api.dependencies.hr import hr_membership
 from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.orm import Session
 
