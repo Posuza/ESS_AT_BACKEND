@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
-from typing import Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -57,10 +56,6 @@ def _record_location(site: SiteLocation | None, location_type: str | None, actio
 
         "allowed_actions": [action],
     }
-
-
-def _can_read_employee(db: Session, actor: Employees, employee: Employees) -> bool:
-    return actor.employee_code == employee.employee_code
 
 
 @router.get("/context")
@@ -222,7 +217,7 @@ def list_personal_attendance_records(
     db: Session = Depends(get_db),
     actor: Employees = None,
 ) -> dict:
-    return list_attendance_records("self", from_date, to_date, bool(from_date and to_date), db, actor)
+    return list_attendance_records(from_date, to_date, bool(from_date and to_date), db, actor)
 
 
 @router.get("/personal/records/{time_record_id}")
@@ -232,13 +227,12 @@ def get_personal_attendance_record_detail(
     db: Session = Depends(get_db),
     actor: Employees = None,
 ) -> dict:
-    return get_attendance_record_detail(time_record_id, "self", db, actor)
+    return get_attendance_record_detail(time_record_id, db, actor)
 
 
 @router.get("/records")
 @employee_required
 def list_attendance_records(
-    scope: Literal["self", "authorized"] = Query(default="authorized"),
     from_date: date | None = Query(default=None),
     to_date: date | None = Query(default=None),
     include_schedule: bool = Query(default=False),
@@ -247,7 +241,7 @@ def list_attendance_records(
 ) -> dict:
     if (from_date is None) != (to_date is None) or (from_date and to_date and (to_date < from_date or (to_date - from_date).days > 366)):
         raise HTTPException(status_code=400, detail="Select a valid date range of at most 366 days")
-    if include_schedule and (scope != "self" or from_date is None or to_date is None):
+    if include_schedule and (from_date is None or to_date is None):
         raise HTTPException(status_code=400, detail="Scheduled-day report requires a personal date range")
     if include_schedule:
         return employee_shift_attendance_report(db, actor, from_date, to_date)
@@ -433,7 +427,6 @@ def list_attendance_records(
 @employee_required
 def get_attendance_record_detail(
     time_record_id: str,
-    scope: Literal["self", "authorized"] = Query(default="self"),
     db: Session = Depends(get_db),
     actor: Employees = None,
 ) -> dict:
@@ -441,10 +434,7 @@ def get_attendance_record_detail(
     if record is None:
         raise HTTPException(status_code=404, detail="Attendance record not found")
     employee = db.get(Employees, record.employee_code)
-    if employee is None or (
-        record.employee_code != actor.employee_code
-        and (scope != "authorized" or not _can_read_employee(db, actor, employee))
-    ):
+    if employee is None or record.employee_code != actor.employee_code:
         raise HTTPException(status_code=403, detail="Attendance record is outside your authority scope")
 
     if record.is_void:
