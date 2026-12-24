@@ -252,6 +252,14 @@ def validate_adjustment(db,payload,allowed_employees=None):
             raise HTTPException(409,"Day swap must cover the full working interval")
     return employee, dates
 
+def audit_schedule_snapshot(db, employee, days):
+    return {day.isoformat(): resolve_schedule(db, employee, day) for day in sorted(set(days))}
+
+
+def audit_adjustment_state(row, schedules):
+    return {**dict(row), "resolved_schedules": schedules}
+
+
 def adjustment_create(db,payload,actor,allowed_employees=None):
     writer_lock(db)
     employee, dates = validate_adjustment(db,payload,allowed_employees)
@@ -261,13 +269,14 @@ def adjustment_create(db,payload,actor,allowed_employees=None):
     v.update(adjustment_code=next_adjustment_code(db,t),
              is_used=0,created_by=actor,created_at=now())
     try:
+        original = audit_schedule_snapshot(db, employee, dates.values())
         db.execute(insert(t).values(**v))
         # Resolve both dates before committing; overlap/errors roll back both.
         for day in set(dates.values()):
             resolve_schedule(db,employee,day)
         db.execute(update(a).where(a.c.assignment_code==payload.assignment_code).values(
             is_used=1,updated_by=actor,updated_at=now()))
-        adjustment_history(db, v["adjustment_code"], "CREATE", None, v, actor, payload.reason)
+        adjustment_history(db, v["adjustment_code"], "CREATE", audit_adjustment_state(v, original), audit_adjustment_state(v, audit_schedule_snapshot(db, employee, dates.values())), actor, payload.reason)
         db.commit()
     except Exception:
         db.rollback()
@@ -318,6 +327,7 @@ def adjustment_cancel(db,code,reason,actor,allowed_employees=None):
         dates.add(day)
     ensure_schedule_unused(db,employee,days=dates)
     try:
+        original = audit_schedule_snapshot(db, employee, dates)
         result = db.execute(delete(t).where(t.c.adjustment_code==code,t.c.is_used==0))
         if result.rowcount != 1:
             raise HTTPException(409,"Adjustment changed concurrently")
@@ -325,7 +335,7 @@ def adjustment_cancel(db,code,reason,actor,allowed_employees=None):
             resolved = resolve_schedule(db,employee,day)
             if not resolved or resolved["assignment_code"] != row["assignment_code"]:
                 raise HTTPException(409,"Assignment cannot be resolved after cancellation")
-        adjustment_history(db,code,"CANCEL",row,None,actor,reason)
+        adjustment_history(db,code,"CANCEL",audit_adjustment_state(row, original),audit_adjustment_state(row, audit_schedule_snapshot(db, employee, dates)),actor,reason)
         db.commit()
     except Exception:
         db.rollback()
@@ -369,6 +379,7 @@ def adjustment_update(db,code,payload,actor,allowed_employees=None):
     if any(order(row)>order(old) for row in siblings):
         raise HTTPException(409,"Later adjustments depend on affected dates; create a correction")
     try:
+        original = audit_schedule_snapshot(db, employee, days)
         # Transaction-local removal lets the common validator see the schedule
         # without the old adjustment. No intermediate state is committed.
         result = db.execute(delete(t).where(t.c.adjustment_code==code,t.c.is_used==0))
@@ -381,7 +392,7 @@ def adjustment_update(db,code,payload,actor,allowed_employees=None):
             resolved = resolve_schedule(db,employee,day)
             if not resolved or resolved["assignment_code"] != old["assignment_code"]:
                 raise HTTPException(409,"Assignment cannot be resolved after edit")
-        adjustment_history(db,code,"UPDATE",old,values,actor,payload.reason)
+        adjustment_history(db,code,"UPDATE",audit_adjustment_state(old, original),audit_adjustment_state(values, audit_schedule_snapshot(db, employee, days)),actor,payload.reason)
         db.commit()
     except Exception:
         db.rollback()
