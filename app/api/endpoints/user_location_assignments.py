@@ -53,7 +53,7 @@ def put(db,name,values,filters=None):
     return db.execute(stmt.values(**data))
 
 # ESS_LOCATION_ORG_SCOPE_V3
-from app.services.management_capabilities import team_employee_codes
+from app.api.dependencies.team import team_employee_codes
 
 
 def check_members(db,actor,codes,*,allowed_employee_codes=frozenset()):
