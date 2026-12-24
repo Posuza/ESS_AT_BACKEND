@@ -19,7 +19,8 @@ from app.models.divisions import Divisions
 from app.models.site_location import SiteLocation
 from app.schemas.site_location import SiteLocationBase, SiteLocationCreate, SiteLocationUpdate
 from app.services.site_location import SiteLocationService
-from app.services.hr_workspace import build_hr_workspace, protected_company_account
+from app.services.hr_workspace import build_hr_workspace
+from app.api.dependencies.hr import protected_company_account
 
 router = APIRouter(prefix="/hr", tags=["hr_workspace"])
 
