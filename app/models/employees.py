@@ -84,6 +84,8 @@ class Employees(Base):
         nullable=True,
     )
 
+    shift_id: Mapped[int | None] = mapped_column(nullable=True)
+
     start_date: Mapped[date | None] = mapped_column(
         Date,
         nullable=True,
