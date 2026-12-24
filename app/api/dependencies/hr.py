@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app.core.db.engine import get_db
 from app.core.registries import dependencies_message as messages
 from app.models.employees import Employees
+from app.models.roles import Role
 from app.core.at_auditlog import set_audit_context
 from app.core.registries import response_helper
 from app.core.security.employee_status import is_employee_active
@@ -29,6 +30,11 @@ def hr_membership(db, actor):
         and division.division_name.strip() == "ส่วนบริหารงานบุคคล"
         and division.department_id == department.department_id
         and actor.field_id == department.field_id == division.field_id)
+
+
+def protected_company_account(db: Session, target: Employees) -> bool:
+    role = db.get(Role, target.role_id)
+    return role is None or target.role_id == 90 or role.role_name.strip().lower() in {"admin", "super admin", "hr"}
 
 
 def hr_required(func=None, *, parameter=None):
