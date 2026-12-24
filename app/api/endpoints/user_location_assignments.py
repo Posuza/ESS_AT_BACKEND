@@ -15,7 +15,6 @@ from app.api.dependencies.admin import admin_required
 from app.core import get_db
 from app.core.code_sequences import next_number, writer_lock
 from app.models.employees import Employees
-from app.models.roles import Role
 
 
 
@@ -56,9 +55,15 @@ def put(db,name,values,filters=None):
 from app.api.dependencies.team import team_employee_codes
 
 
+def members_in_scope(codes, allowed_employee_codes):
+    if allowed_employee_codes is None:
+        return True
+    members = set(codes)
+    return bool(members) and members <= allowed_employee_codes
+
+
 def check_members(db,actor,codes,*,allowed_employee_codes=frozenset()):
-    allowed=allowed_employee_codes
-    if allowed is not None and (not codes or not set(codes)<=allowed):
+    if not members_in_scope(codes, allowed_employee_codes):
         raise HTTPException(403,'Employee outside your organizational scope')
 
 def group_members_for_scope(db,code):
@@ -81,10 +86,7 @@ def group_visible(db,actor,code,*,allowed_employee_codes=frozenset()):
     allowed=allowed_employee_codes
     if allowed is None: return True
     members=group_members_for_scope(db,code)
-    return bool(members) and members<=allowed
-
-def group_readable(db,actor,code,*,allowed_employee_codes=frozenset()):
-    return group_visible(db,actor,code,allowed_employee_codes=allowed_employee_codes)
+    return members_in_scope(members, allowed)
 
 def check_group(db,actor,code,*,allowed_employee_codes=frozenset()):
     if not group_visible(db,actor,code,allowed_employee_codes=allowed_employee_codes): raise HTTPException(403,'Group outside your organizational scope')
@@ -93,7 +95,7 @@ def assignment_visible(db,actor,a,*,allowed_employee_codes=frozenset()):
     allowed=allowed_employee_codes
     if allowed is None: return True
     members=assignment_members_for_scope(db,a['assignment_code'])
-    return bool(members) and members<=allowed and group_visible(db,actor,a['group_code'],allowed_employee_codes=allowed_employee_codes)
+    return members_in_scope(members, allowed) and group_visible(db,actor,a['group_code'],allowed_employee_codes=allowed_employee_codes)
 
 def check_assignment(db,actor,code,*,allowed_employee_codes=frozenset()):
     a=assignment(db,code)
