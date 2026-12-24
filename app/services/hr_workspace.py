@@ -11,17 +11,11 @@ from app.models.departments import Department
 from app.models.divisions import Divisions
 from app.models.employees import Employees
 from app.models.fields import Field as OrganizationField
-from app.models.policy import PolicyRecord
 from app.models.positions import Position
-from app.models.roles import Role
+from app.api.dependencies.hr import protected_company_account
 from app.core.table_registry import get_table
 from app.models.site_location import SiteLocation
 from app.services.site_location import location_assigned
-
-
-def protected_company_account(db: Session, target: Employees) -> bool:
-    role = db.get(Role, target.role_id)
-    return role is None or target.role_id == 90 or role.role_name.strip().lower() in {"admin", "super admin", "hr"}
 
 
 def build_hr_workspace(db: Session, *, visible_codes: set[str] | None) -> dict:
@@ -42,7 +36,6 @@ def build_hr_workspace(db: Session, *, visible_codes: set[str] | None) -> dict:
         shift_table = get_table(db,"at_group_shift")
         from app.services.scheduling.schedule_resolver import shift_catalog_row
         shifts = [shift_catalog_row(row) for row in db.execute(select(shift_table).order_by(shift_table.c.group_shift_code)).mappings()]
-    # policies = list(db.scalars(select(PolicyRecord).order_by(PolicyRecord.policy_code))) if full_access else []
     policies = []  # Legacy governance is isolated from the core workspace.
     locations = list(db.scalars(select(SiteLocation).order_by(SiteLocation.location_id)))
     if not full_access:
