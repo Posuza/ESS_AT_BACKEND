@@ -52,7 +52,11 @@ def workspace(
     db: Session = Depends(get_db),
     actor: Employees = None,
 ) -> dict:
-    return build_hr_workspace(db, visible_codes=None)
+    editable_codes = {
+        employee.employee_code for employee in db.scalars(select(Employees))
+        if not protected_company_account(db, employee)
+    }
+    return build_hr_workspace(db, visible_codes=None, editable_codes=editable_codes)
 
 
 @router.get("/employees/{employee_code}")
