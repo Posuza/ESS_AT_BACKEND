@@ -52,12 +52,4 @@ def team_employee_codes(db, actor):
         query = query.where(Employees.division_id == actor.division_id)
     return list(db.scalars(query.order_by(Employees.employee_code)))
 
-def hr_membership(db, actor):
-    if not actor or not actor.is_active or actor.department_id != 12 or actor.division_id != 21:
-        return False
-    department, division = db.get(Department, 12), db.get(Divisions, 21)
-    return bool(department and division and department.is_active and division.is_active
-        and department.department_name.strip() == "ฝ่ายบริหารงานทั่วไป"
-        and division.division_name.strip() == "ส่วนบริหารงานบุคคล"
-        and division.department_id == department.department_id
-        and actor.field_id == department.field_id == division.field_id)
+from app.api.dependencies.hr import hr_membership
