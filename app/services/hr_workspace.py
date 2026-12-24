@@ -12,13 +12,12 @@ from app.models.divisions import Divisions
 from app.models.employees import Employees
 from app.models.fields import Field as OrganizationField
 from app.models.positions import Position
-from app.api.dependencies.hr import protected_company_account
 from app.core.table_registry import get_table
 from app.models.site_location import SiteLocation
 from app.services.site_location import location_assigned
 
 
-def build_hr_workspace(db: Session, *, visible_codes: set[str] | None) -> dict:
+def build_hr_workspace(db: Session, *, visible_codes: set[str] | None, editable_codes: set[str] | None = None) -> dict:
     full_access = visible_codes is None
     departments = list(db.scalars(select(Department).order_by(Department.department_name)))
     divisions = list(db.scalars(select(Divisions).order_by(Divisions.division_name)))
@@ -27,7 +26,7 @@ def build_hr_workspace(db: Session, *, visible_codes: set[str] | None) -> dict:
         employee_query = employee_query.where(Employees.employee_code.in_(visible_codes))
     employees = list(db.scalars(employee_query))
     def can_update(target: Employees) -> bool:
-        return full_access and not protected_company_account(db, target)
+        return editable_codes is not None and target.employee_code in editable_codes
     fields = list(db.scalars(select(OrganizationField).order_by(OrganizationField.field_name)))
     positions = list(db.scalars(select(Position).order_by(Position.position_name)))
     # The team workspace is scoped to employees; canonical catalogs have their own access rules.
