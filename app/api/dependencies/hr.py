@@ -11,12 +11,24 @@ from app.core.security.employee_status import is_employee_active
 from app.core.security.request_actor import extract_actor_employee_code
 from .common.decorator_support import optional_decorator
 
-from app.services.management_capabilities import hr_membership
+from app.models.departments import Department
+from app.models.divisions import Divisions
 
 
 
 HR_DEPARTMENT_ID = 12
 HR_DIVISION_ID = 21
+
+
+def hr_membership(db, actor):
+    if not actor or not actor.is_active or actor.department_id != HR_DEPARTMENT_ID or actor.division_id != HR_DIVISION_ID:
+        return False
+    department, division = db.get(Department, HR_DEPARTMENT_ID), db.get(Divisions, HR_DIVISION_ID)
+    return bool(department and division and department.is_active and division.is_active
+        and department.department_name.strip() == "ฝ่ายบริหารงานทั่วไป"
+        and division.division_name.strip() == "ส่วนบริหารงานบุคคล"
+        and division.department_id == department.department_id
+        and actor.field_id == department.field_id == division.field_id)
 
 
 def hr_required(func=None, *, parameter=None):
