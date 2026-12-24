@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.admin import admin_required
-from app.services.management_capabilities import position_scope
+from app.api.dependencies.team import position_scope
 from app.core import get_db
 from app.models.employees import Employees
 from app.models.positions import Position
