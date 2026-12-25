@@ -326,6 +326,15 @@ def adjustment_cancel(db,code,reason,actor,allowed_employees=None):
             raise HTTPException(409,"Only future unused adjustments may be cancelled")
         dates.add(day)
     ensure_schedule_unused(db,employee,days=dates)
+    keys = {row["from_calendar_item_code"],row["to_calendar_item_code"]}-{None}
+    siblings = db.execute(select(t).where(t.c.assignment_code==row["assignment_code"],
+        t.c.adjustment_code!=code,
+        or_(t.c.from_calendar_item_code.in_(keys),t.c.to_calendar_item_code.in_(keys)))).mappings().all()
+    def order(item):
+        key = str(item["adjustment_code"])
+        return (str(item["created_at"] or ""),int(key[3:]) if key.startswith("ADJ") and key[3:].isdigit() else 0,key)
+    if any(order(item)>order(row) for item in siblings):
+        raise HTTPException(409,"Later adjustments depend on affected dates; cancel them first")
     try:
         original = audit_schedule_snapshot(db, employee, dates)
         result = db.execute(delete(t).where(t.c.adjustment_code==code,t.c.is_used==0))
