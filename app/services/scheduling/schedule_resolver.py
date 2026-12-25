@@ -152,6 +152,30 @@ def apply_adjustments(code, work, overtime, adjustments, *, flexible=False, retu
     return work, overtime
 
 
+def adjustment_fits_master(row, masters):
+    """Both sides must fit the current master; never rewrite stored adjustments."""
+    kind = row["adjustment_type"]
+    for side in ("from", "to"):
+        code = row.get(side + "_calendar_item_code")
+        if not code:
+            continue
+        master = masters.get(code)
+        if not master or not master["base_day_type"].startswith("WORK_"):
+            return False
+        a, b = dt(row.get(side + "_start_at")), dt(row.get(side + "_end_at"))
+        if kind.startswith("OT_"):
+            if a is None and b is None:
+                if master["base_ot_type"] != "FLEXIBLE":
+                    return False
+                continue
+            periods = master["base_overtime_periods"]
+        else:
+            periods = master["base_work_periods"]
+        if a is None or b is None or not any(dt(p["start_at"]) <= a < b <= dt(p["end_at"]) for p in periods):
+            return False
+    return True
+
+
 def _resolve_schedule(db, employee_code: str, work_date: date, *, base_only=False):
     assignments = get_table(db, "at_employee_group_assignment")
     groups = get_table(db, "at_employee_group")
@@ -223,7 +247,16 @@ def _resolve_schedule(db, employee_code: str, work_date: date, *, base_only=Fals
     base_work = list(work)
     base_overtime = list(overtime)
     base_flexible = flexible
-    work, overtime, ot_type = apply_adjustments(code, work, overtime, changes, flexible=flexible, return_mode=True)
+    masters = {}
+    if changes:
+        linked = {r[k] for r in changes for k in ("from_calendar_item_code","to_calendar_item_code") if r[k]}
+        for linked_code, linked_date in db.execute(select(calendar.c.calendar_item_code, calendar.c.work_date).where(calendar.c.calendar_item_code.in_(linked))).all():
+            master = _resolve_schedule(db, employee_code, date.fromisoformat(str(linked_date)), base_only=True)
+            if master and master["calendar_item_code"] == linked_code:
+                masters[linked_code] = master
+    applicable = [r for r in changes if adjustment_fits_master(r, masters)]
+    inactive = {r["adjustment_code"] for r in changes} - {r["adjustment_code"] for r in applicable}
+    work, overtime, ot_type = apply_adjustments(code, work, overtime, applicable, flexible=flexible, return_mode=True)
     removed = list(base_work)
     for a,b in work:
         removed = subtract(removed,a,b)
@@ -253,6 +286,10 @@ def _resolve_schedule(db, employee_code: str, work_date: date, *, base_only=Fals
         inbound = (source if kind == "OFF_DAY_SWAP" else target)
         is_swap = bool(row["from_date"] and row["to_date"] and row["from_date"] != row["to_date"])
         working, nonworking = [], []
+        row["master_compatible"] = row["adjustment_code"] not in inactive
+        if not row["master_compatible"]:
+            row.update(effective_work_periods=[], effective_non_working_periods=[], is_effective=False, is_editable=False)
+            continue
         if inbound and kind in {"DAY_SWAP","TIME_SWAP","SHIFT_SWAP","TIME_CHANGE","OFF_DAY_SWAP"}:
             prefix = "from" if kind == "OFF_DAY_SWAP" else "to"
             working, remaining_work = claim(remaining_work,dt(row[prefix+"_start_at"]),dt(row[prefix+"_end_at"]))
@@ -302,7 +339,7 @@ def _resolve_schedule(db, employee_code: str, work_date: date, *, base_only=Fals
         "shift_name": shift["shift_name"] if shift else None,
         "base_day_type": item["day_type"],
         "day_type": "WORK" if work or overtime else (
-            item["day_type"] if not changes else "OFF"),
+            item["day_type"] if not applicable else "OFF"),
         "work_periods": intervals(work), "overtime_periods": intervals(overtime),
         "base_work_periods": intervals(base_work), "base_overtime_periods": intervals(base_overtime),
         "base_ot_type": "FLEXIBLE" if base_flexible else ("FIXED" if base_overtime else "NONE"),
@@ -312,7 +349,7 @@ def _resolve_schedule(db, employee_code: str, work_date: date, *, base_only=Fals
         "ot_duration": sum(int((b-a).total_seconds()//60) for a,b in overtime) if ot_type == "FIXED" else None,
         "flexible_ot_start_at": work[-1][1].isoformat() if ot_type == "FLEXIBLE" else None,
         "adjustment_codes": [r["adjustment_code"] for r in changes],
-        "source": "ADJUSTMENT" if changes else "CALENDAR",
+        "source": "ADJUSTMENT" if applicable else "CALENDAR",
         "attendance_rules_configured": False,
     }
 
