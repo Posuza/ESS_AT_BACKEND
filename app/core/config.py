@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     APP_HOST: str = "127.0.0.1"
     APP_PORT: int = 8009
     APP_ENV: str = "development"
+    # DEV_SIMULATION: REMOVE BEFORE PRODUCTION
+    ENABLE_TIME_SIMULATION: bool = False
 
     FRONTEND_ORIGIN: str = "http://localhost:5173"
     MEDIA_STORAGE_PATH: str = ""
