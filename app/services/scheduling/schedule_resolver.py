@@ -231,6 +231,46 @@ def _resolve_schedule(db, employee_code: str, work_date: date, *, base_only=Fals
     linked_dates = dict(db.execute(select(calendar.c.calendar_item_code,calendar.c.work_date).where(calendar.c.calendar_item_code.in_(linked_codes))).all()) if linked_codes else {}
     details = [{**{k:(v.isoformat() if isinstance(v,(date,datetime)) else v) for k,v in r.items()}, "from_date":str(linked_dates.get(r["from_calendar_item_code"])) if r["from_calendar_item_code"] in linked_dates else None,
                 "to_date":str(linked_dates.get(r["to_calendar_item_code"])) if r["to_calendar_item_code"] in linked_dates else None} for r in changes]
+    # Attribute final periods to the latest applicable adjustment first.
+    # Keep raw adjustment records intact for audit and replay.
+    remaining_work, remaining_removed = list(work), list(removed)
+    def sequence(row):
+        key = str(row["adjustment_code"])
+        return (str(row.get("created_at") or ""), int(key[3:]) if key.startswith("ADJ") and key[3:].isdigit() else 0, key)
+    def claim(periods, a, b):
+        if a is None or b is None:
+            return [], periods
+        matched = [(max(x,a),min(y,b)) for x,y in periods if max(x,a)<min(y,b)]
+        return matched, subtract(periods,a,b)
+    def serialize(values):
+        return [{"start_at":a.isoformat(),"end_at":b.isoformat()} for a,b in values]
+    details.sort(key=sequence)
+    for index in range(len(details)-1,-1,-1):
+        row = details[index]
+        kind = row["adjustment_type"]
+        source = row["from_calendar_item_code"] == code
+        target = row["to_calendar_item_code"] == code
+        inbound = (source if kind == "OFF_DAY_SWAP" else target)
+        is_swap = bool(row["from_date"] and row["to_date"] and row["from_date"] != row["to_date"])
+        working, nonworking = [], []
+        if inbound and kind in {"DAY_SWAP","TIME_SWAP","SHIFT_SWAP","TIME_CHANGE","OFF_DAY_SWAP"}:
+            prefix = "from" if kind == "OFF_DAY_SWAP" else "to"
+            working, remaining_work = claim(remaining_work,dt(row[prefix+"_start_at"]),dt(row[prefix+"_end_at"]))
+        if (source and kind in {"LEAVE","DAY_SWAP","TIME_SWAP","SHIFT_SWAP","TIME_CHANGE"}) or (target and kind == "OFF_DAY_SWAP"):
+            prefix = "to" if kind == "OFF_DAY_SWAP" else "from"
+            nonworking, remaining_removed = claim(remaining_removed,dt(row[prefix+"_start_at"]),dt(row[prefix+"_end_at"]))
+        row["effective_work_periods"] = serialize(working)
+        row["effective_non_working_periods"] = serialize(nonworking)
+        row["is_effective"] = bool(working or nonworking or kind.startswith("OT_"))
+        keys = {row["from_calendar_item_code"],row["to_calendar_item_code"]}-{None}
+        row["is_editable"] = not row["is_used"] and not any(
+            keys.intersection({later["from_calendar_item_code"],later["to_calendar_item_code"]})
+            for later in details[index+1:])
+    # A remaining partial leave displays its retained working time.
+    for row in reversed(details):
+        if row["effective_non_working_periods"] and row["adjustment_type"] in {"LEAVE","DAY_SWAP","TIME_SWAP","SHIFT_SWAP","OFF_DAY_SWAP"}:
+            row["effective_work_periods"] += serialize(remaining_work)
+            break
     half_options = {}
     if shift and shift["work_period"] == "FULL":
         suffix = "-FULL-" + shift["version"]
