@@ -168,3 +168,9 @@ app.include_router(
     api_router,
     prefix="/api",
 )
+
+# DEV_SIMULATION: REMOVE BEFORE PRODUCTION
+from app.core.clock import simulation_enabled
+if simulation_enabled():
+    from app.core.dev_clock_api import router as dev_clock_router
+    app.include_router(dev_clock_router, prefix="/api")
