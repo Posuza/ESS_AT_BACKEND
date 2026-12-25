@@ -10,7 +10,7 @@ from app.models.employees import Employees
 from .group_configuration import now
 # DEV_SIMULATION: REMOVE BEFORE PRODUCTION
 from app.core.clock import business_today
-from .schedule_resolver import resolve_schedule, dt
+from .schedule_resolver import resolve_schedule, dt, adjustment_fits_master, _resolve_schedule
 
 def one(db, table, key, value):
     row = db.execute(select(table).where(table.c[key] == value)).mappings().first()
@@ -210,6 +210,9 @@ def validate_adjustment(db,payload,allowed_employees=None):
         if day < business_today():
             raise HTTPException(409,"Retroactive adjustments are not supported")
         dates[code] = day
+    masters = {code: _resolve_schedule(db, employee, day, base_only=True) for code, day in dates.items()}
+    if not adjustment_fits_master(payload.model_dump(), masters):
+        raise HTTPException(409, "Adjustment must fit the current master working periods")
     ensure_schedule_unused(db,employee,days=set(dates.values()))
     for code,start,end in ((payload.from_calendar_item_code,payload.from_start_at,payload.from_end_at),
                            (payload.to_calendar_item_code,payload.to_start_at,payload.to_end_at)):
