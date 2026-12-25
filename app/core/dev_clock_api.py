@@ -3,12 +3,12 @@ import json
 import os
 import tempfile
 from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from app.api.dependencies.admin import admin_required
 from app.core.clock import CLOCK_FILE, business_now, simulation_enabled
 
-router = APIRouter(prefix="/dev/clock", dependencies=[Depends(admin_required())])
+router = APIRouter(prefix="/dev/clock")
 
 class ClockInput(BaseModel):
     simulated_datetime: str
@@ -28,12 +28,17 @@ def save(value):
         if os.path.exists(path):
             os.unlink(path)
 
-@router.get("")
-def read_clock():
-    require_enabled()
+def clock_response():
     return {"now": business_now().isoformat(timespec="minutes")}
 
+@router.get("")
+@admin_required
+def read_clock():
+    require_enabled()
+    return clock_response()
+
 @router.put("")
+@admin_required
 def set_clock(payload: ClockInput):
     require_enabled()
     try:
@@ -41,10 +46,11 @@ def set_clock(payload: ClockInput):
     except ValueError:
         raise HTTPException(422, "Expected YYYY-MM-DDTHH:MM")
     save(value.strftime("%Y-%m-%dT%H:%M"))
-    return read_clock()
+    return clock_response()
 
 @router.delete("")
+@admin_required
 def reset_clock():
     require_enabled()
     save(None)
-    return read_clock()
+    return clock_response()
