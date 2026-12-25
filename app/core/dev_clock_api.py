@@ -1,0 +1,50 @@
+# DEV_SIMULATION: REMOVE BEFORE PRODUCTION
+import json
+import os
+import tempfile
+from datetime import datetime
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from app.api.dependencies.admin import admin_required
+from app.core.clock import CLOCK_FILE, business_now, simulation_enabled
+
+router = APIRouter(prefix="/dev/clock", dependencies=[Depends(admin_required())])
+
+class ClockInput(BaseModel):
+    simulated_datetime: str
+
+def require_enabled():
+    if not simulation_enabled():
+        raise HTTPException(404, "Development clock disabled")
+
+def save(value):
+    CLOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=CLOCK_FILE.parent, delete=False) as f:
+        path = f.name
+        json.dump({"enabled": value is not None, "simulated_datetime": value, "timezone": "Asia/Bangkok"}, f)
+    try:
+        os.replace(path, CLOCK_FILE)
+    finally:
+        if os.path.exists(path):
+            os.unlink(path)
+
+@router.get("")
+def read_clock():
+    require_enabled()
+    return {"now": business_now().isoformat(timespec="minutes")}
+
+@router.put("")
+def set_clock(payload: ClockInput):
+    require_enabled()
+    try:
+        value = datetime.strptime(payload.simulated_datetime, "%Y-%m-%dT%H:%M")
+    except ValueError:
+        raise HTTPException(422, "Expected YYYY-MM-DDTHH:MM")
+    save(value.strftime("%Y-%m-%dT%H:%M"))
+    return read_clock()
+
+@router.delete("")
+def reset_clock():
+    require_enabled()
+    save(None)
+    return read_clock()
