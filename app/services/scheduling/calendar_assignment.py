@@ -8,6 +8,8 @@ from app.core.table_registry import get_table
 from app.core.code_sequences import writer_lock
 from app.models.employees import Employees
 from .group_configuration import now
+# DEV_SIMULATION: REMOVE BEFORE PRODUCTION
+from app.core.clock import business_today
 from .schedule_resolver import resolve_schedule, dt
 
 def one(db, table, key, value):
@@ -50,9 +52,13 @@ def calendar_members(db, group_code, day):
 
 
 def calendar_guard(db, payload, *, existing=None):
-    if payload.work_date < now().date():
+    # ORIGINAL: if payload.work_date < now().date():
+    # DEV_SIMULATION: REMOVE BEFORE PRODUCTION
+    if payload.work_date < business_today():
         raise HTTPException(409, "Past calendar dates are immutable")
-    if existing is not None and payload.work_date <= now().date():
+    # ORIGINAL: if existing is not None and payload.work_date <= now().date():
+    # DEV_SIMULATION: REMOVE BEFORE PRODUCTION
+    if existing is not None and payload.work_date <= business_today():
         raise HTTPException(409, "Only future calendar dates may be edited")
     g = get_table(db, "at_employee_group")
     s = get_table(db, "at_group_shift")
@@ -151,7 +157,9 @@ def assignment_create(db,payload,actor):
         raise HTTPException(404,"Active employee not found")
     if not one(db,g,"employee_group_code",payload.employee_group_code)["is_active"]:
         raise HTTPException(409,"Inactive group")
-    if payload.effective_at.date() < now().date():
+    # ORIGINAL: if payload.effective_at.date() < now().date():
+    # DEV_SIMULATION: REMOVE BEFORE PRODUCTION
+    if payload.effective_at.date() < business_today():
         raise HTTPException(409,"Retroactive assignment changes are not supported")
     ensure_schedule_unused(db,payload.employee_code,from_date=payload.effective_at.date())
     rows = db.execute(select(a).where(a.c.employee_code == payload.employee_code)).mappings().all()
@@ -197,7 +205,9 @@ def validate_adjustment(db,payload,allowed_employees=None):
         stamp = datetime.combine(day,time.min)
         if item["employee_group_code"] != assignment["employee_group_code"] or not assignment["is_active"] or dt(assignment["effective_at"])>stamp or (assignment["terminated_at"] and dt(assignment["terminated_at"])<=stamp):
             raise HTTPException(409,"Calendar outside effective assignment")
-        if day < now().date():
+        # ORIGINAL: if day < now().date():
+        # DEV_SIMULATION: REMOVE BEFORE PRODUCTION
+        if day < business_today():
             raise HTTPException(409,"Retroactive adjustments are not supported")
         dates[code] = day
     ensure_schedule_unused(db,employee,days=set(dates.values()))
@@ -221,7 +231,9 @@ def validate_adjustment(db,payload,allowed_employees=None):
     if payload.adjustment_type == "OFF_DAY_SWAP":
         # Both future dates are resolved; historical worked date is untouched.
         # Require a prior day swap (or its correction) that granted this day off.
-        if any(day <= now().date() for day in dates.values()):
+        # ORIGINAL: if any(day <= now().date() for day in dates.values()):
+        # DEV_SIMULATION: REMOVE BEFORE PRODUCTION
+        if any(day <= business_today() for day in dates.values()):
             raise HTTPException(409,"Off-day replacement requires two future dates")
         source = payload.from_calendar_item_code
         prior = db.execute(select(t).where(
@@ -322,7 +334,9 @@ def adjustment_cancel(db,code,reason,actor,allowed_employees=None):
         day = datetime.fromisoformat(str(item["work_date"])).date()
         # Until attendance integration marks is_used, prohibit changes to days
         # already started; otherwise an existing punch could lose its schedule.
-        if day <= now().date():
+        # ORIGINAL: if day <= now().date():
+        # DEV_SIMULATION: REMOVE BEFORE PRODUCTION
+        if day <= business_today():
             raise HTTPException(409,"Only future unused adjustments may be cancelled")
         dates.add(day)
     ensure_schedule_unused(db,employee,days=dates)
@@ -375,7 +389,9 @@ def adjustment_update(db,code,payload,actor,allowed_employees=None):
     for key in keys:
         item = one(db,c,"calendar_item_code",key)
         day = datetime.fromisoformat(str(item["work_date"])).date()
-        if day <= now().date():
+        # ORIGINAL: if day <= now().date():
+        # DEV_SIMULATION: REMOVE BEFORE PRODUCTION
+        if day <= business_today():
             raise HTTPException(409,"Only future unused adjustments may be edited")
         days.add(day)
     ensure_schedule_unused(db,employee,days=days)
