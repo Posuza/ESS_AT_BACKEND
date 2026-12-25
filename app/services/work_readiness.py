@@ -1,5 +1,6 @@
 """Append-only per-work-date readiness history in Bangkok time."""
 from __future__ import annotations
+from app.core.clock import business_now
 
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
@@ -19,7 +20,8 @@ BANGKOK = ZoneInfo("Asia/Bangkok")
 
 
 def bangkok_now() -> datetime:
-    return datetime.now(BANGKOK)
+    # DEV_SIMULATION: REMOVE BEFORE PRODUCTION — ORIGINAL: return datetime.now(BANGKOK)
+    return business_now().replace(tzinfo=BANGKOK)
 
 
 def _local_naive(value: datetime) -> datetime:
