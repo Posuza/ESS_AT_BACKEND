@@ -2,7 +2,6 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 # DEV_SIMULATION: REMOVE BEFORE PRODUCTION
-import os
 import json
 from pathlib import Path
 from app.core.config import settings
@@ -11,7 +10,7 @@ from app.core.config import settings
 CLOCK_FILE = Path(__file__).resolve().parent.parent / "development" / "simulation_clock.json"
 
 def simulation_enabled():
-    return settings.APP_ENV.lower() == "development" and os.getenv("ENABLE_TIME_SIMULATION") == "true"
+    return settings.APP_ENV.lower() == "development" and settings.ENABLE_TIME_SIMULATION
 
 def real_now() -> datetime:
     return datetime.now(ZoneInfo("Asia/Bangkok")).replace(tzinfo=None)
