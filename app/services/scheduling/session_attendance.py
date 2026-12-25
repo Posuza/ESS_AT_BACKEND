@@ -1,6 +1,7 @@
 """Published-session selection for self-service attendance (Bangkok local time)."""
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
+from app.core.clock import business_now
 from fastapi import HTTPException
 from sqlalchemy import select
 from app.models.time_record import TimeRecord
@@ -11,7 +12,9 @@ from app.services.attendance_window import build_recording_window
 
 
 def now_local():
-    return datetime.now(ZoneInfo('Asia/Bangkok')).replace(tzinfo=None)
+    # DEV_SIMULATION: REMOVE BEFORE PRODUCTION
+    # ORIGINAL: return datetime.now(ZoneInfo('Asia/Bangkok')).replace(tzinfo=None)
+    return business_now()
 
 
 def selected_plan(db, employee, day=None, session_id=None, now=None):
