@@ -1,4 +1,5 @@
 from __future__ import annotations
+from app.core.clock import business_now
 
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -64,7 +65,8 @@ class TimeCheckoutService:
         if record.schedule_session_id is None:
             TimeRecordService._validate_checkout_after_checkin(record, payload.checkout)
         window = build_recording_window(db, plan)
-        server_now = datetime.now(ZoneInfo("Asia/Bangkok")).replace(tzinfo=None)
+        # DEV_SIMULATION: REMOVE BEFORE PRODUCTION — ORIGINAL: server_now = datetime.now(ZoneInfo("Asia/Bangkok")).replace(tzinfo=None)
+        server_now = business_now()
         if not window.checkout_open <= server_now <= window.checkout_close:
             raise HTTPException(status_code=403, detail="Checkout is outside the current shift window")
         # Reject immediate repeat submissions using the actual checkout events.
