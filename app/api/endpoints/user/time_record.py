@@ -1,6 +1,7 @@
 # app/api/endpoints/time_record.py
 
 from __future__ import annotations
+from app.core.clock import business_now
 from app.api.dependencies.employee import employee_required
 from app.core.at_auditlog import audit_event, dedicated_history
 from app.core.registries.service import at_audit_message as audit_messages
@@ -64,7 +65,8 @@ def get_attendance_eligibility(
 ) -> dict:
     """Read-only check-in/out preflight; write endpoints validate again."""
     _require_owner(employee_code, current_employee)
-    now = datetime.now(ZoneInfo("Asia/Bangkok")).replace(tzinfo=None)
+    # DEV_SIMULATION: REMOVE BEFORE PRODUCTION — ORIGINAL: now = datetime.now(ZoneInfo("Asia/Bangkok")).replace(tzinfo=None)
+    now = business_now()
     if emp_shift_code is not None and schedule_session_id is not None and emp_shift_code != schedule_session_id:
         raise HTTPException(422, "Conflicting employee shift codes")
     schedule_session_id = emp_shift_code or schedule_session_id
