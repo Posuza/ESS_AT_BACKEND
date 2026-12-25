@@ -5,7 +5,7 @@ import tempfile
 from datetime import datetime
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from app.api.dependencies.admin import admin_required
+from app.api.dependencies.employee import employee_required
 from app.core.clock import CLOCK_FILE, business_now, simulation_enabled
 
 router = APIRouter(prefix="/dev/clock")
@@ -32,13 +32,13 @@ def clock_response():
     return {"now": business_now().isoformat(timespec="minutes")}
 
 @router.get("")
-@admin_required
+@employee_required
 def read_clock():
     require_enabled()
     return clock_response()
 
 @router.put("")
-@admin_required
+@employee_required
 def set_clock(payload: ClockInput):
     require_enabled()
     try:
@@ -49,7 +49,7 @@ def set_clock(payload: ClockInput):
     return clock_response()
 
 @router.delete("")
-@admin_required
+@employee_required
 def reset_clock():
     require_enabled()
     save(None)
