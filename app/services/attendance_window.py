@@ -66,7 +66,7 @@ def group_window_snapshot(work_date, periods, overtime, duration_type):
     opened = min([start]+[datetime.fromisoformat(p["start_at"]) for p in overtime]) - timedelta(minutes=PRE_CHECKIN_MINUTES)
     closed = cutoff - timedelta(microseconds=1)
     return {"attendance_rules_configured": True,
-            "checkin_open_at": opened.isoformat(), "checkin_close_at": closed.isoformat(),
+            "checkin_open_at": opened.isoformat(), "checkin_close_at": (end - timedelta(microseconds=1)).isoformat(),
             "checkout_open_at": opened.isoformat(), "checkout_close_at": closed.isoformat()}
 
 
