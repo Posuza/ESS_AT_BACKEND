@@ -268,11 +268,34 @@ def validate_adjustment(db,payload,allowed_employees=None):
     return employee, dates
 
 def audit_schedule_snapshot(db, employee, days):
-    return {day.isoformat(): resolve_schedule(db, employee, day) for day in sorted(set(days))}
+    snapshots = {}
+    for day in sorted(set(days)):
+        resolved = resolve_schedule(db, employee, day)
+        if resolved is None:
+            snapshots[day.isoformat()] = None
+            continue
+        state = dict(resolved)
+        for key, periods_key in (("working_minutes", "work_periods"),
+                                 ("non_working_minutes", "non_working_periods"),
+                                 ("base_working_minutes", "base_work_periods"),
+                                 ("overtime_minutes", "overtime_periods")):
+            state[key] = sum(int((dt(p["end_at"]) - dt(p["start_at"])).total_seconds() // 60)
+                             for p in state.get(periods_key, []))
+        snapshots[day.isoformat()] = state
+    return snapshots
 
 
 def audit_adjustment_state(row, schedules):
-    return {**dict(row), "resolved_schedules": schedules}
+    state = dict(row) if row is not None else {}
+    if state:
+        reason = str(state.get("reason") or "")
+        if state.get("adjustment_type") == "LEAVE":
+            leave_reason, separator, remark = reason.partition(" · ")
+            state["leave_reason"] = leave_reason
+            state["remark"] = remark if separator else ""
+        else:
+            state["remark"] = reason
+    return {**state, "resolved_schedules": schedules}
 
 
 def adjustment_create(db,payload,actor,allowed_employees=None):
@@ -291,7 +314,7 @@ def adjustment_create(db,payload,actor,allowed_employees=None):
             resolve_schedule(db,employee,day)
         db.execute(update(a).where(a.c.assignment_code==payload.assignment_code).values(
             is_used=1,updated_by=actor,updated_at=now()))
-        adjustment_history(db, v["adjustment_code"], "CREATE", audit_adjustment_state(v, original), audit_adjustment_state(v, audit_schedule_snapshot(db, employee, dates.values())), actor, payload.reason)
+        adjustment_history(db, v["adjustment_code"], "CREATE", audit_adjustment_state(None, original), audit_adjustment_state(v, audit_schedule_snapshot(db, employee, dates.values())), actor, payload.reason)
         db.commit()
     except Exception:
         db.rollback()
@@ -361,7 +384,7 @@ def adjustment_cancel(db,code,reason,actor,allowed_employees=None):
             resolved = resolve_schedule(db,employee,day)
             if not resolved or resolved["assignment_code"] != row["assignment_code"]:
                 raise HTTPException(409,"Assignment cannot be resolved after cancellation")
-        adjustment_history(db,code,"CANCEL",audit_adjustment_state(row, original),audit_adjustment_state(row, audit_schedule_snapshot(db, employee, dates)),actor,reason)
+        adjustment_history(db,code,"CANCEL",audit_adjustment_state(row, original),audit_adjustment_state(None, audit_schedule_snapshot(db, employee, dates)),actor,reason)
         db.commit()
     except Exception:
         db.rollback()
@@ -420,7 +443,7 @@ def adjustment_update(db,code,payload,actor,allowed_employees=None):
             resolved = resolve_schedule(db,employee,day)
             if not resolved or resolved["assignment_code"] != old["assignment_code"]:
                 raise HTTPException(409,"Assignment cannot be resolved after edit")
-        adjustment_history(db,code,"UPDATE",audit_adjustment_state(old, original),audit_adjustment_state(values, audit_schedule_snapshot(db, employee, days)),actor,payload.reason)
+        adjustment_history(db,code,"UPDATE",audit_adjustment_state(old, original),audit_adjustment_state({**old, **values}, audit_schedule_snapshot(db, employee, days)),actor,payload.reason)
         db.commit()
     except Exception:
         db.rollback()
