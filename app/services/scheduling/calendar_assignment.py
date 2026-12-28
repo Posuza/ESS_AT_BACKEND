@@ -9,7 +9,7 @@ from app.core.code_sequences import writer_lock
 from app.models.employees import Employees
 from .group_configuration import now
 # DEV_SIMULATION: REMOVE BEFORE PRODUCTION
-from app.core.clock import business_today
+from app.core.clock import business_now, business_today
 from .schedule_resolver import resolve_schedule, dt, adjustment_fits_master, _resolve_schedule
 
 def one(db, table, key, value):
@@ -191,6 +191,9 @@ def assignment_create(db,payload,actor):
 
 def validate_adjustment(db,payload,allowed_employees=None):
     writer_lock(db)
+    # Same minute precision as the time picker; authoritative Bangkok clock
+    # also honors development time simulation.
+    current_minute = business_now().replace(second=0, microsecond=0)
     a = get_table(db,"at_employee_group_assignment")
     c = get_table(db,"at_calendar_item")
     t = get_table(db,"at_emp_shift_adjustment")
@@ -207,12 +210,17 @@ def validate_adjustment(db,payload,allowed_employees=None):
             raise HTTPException(409,"Calendar outside effective assignment")
         # ORIGINAL: if day < now().date():
         # DEV_SIMULATION: REMOVE BEFORE PRODUCTION
-        if day < business_today():
+        if day < current_minute.date():
             raise HTTPException(409,"Retroactive adjustments are not supported")
         dates[code] = day
     masters = {code: _resolve_schedule(db, employee, day, base_only=True) for code, day in dates.items()}
     if not adjustment_fits_master(payload.model_dump(), masters):
         raise HTTPException(409, "Adjustment must fit the current master working periods")
+    # Both sides of a timed adjustment must be prospective. This also covers
+    # full/half-day presets and requests sent directly to the API.
+    for start in (payload.from_start_at, payload.to_start_at):
+        if start is not None and start < current_minute:
+            raise HTTPException(409, "Adjustment start time cannot be in the past")
     ensure_schedule_unused(db,employee,days=set(dates.values()))
     for code,start,end in ((payload.from_calendar_item_code,payload.from_start_at,payload.from_end_at),
                            (payload.to_calendar_item_code,payload.to_start_at,payload.to_end_at)):
@@ -236,7 +244,7 @@ def validate_adjustment(db,payload,allowed_employees=None):
         # Require a prior day swap (or its correction) that granted this day off.
         # ORIGINAL: if any(day <= now().date() for day in dates.values()):
         # DEV_SIMULATION: REMOVE BEFORE PRODUCTION
-        if any(day <= business_today() for day in dates.values()):
+        if any(day <= current_minute.date() for day in dates.values()):
             raise HTTPException(409,"Off-day replacement requires two future dates")
         source = payload.from_calendar_item_code
         prior = db.execute(select(t).where(
