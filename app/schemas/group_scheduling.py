@@ -130,11 +130,10 @@ class AdjustmentCreate(Input):
 
 
 class AdjustmentCancel(Input):
-    reason: str = Field(min_length=3,max_length=2000)
+    # Cancellation needs no new reason. Older callers may still send a note.
+    reason: str = Field(default="", max_length=2000)
 
     @model_validator(mode="after")
-    def validate_reason(self):
+    def normalize_reason(self):
         self.reason = self.reason.strip()
-        if len(self.reason)<3:
-            raise ValueError("Cancellation reason required")
         return self

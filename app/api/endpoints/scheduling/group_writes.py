@@ -85,22 +85,22 @@ from app.services.scheduling.calendar_assignment import adjustment_cancel
 
 @router.post("/hr/catalog/emp-shift-adjustments/{code}/cancel")
 @hr_required(parameter="actor")
-def hr_cancel_adjustment(code: str, payload: AdjustmentCancel,
+def hr_cancel_adjustment(code: str, payload: AdjustmentCancel | None = None,
                       db: Session = Depends(get_db), actor: Employees = None):
     mode = "hr"
 
-    return adjustment_cancel(db,code,payload.reason,actor.employee_code,
+    return adjustment_cancel(db,code,payload.reason if payload else "",actor.employee_code,
                              team_codes(db,actor) if mode=="team" else None)
 
 
 
 @router.post("/team/catalog/emp-shift-adjustments/{code}/cancel")
 @team_required(parameter="actor")
-def team_cancel_adjustment(code: str, payload: AdjustmentCancel,
+def team_cancel_adjustment(code: str, payload: AdjustmentCancel | None = None,
                       db: Session = Depends(get_db), actor: Employees = None):
     mode = "team"
 
-    return adjustment_cancel(db,code,payload.reason,actor.employee_code,
+    return adjustment_cancel(db,code,payload.reason if payload else "",actor.employee_code,
                              team_codes(db,actor) if mode=="team" else None)
 
 
