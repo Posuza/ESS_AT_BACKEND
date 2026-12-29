@@ -8,6 +8,7 @@ from app.core.table_registry import get_table
 from app.core.code_sequences import writer_lock
 from app.models.employees import Employees
 from .group_configuration import now
+from .leave_records import independent_leave_day, linked_adjustments, schedule_has_checkout
 # DEV_SIMULATION: REMOVE BEFORE PRODUCTION
 from app.core.clock import business_now, business_today
 from .schedule_resolver import (resolve_schedule, dt, adjustment_fits_master, _resolve_schedule,
@@ -61,8 +62,9 @@ def calendar_guard(db, payload, *, existing=None):
         code = existing["calendar_item_code"]
         if db.execute(select(adj.c.adjustment_code).where(or_(
             adj.c.from_calendar_item_code == code,
-            adj.c.to_calendar_item_code == code)).limit(1)).first():
-            raise HTTPException(409,"Calendar date has individual adjustments")
+            adj.c.to_calendar_item_code == code),
+            adj.c.adjustment_type != "LEAVE").limit(1)).first():
+            raise HTTPException(409,"Calendar date has dependent swap or OT adjustments")
     members = calendar_members(db,payload.employee_group_code,payload.work_date)
     for employee in members:
         ensure_schedule_unused(db,employee,days={payload.work_date})
@@ -181,7 +183,7 @@ def assignment_create(db,payload,actor):
     db.commit()
     return v
 
-def validate_adjustment(db,payload,allowed_employees=None):
+def validate_adjustment(db,payload,allowed_employees=None,*,hr_correction=False):
     writer_lock(db)
     # Same minute precision as the time picker; authoritative Bangkok clock
     # also honors development time simulation.
@@ -202,10 +204,32 @@ def validate_adjustment(db,payload,allowed_employees=None):
             raise HTTPException(409,"Calendar outside effective assignment")
         # ORIGINAL: if day < now().date():
         # DEV_SIMULATION: REMOVE BEFORE PRODUCTION
-        if day < current_minute.date():
-            raise HTTPException(409,"Retroactive adjustments are not supported")
         dates[code] = day
     masters = {code: _resolve_schedule(db, employee, day, base_only=True) for code, day in dates.items()}
+    if payload.adjustment_type == "LEAVE":
+        code = payload.from_calendar_item_code
+        day = dates[code]
+        master = masters[code]
+        rows = linked_adjustments(db,payload.assignment_code,code)
+        if independent_leave_day(rows):
+            if not master or master["assignment_code"] != payload.assignment_code:
+                raise HTTPException(409,"Assignment cannot be resolved")
+            if not hr_correction and (day < current_minute.date() or
+                payload.from_start_at < current_minute or schedule_has_checkout(db,employee,day)):
+                raise HTTPException(409,"Past or completed leave records require HR correction")
+            a,b = payload.from_start_at,payload.from_end_at
+            midnight = datetime.combine(day,time.min)
+            if a < midnight or b > midnight+timedelta(hours=master["duration_type"]) or b-a > timedelta(hours=24):
+                raise HTTPException(422,"Leave interval must fit the calendar attendance period")
+            # Off days may store a record but never apply it. On working
+            # dates, continue to constrain new leave to the master period.
+            if master["base_day_type"].startswith("WORK_") and not adjustment_fits_master(payload.model_dump(),masters):
+                raise HTTPException(409,"Leave must fit the current master working periods")
+            if any(dt(r["from_start_at"]) < b and a < dt(r["from_end_at"]) for r in rows):
+                raise HTTPException(409,"Leave overlaps an existing personal leave record")
+            return employee, dates
+    if any(day < current_minute.date() for day in dates.values()):
+        raise HTTPException(409,"Retroactive adjustments are not supported")
     if not adjustment_fits_master(payload.model_dump(), masters):
         raise HTTPException(409, "Adjustment must fit the current master working periods")
     # Both sides of a timed adjustment must be prospective. This also covers
@@ -298,9 +322,9 @@ def audit_adjustment_state(row, schedules):
     return {**state, "resolved_schedules": schedules}
 
 
-def adjustment_create(db,payload,actor,allowed_employees=None):
+def adjustment_create(db,payload,actor,allowed_employees=None,*,hr_correction=False):
     writer_lock(db)
-    employee, dates = validate_adjustment(db,payload,allowed_employees)
+    employee, dates = validate_adjustment(db,payload,allowed_employees,hr_correction=hr_correction)
     t = get_table(db,"at_emp_shift_adjustment")
     a = get_table(db,"at_employee_group_assignment")
     v = payload.model_dump()
@@ -342,7 +366,7 @@ def adjustment_history(db,code,action,before,after,actor,reason):
         before_data=encode(before),after_data=encode(after),change_reason=reason,
         changed_by=actor,changed_at=now()))
 
-def adjustment_cancel(db,code,reason,actor,allowed_employees=None):
+def adjustment_cancel(db,code,reason,actor,allowed_employees=None,*,hr_correction=False):
     writer_lock(db)
     t = get_table(db,"at_emp_shift_adjustment")
     a = get_table(db,"at_employee_group_assignment")
@@ -352,16 +376,22 @@ def adjustment_cancel(db,code,reason,actor,allowed_employees=None):
     employee = assignment["employee_code"]
     if allowed_employees is not None and employee not in allowed_employees:
         raise HTTPException(403,"Employee outside your team")
-    if row["is_used"]:
+    independent = row["adjustment_type"] == "LEAVE" and independent_leave_day(
+        linked_adjustments(db,row["assignment_code"],row["from_calendar_item_code"]))
+    if row["is_used"] and not independent:
         raise HTTPException(409,"Used adjustment cannot be cancelled")
     date_by_code = {}
     for key in {row["from_calendar_item_code"],row["to_calendar_item_code"]}-{None}:
         item = one(db,c,"calendar_item_code",key)
         date_by_code[key] = datetime.fromisoformat(str(item["work_date"])).date()
-    if not adjustment_is_unstarted(row, date_by_code, business_now()):
-        raise HTTPException(409,"Only unused adjustments whose intervals have not started may be cancelled")
     dates = set(date_by_code.values())
-    ensure_schedule_unused(db,employee,days=dates)
+    if not (independent and hr_correction) and not adjustment_is_unstarted(row, date_by_code, business_now()):
+        raise HTTPException(409,"Only unstarted adjustments may be cancelled without HR correction")
+    if independent:
+        if not hr_correction and any(schedule_has_checkout(db,employee,day) for day in dates):
+            raise HTTPException(409,"Completed attendance requires HR correction")
+    else:
+        ensure_schedule_unused(db,employee,days=dates)
     keys = {row["from_calendar_item_code"],row["to_calendar_item_code"]}-{None}
     siblings = db.execute(select(t).where(t.c.assignment_code==row["assignment_code"],
         t.c.adjustment_code!=code,
@@ -369,11 +399,14 @@ def adjustment_cancel(db,code,reason,actor,allowed_employees=None):
     def order(item):
         key = str(item["adjustment_code"])
         return (str(item["created_at"] or ""),int(key[3:]) if key.startswith("ADJ") and key[3:].isdigit() else 0,key)
-    if any(order(item)>order(row) for item in siblings):
+    if not independent and any(order(item)>order(row) for item in siblings):
         raise HTTPException(409,"Later adjustments depend on affected dates; cancel them first")
     try:
         original = audit_schedule_snapshot(db, employee, dates)
-        result = db.execute(delete(t).where(t.c.adjustment_code==code,t.c.is_used==0))
+        criteria = [t.c.adjustment_code==code]
+        if not independent:
+            criteria.append(t.c.is_used==0)
+        result = db.execute(delete(t).where(*criteria))
         if result.rowcount != 1:
             raise HTTPException(409,"Adjustment changed concurrently")
         for day in dates:
@@ -388,8 +421,8 @@ def adjustment_cancel(db,code,reason,actor,allowed_employees=None):
     return {"adjustment_code":code,"cancelled":True}
 
 
-def adjustment_update(db,code,payload,actor,allowed_employees=None):
-    """Edit only unused, unstarted adjustments; preserve identity and audit history."""
+def adjustment_update(db,code,payload,actor,allowed_employees=None,*,hr_correction=False):
+    """Preserve audit history; allow independent leave corrections."""
     writer_lock(db)
     t = get_table(db,"at_emp_shift_adjustment")
     a = get_table(db,"at_employee_group_assignment")
@@ -399,7 +432,13 @@ def adjustment_update(db,code,payload,actor,allowed_employees=None):
     employee = assignment["employee_code"]
     if allowed_employees is not None and employee not in allowed_employees:
         raise HTTPException(403,"Employee outside your team")
-    if old["is_used"]:
+    independent = old["adjustment_type"] == "LEAVE" and independent_leave_day(
+        linked_adjustments(db,old["assignment_code"],old["from_calendar_item_code"]))
+    if (old["adjustment_type"] == "LEAVE") != (payload.adjustment_type == "LEAVE"):
+        raise HTTPException(422,"Cannot convert leave into a structural adjustment or vice versa")
+    if independent and payload.from_calendar_item_code != old["from_calendar_item_code"]:
+        raise HTTPException(422,"Keep the leave record on its original calendar date")
+    if old["is_used"] and not independent:
         raise HTTPException(409,"Used adjustment cannot be edited; create a correction")
     if payload.assignment_code != old["assignment_code"]:
         raise HTTPException(422,"Cannot change adjustment assignment")
@@ -412,28 +451,35 @@ def adjustment_update(db,code,payload,actor,allowed_employees=None):
         item = one(db,c,"calendar_item_code",key)
         date_by_code[key] = datetime.fromisoformat(str(item["work_date"])).date()
     current_minute = business_now()
-    if not adjustment_is_unstarted(old, date_by_code, current_minute):
+    if not (independent and hr_correction) and not adjustment_is_unstarted(old, date_by_code, current_minute):
         raise HTTPException(409,"Only unused adjustments whose intervals have not started may be edited")
-    if not adjustment_is_unstarted(payload.model_dump(), date_by_code, current_minute):
+    if not (independent and hr_correction) and not adjustment_is_unstarted(payload.model_dump(), date_by_code, current_minute):
         raise HTTPException(409,"Updated adjustment must start after the current business minute")
     days = set(date_by_code.values())
-    ensure_schedule_unused(db,employee,days=days)
+    if independent:
+        if not hr_correction and any(schedule_has_checkout(db,employee,day) for day in days):
+            raise HTTPException(409,"Completed attendance requires HR correction")
+    else:
+        ensure_schedule_unused(db,employee,days=days)
     siblings = db.execute(select(t).where(t.c.assignment_code==old["assignment_code"],
         t.c.adjustment_code!=code,
         or_(t.c.from_calendar_item_code.in_(keys),t.c.to_calendar_item_code.in_(keys)))).mappings().all()
     def order(row):
         key = str(row["adjustment_code"])
         return (str(row["created_at"] or ""),int(key[3:]) if key.startswith("ADJ") and key[3:].isdigit() else 0,key)
-    if any(order(row)>order(old) for row in siblings):
+    if not independent and any(order(row)>order(old) for row in siblings):
         raise HTTPException(409,"Later adjustments depend on affected dates; create a correction")
     try:
         original = audit_schedule_snapshot(db, employee, days)
         # Transaction-local removal lets the common validator see the schedule
         # without the old adjustment. No intermediate state is committed.
-        result = db.execute(delete(t).where(t.c.adjustment_code==code,t.c.is_used==0))
+        criteria = [t.c.adjustment_code==code]
+        if not independent:
+            criteria.append(t.c.is_used==0)
+        result = db.execute(delete(t).where(*criteria))
         if result.rowcount != 1:
             raise HTTPException(409,"Adjustment changed concurrently")
-        validate_adjustment(db,payload,allowed_employees)
+        validate_adjustment(db,payload,allowed_employees,hr_correction=hr_correction and independent)
         values = {**old, **payload.model_dump(), "updated_by":actor,"updated_at":now()}
         db.execute(insert(t).values(**values))
         for day in days:
@@ -446,3 +492,4 @@ def adjustment_update(db,code,payload,actor,allowed_employees=None):
         db.rollback()
         raise
     return values
+

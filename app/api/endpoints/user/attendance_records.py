@@ -349,13 +349,16 @@ def list_attendance_records(
         saved_assignment_id = row["planned_schedule_assign_id"]
         saved_schedule_id = row["planned_schedule_id"]
         metadata = schedule_metadata_for(assignment_id=saved_assignment_id, schedule_id=saved_schedule_id) if saved_assignment_id is not None or saved_schedule_id is not None else schedule_metadata_for(plan)
+        from app.services.scheduling.leave_records import report_leave
+        leave = report_leave(db,plan.snapshot if plan else None)
         flags, late_minutes, early_minutes = attendance_flags(
             work_date=row["work_date"], shift=shift,
             checkin=row["checkin"], checkout=row["checkout"],
             work_mode=plan.work_mode if plan else None,
+            expected_work_periods=leave["expected_work_periods"] if leave is not None else None,
         )
         records.append({
-            **record,
+            **record, **(leave or {}),
             "work_date": str(row["work_date"]),
             "scheduled_start": str(record["scheduled_start"])[:5] if record["scheduled_start"] else None,
             "scheduled_end": str(record["scheduled_end"])[:5] if record["scheduled_end"] else None,
@@ -375,11 +378,15 @@ def list_attendance_records(
         if plan is None or work_date in recorded_dates:
             continue
         shift = _snapshot_shift(plan)
+        from app.services.scheduling.leave_records import report_leave
+        leave = report_leave(db,plan.snapshot)
+        full_leave = bool(leave and leave["leave_minutes"] and not leave["expected_work_periods"])
         flags, _, _ = attendance_flags(
             work_date=work_date, shift=shift, checkin=None, checkout=None,
             work_mode=plan.work_mode,
+            expected_work_periods=leave["expected_work_periods"] if leave is not None else None,
         )
-        if plan.day_type == "OFF":
+        if full_leave or plan.day_type == "OFF":
             status = "OFF"
         elif plan.day_type == "HOLIDAY":
             status = "HOLIDAY"
@@ -409,8 +416,8 @@ def list_attendance_records(
             "checkin_location_id": None,
             "checkout_location_id": None,
             "image_count": 0,
-            "day_type": plan.day_type,
-            "work_mode": plan.work_mode,
+            "day_type": "OFF" if full_leave else plan.day_type,
+            "work_mode": plan.work_mode, **(leave or {}),
             "attendance_flags": flags if plan.day_type == "WORK" else [],
             "late_minutes": 0,
             "early_minutes": 0,
@@ -497,3 +504,4 @@ def get_attendance_record_detail(
 # ESS_INNOVATION_SELECTION_V1
 
 # ESS_NAMED_SHIFT_GROUP_V1
+

@@ -9,6 +9,7 @@ def _punch_at(value: str | None, work_date: date, shift_start: datetime) -> date
     if not value:
         return None
     try:
+        value = str(value)
         if len(value) >= 10 and value[4] == "-" and value[7] == "-":
             result = datetime.fromisoformat(value)
         else:
@@ -31,6 +32,7 @@ def attendance_flags(
     work_mode: str | None = None,
     now: datetime | None = None,
     recording_closes_at: datetime | None = None,
+    expected_work_periods: list[dict] | None = None,
 ) -> tuple[list[str], int, int]:
     """Classify punches against shift hours, independently of allowed punch windows."""
     flags: list[str] = ["WFH"] if work_mode == "WFH" else []
@@ -51,6 +53,17 @@ def attendance_flags(
         (end - timedelta(minutes=shift.grace_out_minutes or 0) - checkout_at).total_seconds()
         if checkout_at else 0
     )
+    if expected_work_periods is not None:
+        # Count only required working minutes outside the actual punch;
+        # a leave interval in the middle of the day cannot count as late/early.
+        periods = [(datetime.fromisoformat(p["start_at"]),datetime.fromisoformat(p["end_at"]))
+                   for p in expected_work_periods]
+        late_seconds = (sum(max(0,(min(b,checkin_at)-a).total_seconds()) for a,b in periods)
+                        - (shift.grace_in_minutes or 0)*60) if checkin_at else 0
+        early_seconds = (sum(max(0,(b-max(a,checkout_at)).total_seconds()) for a,b in periods)
+                         - (shift.grace_out_minutes or 0)*60) if checkout_at else 0
+        if not periods and not checkin and not checkout:
+            return flags,0,0
     late_minutes = max(0, ceil(late_seconds / 60))
     early_minutes = max(0, ceil(early_seconds / 60))
     if late_minutes:
@@ -75,3 +88,4 @@ def attendance_flags(
     return flags, late_minutes, early_minutes
 
 # ESS_ATTENDANCE_RECORDING_V5
+

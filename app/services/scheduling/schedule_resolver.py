@@ -8,6 +8,7 @@ from sqlalchemy import select, or_
 from fastapi import HTTPException
 from app.core.table_registry import get_table
 from app.core.clock import business_now
+from .leave_records import independent_leave_day, apply_leave_records, schedule_has_checkout
 
 
 def dt(value):
@@ -311,9 +312,19 @@ def _resolve_schedule(db, employee_code: str, work_date: date, *, base_only=Fals
             master = _resolve_schedule(db, employee_code, date.fromisoformat(str(linked_date)), base_only=True)
             if master and master["calendar_item_code"] == linked_code:
                 masters[linked_code] = master
+    independent_leave = independent_leave_day(changes)
     applicable = [r for r in changes if adjustment_fits_master(r, masters)]
+    if independent_leave:
+        # Pure leave changes reporting only. In particular full-day leave
+        # must not remove an employee's master-authorized punch session.
+        remaining, applied_codes, _ = apply_leave_records(
+            [{"start_at":a.isoformat(),"end_at":b.isoformat()} for a,b in base_work], applicable)
+        applicable = [r for r in applicable if r["adjustment_code"] in applied_codes]
+        work = [(dt(p["start_at"]),dt(p["end_at"])) for p in remaining]
+        ot_type = "FLEXIBLE" if base_flexible and base_work else ("FIXED" if overtime else "NONE")
+    else:
+        work, overtime, ot_type = apply_adjustments(code, work, overtime, applicable, flexible=flexible, return_mode=True)
     inactive = {r["adjustment_code"] for r in changes} - {r["adjustment_code"] for r in applicable}
-    work, overtime, ot_type = apply_adjustments(code, work, overtime, applicable, flexible=flexible, return_mode=True)
     removed = list(base_work)
     for a,b in work:
         removed = subtract(removed,a,b)
@@ -335,7 +346,10 @@ def _resolve_schedule(db, employee_code: str, work_date: date, *, base_only=Fals
     def serialize(values):
         return [{"start_at":a.isoformat(),"end_at":b.isoformat()} for a,b in values]
     details.sort(key=sequence)
-    current_minute = business_now().replace(second=0, microsecond=0) if details else None
+    current_minute = business_now().replace(second=0, microsecond=0)
+    # Avoid querying punch tables on master-only recursion.
+    team_leave_allowed = independent_leave and not base_only and work_date >= current_minute.date() and (
+        work_date > current_minute.date() or not schedule_has_checkout(db,employee_code,work_date))
     history_cache = {}
     for index in range(len(details)-1,-1,-1):
         row = details[index]
@@ -346,8 +360,11 @@ def _resolve_schedule(db, employee_code: str, work_date: date, *, base_only=Fals
         is_swap = bool(row["from_date"] and row["to_date"] and row["from_date"] != row["to_date"])
         working, nonworking = [], []
         row["master_compatible"] = row["adjustment_code"] not in inactive
+        row["independent_leave"] = independent_leave and kind == "LEAVE"
+        row["hr_editable"] = row["independent_leave"]
         if not row["master_compatible"]:
-            row.update(effective_work_periods=[], effective_non_working_periods=[], is_effective=False, is_editable=False)
+            row.update(effective_work_periods=[], effective_non_working_periods=[], is_effective=False,
+                       is_editable=row["independent_leave"] and team_leave_allowed and adjustment_is_unstarted(row,linked_dates,current_minute))
             continue
         if inbound and kind in {"DAY_SWAP","TIME_SWAP","SHIFT_SWAP","TIME_CHANGE","OFF_DAY_SWAP"}:
             prefix = "from" if kind == "OFF_DAY_SWAP" else "to"
@@ -362,12 +379,13 @@ def _resolve_schedule(db, employee_code: str, work_date: date, *, base_only=Fals
         eligible = (not row["is_used"] and adjustment_is_unstarted(row, linked_dates, current_minute)
                     and not any(keys.intersection({later["from_calendar_item_code"],later["to_calendar_item_code"]})
                                 for later in details[index+1:]))
-        if eligible:
+        if eligible and not row["independent_leave"]:
             days = frozenset(date.fromisoformat(str(linked_dates[k])) for k in keys)
             if days not in history_cache:
                 history_cache[days] = schedule_has_history(db, employee_code, days=days)
             eligible = not history_cache[days]
-        row["is_editable"] = eligible
+        row["is_editable"] = (team_leave_allowed and adjustment_is_unstarted(row,linked_dates,current_minute)
+                              if row["independent_leave"] else eligible)
     # A remaining partial leave displays its retained working time.
     for row in reversed(details):
         if row["effective_non_working_periods"] and row["adjustment_type"] in {"LEAVE","DAY_SWAP","TIME_SWAP","SHIFT_SWAP","OFF_DAY_SWAP"}:
@@ -412,7 +430,13 @@ def _resolve_schedule(db, employee_code: str, work_date: date, *, base_only=Fals
         "employee_group_name": group["employee_group_name"], "half_options": half_options,
         "ot_type": ot_type,
         "ot_duration": sum(int((b-a).total_seconds()//60) for a,b in overtime) if ot_type == "FIXED" else None,
-        "flexible_ot_start_at": work[-1][1].isoformat() if ot_type == "FLEXIBLE" else None,
+        "flexible_ot_start_at": (base_work if independent_leave else work)[-1][1].isoformat() if ot_type == "FLEXIBLE" else None,
+        "independent_leave": independent_leave,
+        "leave_create_allowed": team_leave_allowed,
+        "leave_hr_create_allowed": independent_leave and not base_only,
+        "attendance_work_periods": intervals(base_work if independent_leave else work),
+        "applied_adjustment_codes": [r["adjustment_code"] for r in applicable],
+        "attendance_adjustment_codes": [] if independent_leave else [r["adjustment_code"] for r in applicable],
         "adjustment_codes": [r["adjustment_code"] for r in changes],
         "source": "ADJUSTMENT" if applicable else "CALENDAR",
         "attendance_rules_configured": False,
@@ -424,15 +448,16 @@ def check_cross_day_overlap(first, second):
         return
     if first["employee_code"] != second["employee_code"]:
         return
-    intervals = lambda row: [(dt(p["start_at"]),dt(p["end_at"])) for p in row["work_periods"]+row["overtime_periods"]]
+    intervals = lambda row: [(dt(p["start_at"]),dt(p["end_at"])) for p in row.get("attendance_work_periods",row["work_periods"])+row["overtime_periods"]]
     if any(a<d and c<b for a,b in intervals(first) for c,d in intervals(second)):
         raise HTTPException(409,"Overlapping work or fixed OT on adjacent calendar dates")
 
 
 def resolve_schedule(db, employee_code: str, work_date: date):
     current = _resolve_schedule(db, employee_code, work_date)
-    if current and (current["work_periods"] or current["overtime_periods"]):
+    if current and (current["attendance_work_periods"] or current["overtime_periods"]):
         for offset in (-1,1):
             neighbor = _resolve_schedule(db,employee_code,work_date+timedelta(days=offset))
             check_cross_day_overlap(current,neighbor)
     return current
+

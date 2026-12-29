@@ -67,7 +67,7 @@ def hr_create_adjustment(payload: AdjustmentCreate, db: Session = Depends(get_db
     mode = "hr"
 
     return adjustment_create(db,payload,actor.employee_code,
-                             team_codes(db,actor) if mode=="team" else None)
+                             None, hr_correction=True)
 
 
 
@@ -90,7 +90,7 @@ def hr_cancel_adjustment(code: str, payload: AdjustmentCancel | None = None,
     mode = "hr"
 
     return adjustment_cancel(db,code,payload.reason if payload else "",actor.employee_code,
-                             team_codes(db,actor) if mode=="team" else None)
+                             None, hr_correction=True)
 
 
 
@@ -113,7 +113,7 @@ def hr_update_adjustment(code: str, payload: AdjustmentCreate,
     mode = "hr"
 
     return adjustment_update(db,code,payload,actor.employee_code,
-                             team_codes(db,actor) if mode=="team" else None)
+                             None, hr_correction=True)
 
 
 @router.put("/team/catalog/emp-shift-adjustments/{code}")
@@ -124,3 +124,4 @@ def team_update_adjustment(code: str, payload: AdjustmentCreate,
 
     return adjustment_update(db,code,payload,actor.employee_code,
                              team_codes(db,actor) if mode=="team" else None)
+

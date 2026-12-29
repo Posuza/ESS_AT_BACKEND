@@ -183,7 +183,18 @@ def mark_group_schedule_used(db,snapshot,employee_code):
             shifts.c.group_shift_code==shift_code)).scalar_one_or_none() is None:
             raise HTTPException(409,"Recorded group shift is missing")
         db.execute(update(shifts).where(shifts.c.group_shift_code==shift_code).values(is_used=1))
-    codes = set(snapshot.get("adjustment_codes") or [])
+    # Pure leave records do not authorize punches; historical snapshots can
+    # still refer to a leave which HR has subsequently corrected or cancelled.
+    from app.services.scheduling.leave_records import leave_only_session
+    if "attendance_adjustment_codes" in snapshot:
+        codes = set(snapshot["attendance_adjustment_codes"])
+    elif leave_only_session(snapshot):
+        codes = set()
+    elif "adjustments" in snapshot:
+        codes = {r["adjustment_code"] for r in snapshot["adjustments"]
+                 if r.get("master_compatible") is not False}
+    else:
+        codes = set(snapshot.get("adjustment_codes") or [])
     if codes:
         adjustments = get_table(db,"at_emp_shift_adjustment")
         criteria = (adjustments.c.assignment_code==assignment_code,
@@ -192,3 +203,4 @@ def mark_group_schedule_used(db,snapshot,employee_code):
         if found != codes:
             raise HTTPException(409,"Recorded adjustment is missing")
         db.execute(update(adjustments).where(*criteria).values(is_used=1))
+

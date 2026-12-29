@@ -13,6 +13,7 @@ from app.models.site_location import SiteLocation
 from app.models.time_record import TimeRecord
 from app.schemas.work_readiness_list import ReadinessListQuery
 from app.services.attendance_report_status import attendance_flags
+from app.services.scheduling.leave_records import report_leave
 
 from app.services.work_readiness_list import employee_readiness_query, filter_employee_organization
 
@@ -95,7 +96,9 @@ def attendance_summary(db, actor, params, from_date: date, to_date: date, *, aut
                 grace_in_minutes=rules.get("grace_in_minutes") or 0,
                 grace_out_minutes=rules.get("grace_out_minutes") or 0,
             ) if start and end else None
-            flags, _, _ = attendance_flags(work_date=row["work_date"], shift=shift, checkin=row["checkin"], checkout=row["checkout"], work_mode=row["planned_work_mode"])
+            leave = report_leave(db,rules)
+            flags, _, _ = attendance_flags(work_date=row["work_date"], shift=shift, checkin=row["checkin"], checkout=row["checkout"], work_mode=row["planned_work_mode"],
+                expected_work_periods=leave["expected_work_periods"] if leave is not None else None)
             if params.status not in flags:
                 continue
             stats = streamed_stats.setdefault(row["employee_code"], {"count": 0, "days": 0, "last_date": None, "latest": row["work_date"]})
@@ -146,3 +149,4 @@ def attendance_summary(db, actor, params, from_date: date, to_date: date, *, aut
             count, days, latest = employee.pop("count"), employee.pop("days"), employee.pop("latest")
         items.append({"employee": employee, "count": count, "shift_count": shift_totals.get(row["employee_code"], 0), "days": days, "latest": latest.isoformat() if latest else ""})
     return {"items": items, "total": total, "page": page, "page_size": params.page_size, "filter_options": options, "effective_filters": effective}
+

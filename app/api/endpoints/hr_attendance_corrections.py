@@ -253,10 +253,13 @@ def preview_attendance(shift_code: str, body: AttendancePreview, db: Session=Dep
     def parse(value): return datetime.fromisoformat(str(value)) if value else None
     original_plan={k:record.get(k) for k in ('planned_start_at','planned_end_at','planned_work_mode','planned_overtime_mode','planned_overtime_start_at','planned_overtime_end_at')}
     proposed_plan=original_plan
+    from app.services.scheduling.leave_records import report_leave
+    leave=report_leave(db,frozen.snapshot)
     def calculate(a,b,p):
         start=parse(p['planned_start_at']);end=parse(p['planned_end_at']);ot_start=parse(p['planned_overtime_start_at']);ot_end=parse(p['planned_overtime_end_at'])
         rule=SimpleNamespace(start_time=start.time(),end_time=end.time(),crosses_midnight=end.date()>start.date(),grace_in_minutes=row['grace_in_minutes'] or 0,grace_out_minutes=row['grace_out_minutes'] or 0) if start and end else None
-        flags,late,early=attendance_flags(work_date=day,shift=rule,checkin=a,checkout=b,work_mode=p['planned_work_mode'])
+        flags,late,early=attendance_flags(work_date=day,shift=rule,checkin=a,checkout=b,work_mode=p['planned_work_mode'],
+            expected_work_periods=leave["expected_work_periods"] if leave is not None else None)
         snapshot=frozen.snapshot or {}
         if not snapshot.get('assignment_code'):
             mode=p['planned_overtime_mode']
@@ -539,3 +542,4 @@ def hr_create_attendance(shift_code: str, body: HRCreateAttendance, employee_cod
             except OSError:pass
         if isinstance(exc,ImageStorageError):raise HTTPException(422,str(exc)) from exc
         raise
+

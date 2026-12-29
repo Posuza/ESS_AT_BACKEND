@@ -15,6 +15,7 @@ from app.models.positions import Position
 from app.models.site_location import SiteLocation
 from app.models.time_record import TimeRecord
 from app.services.attendance_report_status import attendance_flags
+from app.services.scheduling.leave_records import report_leave
 from app.services.attendance_window import recording_cutoff
 from app.services.attendance_overtime import recorded_overtime_minutes
 from app.services.scheduling.attendance_schedule import published_plans
@@ -108,15 +109,20 @@ def employee_shift_attendance_report(db: Session, employee: Employees, from_date
         ) if shift and shift["shift_type"] == "WORK" and start and end else None
         day_type = shift["shift_type"] if shift else record.planned_day_type
         work_mode = (record.planned_work_mode if record else None) or (shift["work_mode"] if shift else None)
+        leave = report_leave(db,shift)
+        full_leave = bool(leave and leave["leave_minutes"] and not leave["expected_work_periods"])
         flags, late, early = attendance_flags(
             work_date=day, shift=shift_rules,
             checkin=record.checkin if record else None,
             checkout=record.checkout if record else None,
             work_mode=work_mode,
             recording_closes_at=_stamp(shift.get("checkout_close_at")) if shift and day_type == "WORK" else None,
+            expected_work_periods=leave["expected_work_periods"] if leave is not None else None,
         ) if day_type == "WORK" or record else ([], 0, 0)
         if record:
             status = "MISSING_CHECKIN" if not record.checkin else "OPEN" if not record.checkout else "RECORDED"
+        elif full_leave:
+            status = "OFF"  # Existing report status; leave fields distinguish it from a master off day.
         elif day_type in {"OFF", "HOLIDAY", "REST"}:
             status = day_type
         else:
@@ -141,8 +147,8 @@ def employee_shift_attendance_report(db: Session, employee: Employees, from_date
             "scheduled_start": _clock(start), "scheduled_end": _clock(end),
             "ot_schedule": f"{_clock(overtime_start)}–{_clock(overtime_end)}" if overtime_mode == "FIXED" and overtime_start and overtime_end else None,
             "overtime_mode": overtime_mode, "overtime_minutes": overtime_minutes,
-            "day_type": day_type, "work_mode": work_mode,
-            "schedule_note": None, "schedule_assign_id": None,
+            "day_type": "OFF" if full_leave and not record else day_type, "work_mode": work_mode,
+            "schedule_note": None, **(leave or {}), "schedule_assign_id": None,
             "schedule_id": None, "schedule_name": None,
             "schedule_effective_from": None, "schedule_effective_to": None,
             "attendance_flags": flags if day_type == "WORK" or record else [],
@@ -182,3 +188,4 @@ def employee_shift_attendance_report(db: Session, employee: Employees, from_date
 # ESS_HR_FULL_PAGE_PLAN_V1
 
 # ESS_ATTENDANCE_RECORDING_V5
+

@@ -105,10 +105,10 @@ def hr_monthly_adjustments(employee_code: str, start: date, end: date,
                         db: Session = Depends(get_db), actor: Employees = None):
     mode = "hr"
     check_employee_scope(db, actor, mode, employee_code)
-    # Return authoritative overlays only. Base rows remain independently available,
-    # including when an adjustment causes a conflict.
+    # Include resolved days without adjustments: their leave creation
+    # permissions depend on actual checkout history, not the base calendar.
     return [row for row in resolve_range(db, employee_code, start, end)
-            if row["error"] or (row["schedule"] and row["schedule"]["adjustment_codes"])]
+            if row["error"] or row["schedule"]]
 
 
 
@@ -118,10 +118,10 @@ def team_monthly_adjustments(employee_code: str, start: date, end: date,
                         db: Session = Depends(get_db), actor: Employees = None):
     mode = "team"
     check_employee_scope(db, actor, mode, employee_code)
-    # Return authoritative overlays only. Base rows remain independently available,
-    # including when an adjustment causes a conflict.
+    # Include resolved days without adjustments: their leave creation
+    # permissions depend on actual checkout history, not the base calendar.
     return [row for row in resolve_range(db, employee_code, start, end)
-            if row["error"] or (row["schedule"] and row["schedule"]["adjustment_codes"])]
+            if row["error"] or row["schedule"]]
 
 
 @router.get("/hr/monthly-adjustment-history")
@@ -188,3 +188,4 @@ def team_monthly_adjustment_history(employee_code: str, start: date, end: date,
         for day in affected:
             result.setdefault(day,[]).append(dict(row))
     return result
+

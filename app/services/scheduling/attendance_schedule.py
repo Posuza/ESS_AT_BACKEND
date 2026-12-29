@@ -148,14 +148,16 @@ def group_plans(resolved, employee_code, work_date):
         return []
     if resolved["employee_code"] != employee_code or resolved["work_date"] != work_date.isoformat():
         raise ValueError("Resolved schedule owner/date mismatch")
-    periods = resolved["work_periods"]
+    periods = resolved.get("attendance_work_periods", resolved["work_periods"])
     # One attendance session per day; preserve disjoint intervals in snapshot.
     # OT-only days are not silently treated as authorized working sessions.
     identity = json.dumps([employee_code,work_date.isoformat(),resolved["assignment_code"],
                            resolved["calendar_item_code"]],separators=(",",":"))
     code = "GS" + sha256(identity.encode()).hexdigest()[:48]
     fixed = resolved["overtime_periods"]
-    data = {**resolved,"emp_shift_code":code,"session_id":code,"day_item_code":code,
+    data = {**resolved,"adjusted_work_periods":resolved["work_periods"],"adjusted_day_type":resolved["day_type"],
+            "work_periods":periods,"day_type":"WORK" if periods else resolved["day_type"],
+            "emp_shift_code":code,"session_id":code,"day_item_code":code,
             "day_code":code,"shift_type":"WORK" if periods else (resolved["day_type"] if resolved["day_type"] in {"OFF","HOLIDAY"} else "REST"),
             "emp_shift_log_code":None,"schedule_code":resolved["employee_group_code"],
             "schedule_name":resolved["employee_group_code"],
@@ -223,3 +225,4 @@ def published_plans(db, employee_code, work_date, session_id=None, historical=Fa
         return [plan_from_snapshot(data,employee_code,work_date)]
     except (ValueError,TypeError,KeyError,AttributeError) as exc:
         raise HTTPException(409,'Employee shift history is invalid') from exc
+
