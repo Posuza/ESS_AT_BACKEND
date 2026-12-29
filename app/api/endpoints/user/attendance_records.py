@@ -380,7 +380,7 @@ def list_attendance_records(
         shift = _snapshot_shift(plan)
         from app.services.scheduling.leave_records import report_leave
         leave = report_leave(db,plan.snapshot)
-        full_leave = bool(leave and leave["leave_minutes"] and not leave["expected_work_periods"])
+        full_leave = bool(leave and leave.get("report_adjustment_codes") and not leave["expected_work_periods"] and not leave.get("adjustment_report_conflict"))
         flags, _, _ = attendance_flags(
             work_date=work_date, shift=shift, checkin=None, checkout=None,
             work_mode=plan.work_mode,

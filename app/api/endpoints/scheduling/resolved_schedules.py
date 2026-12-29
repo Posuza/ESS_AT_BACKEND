@@ -105,8 +105,7 @@ def hr_monthly_adjustments(employee_code: str, start: date, end: date,
                         db: Session = Depends(get_db), actor: Employees = None):
     mode = "hr"
     check_employee_scope(db, actor, mode, employee_code)
-    # Include resolved days without adjustments: their leave creation
-    # permissions depend on actual checkout history, not the base calendar.
+    # Include resolved days without adjustments for adjustment creation eligibility.
     return [row for row in resolve_range(db, employee_code, start, end)
             if row["error"] or row["schedule"]]
 
@@ -118,8 +117,7 @@ def team_monthly_adjustments(employee_code: str, start: date, end: date,
                         db: Session = Depends(get_db), actor: Employees = None):
     mode = "team"
     check_employee_scope(db, actor, mode, employee_code)
-    # Include resolved days without adjustments: their leave creation
-    # permissions depend on actual checkout history, not the base calendar.
+    # Include resolved days without adjustments for adjustment creation eligibility.
     return [row for row in resolve_range(db, employee_code, start, end)
             if row["error"] or row["schedule"]]
 

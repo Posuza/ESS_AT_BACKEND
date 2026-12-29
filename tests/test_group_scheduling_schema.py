@@ -4,7 +4,7 @@ def test_new_schedule_tables_registered():
     expected = {
         "at_employee_group": 7, "at_group_shift": 17,
         "at_calendar_item": 6, "at_employee_group_assignment": 12,
-        "at_emp_shift_adjustment": 17, "at_emp_shift_log": 8,
+        "at_emp_shift_adjustment": 16, "at_emp_shift_log": 8,
     }
     for dialect in ("sqlite", "mysql"):
         md = attendance_metadata(dialect)

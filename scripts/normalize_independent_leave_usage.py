@@ -33,6 +33,9 @@ def normalize(path: Path, apply: bool = False):
         if apply:
             conn.execute("BEGIN IMMEDIATE")
         columns = {row[1] for row in conn.execute(f"PRAGMA table_info({TABLE})")}
+        if "is_used" not in columns and {"adjustment_type","assignment_code","from_calendar_item_code"} <= columns:
+            print("Column already removed; no normalization needed.")
+            return 0
         required = {"adjustment_type", "is_used", "assignment_code",
                     "from_calendar_item_code", "to_calendar_item_code"}
         if not required <= columns:

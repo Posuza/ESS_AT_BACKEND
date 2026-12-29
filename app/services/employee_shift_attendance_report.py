@@ -110,7 +110,7 @@ def employee_shift_attendance_report(db: Session, employee: Employees, from_date
         day_type = shift["shift_type"] if shift else record.planned_day_type
         work_mode = (record.planned_work_mode if record else None) or (shift["work_mode"] if shift else None)
         leave = report_leave(db,shift)
-        full_leave = bool(leave and leave["leave_minutes"] and not leave["expected_work_periods"])
+        full_leave = bool(leave and leave.get("report_adjustment_codes") and not leave["expected_work_periods"] and not leave.get("adjustment_report_conflict"))
         flags, late, early = attendance_flags(
             work_date=day, shift=shift_rules,
             checkin=record.checkin if record else None,

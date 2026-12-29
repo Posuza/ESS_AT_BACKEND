@@ -148,39 +148,47 @@ def group_plans(resolved, employee_code, work_date):
         return []
     if resolved["employee_code"] != employee_code or resolved["work_date"] != work_date.isoformat():
         raise ValueError("Resolved schedule owner/date mismatch")
-    periods = resolved.get("attendance_work_periods", resolved["work_periods"])
+    periods = resolved.get("base_work_periods", resolved["work_periods"])
+    day_type = "WORK" if periods else resolved.get("base_day_type",resolved["day_type"])
+    ot_type = resolved.get("base_ot_type",resolved["ot_type"])
+    duration = resolved.get("attendance_duration_type",resolved["duration_type"])
     # One attendance session per day; preserve disjoint intervals in snapshot.
     # OT-only days are not silently treated as authorized working sessions.
     identity = json.dumps([employee_code,work_date.isoformat(),resolved["assignment_code"],
                            resolved["calendar_item_code"]],separators=(",",":"))
     code = "GS" + sha256(identity.encode()).hexdigest()[:48]
-    fixed = resolved["overtime_periods"]
+    fixed = resolved.get("base_overtime_periods",resolved["overtime_periods"])
     data = {**resolved,"adjusted_work_periods":resolved["work_periods"],"adjusted_day_type":resolved["day_type"],
-            "work_periods":periods,"day_type":"WORK" if periods else resolved["day_type"],
+            "adjusted_overtime_periods":resolved["overtime_periods"],"adjusted_ot_type":resolved["ot_type"],
+            "work_periods":periods,"day_type":day_type,"overtime_periods":fixed,
+            "duration_type":duration,"ot_type":ot_type,
+            "ot_duration":sum(int((datetime.fromisoformat(p["end_at"])-datetime.fromisoformat(p["start_at"])).total_seconds()//60) for p in fixed) if ot_type=="FIXED" else None,
+            "flexible_ot_start_at":periods[-1]["end_at"] if ot_type=="FLEXIBLE" and periods else None,
+            "attendance_adjustment_codes":[],"personal_adjustments_record_only":True,
             "emp_shift_code":code,"session_id":code,"day_item_code":code,
-            "day_code":code,"shift_type":"WORK" if periods else (resolved["day_type"] if resolved["day_type"] in {"OFF","HOLIDAY"} else "REST"),
+            "day_code":code,"shift_type":day_type if day_type in {"WORK","OFF","HOLIDAY"} else "REST",
             "emp_shift_log_code":None,"schedule_code":resolved["employee_group_code"],
             "schedule_name":resolved["employee_group_code"],
-            "shift_name":resolved.get("shift_name") or resolved.get("group_shift_code") or resolved["day_type"],
+            "shift_name":resolved.get("shift_name") or resolved.get("group_shift_code") or day_type,
             "planned_start_at":periods[0]["start_at"] if periods else None,
             "planned_end_at":periods[-1]["end_at"] if periods else None,
-            "overtime_mode":resolved["ot_type"],
-            "overtime_start_at":resolved["flexible_ot_start_at"] if resolved["ot_type"]=="FLEXIBLE" else (fixed[0]["start_at"] if len(fixed)==1 else None),
+            "overtime_mode":ot_type,
+            "overtime_start_at":periods[-1]["end_at"] if ot_type=="FLEXIBLE" and periods else (fixed[0]["start_at"] if len(fixed)==1 else None),
             "overtime_end_at":fixed[0]["end_at"] if len(fixed)==1 else None,
             "checkin_location_type":"UNCONFIGURED","checkout_location_type":"UNCONFIGURED",
-            "shift_rules_snapshot":{"overtime_mode":resolved["ot_type"]},
+            "shift_rules_snapshot":{"overtime_mode":ot_type},
             "location_rules_snapshot":{},
             "attendance_rules_configured":False}
     from app.services.attendance_window import group_window_snapshot
-    data.update(group_window_snapshot(work_date, periods, fixed, resolved["duration_type"]))
+    data.update(group_window_snapshot(work_date, periods, fixed, duration))
     return [plan_from_snapshot(data,employee_code,work_date)]
 
 
 def published_plans(db, employee_code, work_date, session_id=None, historical=False, log_code=None):
     from fastapi import HTTPException
-    from .schedule_resolver import resolve_schedule
+    from .schedule_resolver import resolve_attendance_schedule
     if not historical:
-        plans = group_plans(resolve_schedule(db,employee_code,work_date),employee_code,work_date)
+        plans = group_plans(resolve_attendance_schedule(db,employee_code,work_date),employee_code,work_date)
         from app.services.location_authorization import uses_direct_locations
         from app.services.location_authorization import direct_location_payloads
         result = []

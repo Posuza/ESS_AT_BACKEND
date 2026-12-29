@@ -183,39 +183,5 @@ def mark_group_schedule_used(db,snapshot,employee_code):
             shifts.c.group_shift_code==shift_code)).scalar_one_or_none() is None:
             raise HTTPException(409,"Recorded group shift is missing")
         db.execute(update(shifts).where(shifts.c.group_shift_code==shift_code).values(is_used=1))
-    # Pure leave records do not authorize punches; historical snapshots can
-    # still refer to a leave which HR has subsequently corrected or cancelled.
-    from app.services.scheduling.leave_records import independent_leave_day, leave_only_session, linked_adjustments
-    untyped_legacy = False
-    if "attendance_adjustment_codes" in snapshot:
-        codes = set(snapshot["attendance_adjustment_codes"])
-    elif leave_only_session(snapshot) or (
-        "independent_leave" not in snapshot and "adjustments" in snapshot
-        and independent_leave_day(snapshot["adjustments"])
-    ):
-        codes = set()
-    elif "adjustments" in snapshot:
-        codes = {r["adjustment_code"] for r in snapshot["adjustments"]
-                 if r.get("master_compatible") is not False}
-    else:
-        codes = set(snapshot.get("adjustment_codes") or [])
-        untyped_legacy = True
-    if codes:
-        adjustments = get_table(db,"at_emp_shift_adjustment")
-        criteria = (adjustments.c.assignment_code==assignment_code,
-                    adjustments.c.adjustment_code.in_(codes))
-        rows = db.execute(select(adjustments).where(*criteria)).mappings().all()
-        if {r["adjustment_code"] for r in rows} != codes:
-            raise HTTPException(409,"Recorded adjustment is missing")
-        if untyped_legacy:
-            # Older punches may contain codes without the attendance policy.
-            # A currently independent leave is not a punch authorization.
-            codes -= {r["adjustment_code"] for r in rows
-                      if r["adjustment_type"] == "LEAVE"
-                      and independent_leave_day(linked_adjustments(
-                          db, assignment_code, r["from_calendar_item_code"]))}
-        if codes:
-            db.execute(update(adjustments).where(
-                adjustments.c.assignment_code==assignment_code,
-                adjustments.c.adjustment_code.in_(codes)).values(is_used=1))
-
+    # Personal adjustments are reporting records. Never read or lock them
+    # during readiness, check-in, checkout or historical punch corrections.

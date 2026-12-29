@@ -82,7 +82,6 @@ emp_shift_adjustment = Table(
     Column("to_end_at", DateTime),
     Column("ot_mode", String(20)),
     Column("ot_duration", Integer),
-    flag("is_used", 0),
     Column("reason", Text),
     *audit(),
     Index("ix_adjustment_assignment_source", "assignment_code", "from_calendar_item_code"),

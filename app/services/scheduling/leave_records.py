@@ -1,4 +1,4 @@
-"""Personal leave is a recorded exception, not an authorization to punch."""
+"""Personal adjustments are reporting exceptions, not authorizations to punch."""
 from datetime import datetime
 
 
@@ -7,7 +7,7 @@ def _dt(value):
 
 
 def independent_leave_day(rows):
-    """Keep swap, time change and OT dependency chains on the old policy."""
+    """Pure leave records may be reconciled independently of ordered structural adjustments."""
     return all(row.get("adjustment_type") == "LEAVE" for row in rows)
 
 
@@ -53,15 +53,6 @@ def apply_leave_records(periods, rows):
     return serialize(work), applied, serialize(merged)
 
 
-def schedule_has_checkout(db, employee, day):
-    from sqlalchemy import select
-    from app.core.table_registry import get_table
-    t = get_table(db,"at_time_record")
-    return db.execute(select(t.c.employee_code).where(
-        t.c.employee_code==employee,t.c.work_date==day,
-        t.c.checkout.is_not(None)).limit(1)).first() is not None
-
-
 def linked_adjustments(db, assignment, code):
     from sqlalchemy import select, or_
     from app.core.table_registry import get_table
@@ -71,24 +62,58 @@ def linked_adjustments(db, assignment, code):
 
 
 def report_leave(db, snapshot):
-    """Reconcile current leave records against the captured master, never
-    rewrite the punch snapshot or infer a live master for a historical punch.
-    Legacy snapshots lacking canonical identity retain their old behavior.
+    """Return current reporting exceptions against the captured master.
+
+    The name is retained for existing API consumers. No historical punch,
+    readiness record, or frozen overtime authorization is rewritten.
     """
-    if not snapshot or not leave_only_session(snapshot):
+    if not snapshot or "base_work_periods" not in snapshot:
         return None
     assignment, code = snapshot.get("assignment_code"), snapshot.get("calendar_item_code")
-    if not assignment or not code:
+    employee, day = snapshot.get("employee_code"), snapshot.get("work_date")
+    if not assignment or not code or not employee or not day:
         return None
-    rows = linked_adjustments(db, assignment, code)
-    # A later structural change is not a leave-only correction. Do not
-    # reinterpret a historical punch under unrelated new swap/OT rules.
-    if not independent_leave_day(rows):
-        return None
-    remaining, applied, covered = apply_leave_records(snapshot.get("base_work_periods",[]),rows)
-    return {"expected_work_periods":remaining,
+    from datetime import date
+    from fastapi import HTTPException
+    from .schedule_resolver import resolve_schedule
+    base = snapshot["base_work_periods"]
+    base_ot = snapshot.get("base_overtime_periods",[])
+    base_ot_type = snapshot.get("base_ot_type","NONE")
+    rows = linked_adjustments(db,assignment,code)
+    if not rows:
+        return {"expected_work_periods":base,"expected_overtime_periods":base_ot,
+                "expected_ot_type":base_ot_type,"leave_periods":[],"leave_minutes":0,
+                "leave_adjustment_codes":[],"report_adjustment_codes":[],
+                "adjustment_report_conflict":None,"schedule_note":None}
+    conflict = None
+    try:
+        plan = resolve_schedule(db,employee,date.fromisoformat(str(day)))
+        if (not plan or plan["assignment_code"] != assignment or plan["calendar_item_code"] != code
+            or plan["base_work_periods"] != base or plan["base_overtime_periods"] != base_ot
+            or plan["base_ot_type"] != base_ot_type):
+            conflict = "Current master no longer matches the recorded attendance plan"
+    except HTTPException as exc:
+        plan = None
+        conflict = str(exc.detail)
+    # Do not reinterpret a frozen master under a conflicting or replaced
+    # calendar. The original record stays reportable, with explicit warning.
+    if conflict:
+        return {"expected_work_periods":base,"expected_overtime_periods":base_ot,
+                "expected_ot_type":base_ot_type,"leave_periods":[],"leave_minutes":0,
+                "leave_adjustment_codes":[],"report_adjustment_codes":[],
+                "schedule_note":conflict,"adjustment_report_conflict":conflict}
+    applied = set(plan["applied_adjustment_codes"])
+    leave_rows = [row for row in rows if row["adjustment_code"] in applied
+                  and row["adjustment_type"]=="LEAVE" and row["from_calendar_item_code"]==code]
+    _, leave_codes, covered = apply_leave_records(base,leave_rows)
+    return {"expected_work_periods":plan["work_periods"],
+            "expected_overtime_periods":plan["overtime_periods"],
+            "expected_ot_type":plan["ot_type"],
             "leave_periods":covered,
             "leave_minutes":sum(int((_dt(p["end_at"])-_dt(p["start_at"])).total_seconds()//60) for p in covered),
-            "leave_adjustment_codes":applied,
-            "schedule_note":" / ".join(dict.fromkeys(str(r.get("reason") or "") for r in rows
-                                                    if r["adjustment_code"] in applied)) or None}
+            "leave_adjustment_codes":leave_codes,
+            "report_adjustment_codes":plan["applied_adjustment_codes"],
+            "adjustment_report_conflict":None,
+            "expected_work_without_master_punch_permission":bool(plan["work_periods"] and not base),
+            "schedule_note":" / ".join(dict.fromkeys(str(row.get("reason") or "") for row in rows
+                                                    if row["adjustment_code"] in applied)) or None}

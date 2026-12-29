@@ -24,6 +24,20 @@ TABLES = {
     "emp-shift-adjustments": "at_emp_shift_adjustment",
 }
 
+def catalog_rows(db,resource,rows):
+    if resource=="group-shifts":
+        return [shift_catalog_row(row) for row in rows]
+    if resource!="emp-shift-adjustments":
+        return [dict(row) for row in rows]
+    calendar=get_table(db,"at_calendar_item")
+    codes={row[key] for row in rows for key in ("from_calendar_item_code","to_calendar_item_code") if row[key]}
+    dates=dict(db.execute(select(calendar.c.calendar_item_code,calendar.c.work_date).where(
+        calendar.c.calendar_item_code.in_(codes))).all()) if codes else {}
+    return [{**{k:v for k,v in row.items() if k!="is_used"},
+             "from_date":dates.get(row["from_calendar_item_code"]),
+             "to_date":dates.get(row["to_calendar_item_code"])} for row in rows]
+
+
 @router.get("/hr/catalog/{resource}")
 @hr_required(parameter="actor")
 def hr_list_catalog(resource: Resource,
@@ -61,7 +75,7 @@ def hr_list_catalog(resource: Resource,
     else:
         stmt = stmt.order_by(*t.primary_key.columns)
     rows = db.execute(stmt.offset(offset).limit(limit)).mappings().all()
-    return [shift_catalog_row(row) if resource == 'group-shifts' else dict(row) for row in rows]
+    return catalog_rows(db,resource,rows)
 
 
 @router.get("/team/catalog/{resource}")
@@ -101,4 +115,4 @@ def team_list_catalog(resource: Resource,
     else:
         stmt = stmt.order_by(*t.primary_key.columns)
     rows = db.execute(stmt.offset(offset).limit(limit)).mappings().all()
-    return [shift_catalog_row(row) if resource == 'group-shifts' else dict(row) for row in rows]
+    return catalog_rows(db,resource,rows)
