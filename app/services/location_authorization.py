@@ -63,19 +63,23 @@ def require_outside_permission(db, employee_code):
     return grant
 
 
-def punch_location_type(db, employee_code, planned_type, selected_location_id):
-    """Current employee grants decide the mode, not a shift or stored snapshot."""
+def punch_location_type(db, employee_code, planned_type, selected_location_id, *, explicit_selection=False):
+    """A selected registered site stays registered; an explicit null selects a current grant."""
     from fastapi import HTTPException
     from sqlalchemy import inspect
     if not uses_direct_locations(db) or not inspect(db.connection()).has_table("at_unassigned_location"):
         raise HTTPException(503, "Location authorization schema incomplete")
+    if selected_location_id is not None:
+        if not any(s["location_id"] == selected_location_id for s in regular_sites(db, employee_code)):
+            raise HTTPException(403, "Selected location is not assigned to employee")
+        return "GROUP_ASSIGNMENT"
     if active_unassigned(db, employee_code) is not None:
         return "UNSPECIFIED"
-    sites = regular_sites(db, employee_code)
-    if not sites:
+    if explicit_selection:
+        raise HTTPException(403, "Active outside-location authorization required")
+    # Preserve automatic assigned-site selection for older callers omitting the field.
+    if not regular_sites(db, employee_code):
         raise HTTPException(403, "No active location authorization")
-    if selected_location_id is not None and not any(s["location_id"] == selected_location_id for s in sites):
-        raise HTTPException(403, "Selected location is not assigned to employee")
     return "GROUP_ASSIGNMENT"
 
 
@@ -84,17 +88,19 @@ def direct_location_payloads(db, employee_code, work_date):
     from sqlalchemy import inspect
     if not uses_direct_locations(db) or not inspect(db.connection()).has_table("at_unassigned_location"):
         return []
+    from app.services.attendance_group_gate import permitted_group_sites, group_site_payload
+    locations = [dict(group_site_payload(site),location_type="GROUP_ASSIGNMENT",
+                      allowed_actions=["CHECKIN","CHECKOUT"])
+                 for site in permitted_group_sites(db,employee_code,work_date)]
     grant = active_unassigned(db, employee_code)
     if grant is not None:
-        return [dict(location_type="UNSPECIFIED",location_id=None,
+        locations.append(dict(location_type="UNSPECIFIED",location_id=None,
                      location_name="ลงเวลาได้ทุกพื้นที่ (ชั่วคราว)",latitude=None,longitude=None,
                      radius_meter=None,grace_meter=None,allowed_actions=["CHECKIN","CHECKOUT"],
                      temporary_permission=dict(
+                         code=grant["unassigned_location_code"],
                          reason=grant["reason"],
                          effective_from=grant["effective_from"].isoformat(),
                          effective_to=grant["effective_to"].isoformat(),
-                     ))]
-    from app.services.attendance_group_gate import permitted_group_sites, group_site_payload
-    return [dict(group_site_payload(site),location_type="GROUP_ASSIGNMENT",
-                 allowed_actions=["CHECKIN","CHECKOUT"])
-            for site in permitted_group_sites(db,employee_code,work_date)]
+                     )))
+    return locations

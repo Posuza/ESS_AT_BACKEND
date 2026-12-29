@@ -15,9 +15,17 @@ def setup(monkeypatch,grant,sites):
     from types import SimpleNamespace
     monkeypatch.setattr(sqlalchemy,"inspect",lambda conn: SimpleNamespace(has_table=lambda name: True))
 
-def test_unassigned_wins_even_with_selected_site(monkeypatch):
+def test_active_grant_keeps_registered_selection_and_allows_explicit_outside(monkeypatch):
     setup(monkeypatch,{"is_active":1},[{"location_id":3}])
-    assert auth.punch_location_type(DB(),"E1","GROUP_ASSIGNMENT",3)=="UNSPECIFIED"
+    assert auth.punch_location_type(DB(),"E1","GROUP_ASSIGNMENT",3,explicit_selection=True)=="GROUP_ASSIGNMENT"
+    assert auth.punch_location_type(DB(),"E1","GROUP_ASSIGNMENT",None,explicit_selection=True)=="UNSPECIFIED"
+    with pytest.raises(HTTPException):
+        auth.punch_location_type(DB(),"E1","GROUP_ASSIGNMENT",5,explicit_selection=True)
+
+def test_expired_explicit_outside_selection_cannot_fall_back_to_regular_site(monkeypatch):
+    setup(monkeypatch,None,[{"location_id":3}])
+    with pytest.raises(HTTPException):
+        auth.punch_location_type(DB(),"E1","GROUP_ASSIGNMENT",None,explicit_selection=True)
 
 def test_expired_grant_requires_assigned_site(monkeypatch):
     setup(monkeypatch,None,[{"location_id":3}])

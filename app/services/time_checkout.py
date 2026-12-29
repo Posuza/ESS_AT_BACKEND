@@ -101,7 +101,7 @@ class TimeCheckoutService:
                 raise HTTPException(status_code=409, detail="Checkout time cannot be earlier than the last checkout")
 
         from app.services.location_authorization import punch_location_type, require_outside_permission
-        location_type = punch_location_type(db, record.employee_code, plan.checkout_location_type if plan else "SPECIFIED", payload.selected_location_id)
+        location_type = punch_location_type(db, record.employee_code, plan.checkout_location_type if plan else "SPECIFIED", payload.selected_location_id, explicit_selection="selected_location_id" in getattr(payload, "model_fields_set", set()))
         if location_type == "UNSPECIFIED":
             require_outside_permission(db, record.employee_code)
             site = None

@@ -659,7 +659,7 @@ class TimeRecordService:
             db, attendance_shift_id, payload.work_date, payload.checkin, "checkin", plan,
         )
         from app.services.location_authorization import punch_location_type, require_outside_permission
-        checkin_location_type = punch_location_type(db, payload.employee_code, plan.checkin_location_type if plan is not None else "SPECIFIED", payload.selected_location_id)
+        checkin_location_type = punch_location_type(db, payload.employee_code, plan.checkin_location_type if plan is not None else "SPECIFIED", payload.selected_location_id, explicit_selection="selected_location_id" in getattr(payload, "model_fields_set", set()))
         if checkin_location_type == "UNSPECIFIED":
             require_outside_permission(db, payload.employee_code)
             if not (payload.images_checkin_1 or payload.images_checkin_2):
@@ -978,7 +978,7 @@ class TimeRecordService:
             db, attendance_shift_id, work_date, payload.checkout, "checkout",
         )
         from app.services.location_authorization import punch_location_type, require_outside_permission
-        checkout_location_type = punch_location_type(db, employee_code, plan.checkout_location_type, getattr(payload,'selected_location_id',None))
+        checkout_location_type = punch_location_type(db, employee_code, plan.checkout_location_type, getattr(payload,'selected_location_id',None), explicit_selection="selected_location_id" in getattr(payload, "model_fields_set", set()))
         if checkout_location_type == "UNSPECIFIED":
             require_outside_permission(db, employee_code)
             lat, lng = TimeRecordService._coerce_current_coordinates(payload.current_latitude, payload.current_longitude)
@@ -989,15 +989,10 @@ class TimeRecordService:
             ):
                 raise HTTPException(status_code=400, detail="Unregistered check-out requires a reason and photo")
             site_location = None
-        elif plan.work_mode == "WFH" and plan.checkout_location_id is None:
-            raise HTTPException(status_code=403, detail="WFH check-out location is not configured")
         else:
-            site_location = TimeRecordService._validate_nearest_attendance_location_gate(
-                db=db,
-                current_latitude=payload.current_latitude,
-                current_longitude=payload.current_longitude,
-                detail=CHECKOUT_LOCATION_NOT_FOUND_DETAIL,
-                location_id=plan.checkout_location_id,
+            site_location = TimeRecordService._validate_plan_location(
+                db, plan, "checkout", payload.current_latitude, payload.current_longitude,
+                getattr(payload, "selected_location_id", None),
             )
         from app.services.attendance_group_gate import validate_group_location
         if site_location is not None:

@@ -79,11 +79,24 @@ class LocationAuthorizationTests(unittest.TestCase):
                     self.assertIsNone(rows[0]["location_id"])
                     self.assertEqual(rows[0]["allowed_actions"], ["CHECKIN", "CHECKOUT"])
                     self.assertEqual(rows[0]["temporary_permission"], {
+                        "code": "active",
                         "reason": "test",
                         "effective_from": (now-timedelta(hours=1)).isoformat(),
                         "effective_to": (now+timedelta(hours=1)).isoformat(),
                     })
                     self.assertEqual(punch_location_type(db, "123456", "GROUP_ASSIGNMENT", None), "UNSPECIFIED")
+                    from types import SimpleNamespace
+                    site = SimpleNamespace(location_id=5, location_name="HQ", latitude=13.7,
+                                           longitude=100.5, radius_meter=100, grace_meter=0, location_detail=None)
+                    with patch("app.services.attendance_group_gate.permitted_group_sites", return_value=[site]):
+                        both = direct_location_payloads(db, "123456", now.date())
+                        self.assertEqual([row["location_type"] for row in both], ["GROUP_ASSIGNMENT", "UNSPECIFIED"])
+                        self.assertEqual(both[0]["location_id"], 5)
+                        self.assertEqual(both[0]["allowed_actions"], ["CHECKIN", "CHECKOUT"])
+                        expired = direct_location_payloads(db, "234567", now.date())
+                        self.assertEqual(len(expired), 1)
+                        self.assertEqual(expired[0]["location_type"], "GROUP_ASSIGNMENT")
+                        self.assertNotIn("temporary_permission", expired[0])
                     for emp in ("234567", "345678", "456789", "567890"):
                         self.assertEqual(direct_location_payloads(db, emp, now.date()), [])
         finally:
