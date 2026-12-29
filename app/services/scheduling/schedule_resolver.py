@@ -7,10 +7,67 @@ from datetime import date, datetime, time, timedelta
 from sqlalchemy import select, or_
 from fastapi import HTTPException
 from app.core.table_registry import get_table
+from app.core.clock import business_now
 
 
 def dt(value):
     return datetime.fromisoformat(str(value)) if value is not None else None
+
+
+def adjustment_is_unstarted(row, dates, current_minute):
+    """True only before every affected interval, using Bangkok-local minutes.
+
+    Without an explicit start, retain the future-calendar-date restriction.
+    Prior calendar dates remain locked, including prior-day overnight plans.
+    """
+    current_minute = current_minute.replace(second=0, microsecond=0)
+    today = current_minute.date()
+    timed = {}
+    for side in ("from", "to"):
+        code = row.get(side + "_calendar_item_code")
+        if not code:
+            continue
+        work_date = dates.get(code)
+        if work_date is None:
+            return False
+        work_date = date.fromisoformat(str(work_date))
+        if work_date < today:
+            return False
+        start = dt(row.get(side + "_start_at"))
+        if start is not None:
+            if start.replace(second=0, microsecond=0) <= current_minute:
+                return False
+            timed[code] = True
+        else:
+            timed.setdefault(code, False)
+    if not timed:
+        return False
+    # Keep off-day replacement and untimed OT changes future-date-only, even
+    # when another side has an explicit time.
+    future_only = (row.get("adjustment_type") == "OFF_DAY_SWAP" or row.get("ot_mode") == "FLEXIBLE" or
+                  (row.get("adjustment_type") in ("OT_CHANGE", "OT_CANCEL")
+                   and not row.get("from_start_at")))
+    return all(
+        date.fromisoformat(str(dates[code])) > today or (has_start and not future_only)
+        for code, has_start in timed.items()
+    )
+
+
+def schedule_has_history(db, employee, *, days=None, from_date=None):
+    """Existing attendance/readiness protection, shared by read and write guards."""
+    for name in ("at_time_record", "at_work_readiness"):
+        t = get_table(db, name)
+        stmt = select(t.c.employee_code).where(t.c.employee_code == employee)
+        if days is not None:
+            stmt = stmt.where(t.c.work_date.in_(days))
+        elif from_date is not None:
+            stmt = stmt.where(t.c.work_date >= from_date)
+        else:
+            raise ValueError("Schedule protection requires a date scope")
+        # Cancelled records and readiness history also preserve schedule identity.
+        if db.execute(stmt.limit(1)).first():
+            return True
+    return False
 
 
 def clock(value):
@@ -278,6 +335,8 @@ def _resolve_schedule(db, employee_code: str, work_date: date, *, base_only=Fals
     def serialize(values):
         return [{"start_at":a.isoformat(),"end_at":b.isoformat()} for a,b in values]
     details.sort(key=sequence)
+    current_minute = business_now().replace(second=0, microsecond=0) if details else None
+    history_cache = {}
     for index in range(len(details)-1,-1,-1):
         row = details[index]
         kind = row["adjustment_type"]
@@ -300,9 +359,15 @@ def _resolve_schedule(db, employee_code: str, work_date: date, *, base_only=Fals
         row["effective_non_working_periods"] = serialize(nonworking)
         row["is_effective"] = bool(working or nonworking or kind.startswith("OT_"))
         keys = {row["from_calendar_item_code"],row["to_calendar_item_code"]}-{None}
-        row["is_editable"] = not row["is_used"] and not any(
-            keys.intersection({later["from_calendar_item_code"],later["to_calendar_item_code"]})
-            for later in details[index+1:])
+        eligible = (not row["is_used"] and adjustment_is_unstarted(row, linked_dates, current_minute)
+                    and not any(keys.intersection({later["from_calendar_item_code"],later["to_calendar_item_code"]})
+                                for later in details[index+1:]))
+        if eligible:
+            days = frozenset(date.fromisoformat(str(linked_dates[k])) for k in keys)
+            if days not in history_cache:
+                history_cache[days] = schedule_has_history(db, employee_code, days=days)
+            eligible = not history_cache[days]
+        row["is_editable"] = eligible
     # A remaining partial leave displays its retained working time.
     for row in reversed(details):
         if row["effective_non_working_periods"] and row["adjustment_type"] in {"LEAVE","DAY_SWAP","TIME_SWAP","SHIFT_SWAP","OFF_DAY_SWAP"}:

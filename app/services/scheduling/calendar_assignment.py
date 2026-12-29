@@ -10,7 +10,8 @@ from app.models.employees import Employees
 from .group_configuration import now
 # DEV_SIMULATION: REMOVE BEFORE PRODUCTION
 from app.core.clock import business_now, business_today
-from .schedule_resolver import resolve_schedule, dt, adjustment_fits_master, _resolve_schedule
+from .schedule_resolver import (resolve_schedule, dt, adjustment_fits_master, _resolve_schedule,
+                                adjustment_is_unstarted, schedule_has_history)
 
 def one(db, table, key, value):
     row = db.execute(select(table).where(table.c[key] == value)).mappings().first()
@@ -27,18 +28,9 @@ def next_code(db, table, key, prefix):
 
 def ensure_schedule_unused(db, employee, *, days=None, from_date=None):
     """Protect recorded schedule identity even when an old adjustment has no usage flag."""
-    for name in ("at_time_record", "at_work_readiness"):
-        t = get_table(db, name)
-        stmt = select(t.c.employee_code).where(t.c.employee_code == employee)
-        if days is not None:
-            stmt = stmt.where(t.c.work_date.in_(days))
-        elif from_date is not None:
-            stmt = stmt.where(t.c.work_date >= from_date)
-        else:
-            raise ValueError("Schedule protection requires a date scope")
-        # Cancelled records and readiness history also preserve their schedule identity.
-        if db.execute(stmt.limit(1)).first():
-            raise HTTPException(409, "Schedule has attendance or readiness history; use a future date")
+    if schedule_has_history(db, employee, days=days, from_date=from_date):
+        raise HTTPException(409, "Schedule has attendance or readiness history; use a future date")
+
 
 def calendar_members(db, group_code, day):
     a = get_table(db, "at_employee_group_assignment")
@@ -362,17 +354,13 @@ def adjustment_cancel(db,code,reason,actor,allowed_employees=None):
         raise HTTPException(403,"Employee outside your team")
     if row["is_used"]:
         raise HTTPException(409,"Used adjustment cannot be cancelled")
-    dates = set()
+    date_by_code = {}
     for key in {row["from_calendar_item_code"],row["to_calendar_item_code"]}-{None}:
         item = one(db,c,"calendar_item_code",key)
-        day = datetime.fromisoformat(str(item["work_date"])).date()
-        # Until attendance integration marks is_used, prohibit changes to days
-        # already started; otherwise an existing punch could lose its schedule.
-        # ORIGINAL: if day <= now().date():
-        # DEV_SIMULATION: REMOVE BEFORE PRODUCTION
-        if day <= business_today():
-            raise HTTPException(409,"Only future unused adjustments may be cancelled")
-        dates.add(day)
+        date_by_code[key] = datetime.fromisoformat(str(item["work_date"])).date()
+    if not adjustment_is_unstarted(row, date_by_code, business_now()):
+        raise HTTPException(409,"Only unused adjustments whose intervals have not started may be cancelled")
+    dates = set(date_by_code.values())
     ensure_schedule_unused(db,employee,days=dates)
     keys = {row["from_calendar_item_code"],row["to_calendar_item_code"]}-{None}
     siblings = db.execute(select(t).where(t.c.assignment_code==row["assignment_code"],
@@ -401,7 +389,7 @@ def adjustment_cancel(db,code,reason,actor,allowed_employees=None):
 
 
 def adjustment_update(db,code,payload,actor,allowed_employees=None):
-    """Edit only unused future adjustments; preserve identity and audit history."""
+    """Edit only unused, unstarted adjustments; preserve identity and audit history."""
     writer_lock(db)
     t = get_table(db,"at_emp_shift_adjustment")
     a = get_table(db,"at_employee_group_assignment")
@@ -419,15 +407,16 @@ def adjustment_update(db,code,payload,actor,allowed_employees=None):
     # to rows with no later adjustments touching any affected calendar date.
     keys = {old["from_calendar_item_code"],old["to_calendar_item_code"],
             payload.from_calendar_item_code,payload.to_calendar_item_code}-{None}
-    days = set()
+    date_by_code = {}
     for key in keys:
         item = one(db,c,"calendar_item_code",key)
-        day = datetime.fromisoformat(str(item["work_date"])).date()
-        # ORIGINAL: if day <= now().date():
-        # DEV_SIMULATION: REMOVE BEFORE PRODUCTION
-        if day <= business_today():
-            raise HTTPException(409,"Only future unused adjustments may be edited")
-        days.add(day)
+        date_by_code[key] = datetime.fromisoformat(str(item["work_date"])).date()
+    current_minute = business_now()
+    if not adjustment_is_unstarted(old, date_by_code, current_minute):
+        raise HTTPException(409,"Only unused adjustments whose intervals have not started may be edited")
+    if not adjustment_is_unstarted(payload.model_dump(), date_by_code, current_minute):
+        raise HTTPException(409,"Updated adjustment must start after the current business minute")
+    days = set(date_by_code.values())
     ensure_schedule_unused(db,employee,days=days)
     siblings = db.execute(select(t).where(t.c.assignment_code==old["assignment_code"],
         t.c.adjustment_code!=code,
