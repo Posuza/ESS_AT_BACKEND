@@ -165,6 +165,8 @@ def test_ot_add_change_cancel_does_not_change_punch_window_or_require_readiness(
     overlay, punch=plan(db)
     assert overlay["ot_type"]=="FIXED"
     assert punch.snapshot["ot_type"]=="NONE" and punch.snapshot["overtime_periods"]==[]
+    from app.services.attendance_overtime import calculate_snapshot_overtime_minutes
+    assert calculate_snapshot_overtime_minutes(work_date=DAY,checkin="08:00",checkout="19:00",snapshot=punch.snapshot)==0
     assert punch.snapshot["checkout_close_at"]==before.snapshot["checkout_close_at"]
     assert report_leave(db,before.snapshot)["expected_ot_type"]=="FIXED"
     change=AdjustmentCreate(assignment_code="EGA1",adjustment_type="OT_CHANGE",from_calendar_item_code="CI1",
@@ -232,3 +234,63 @@ def test_off_day_replacement_and_partial_time_swap_stay_reporting_only(db):
     assert adjusted["work_periods"][-1]["end_at"].endswith("13:00:00")
     assert punch.planned_end_at==datetime(2027,1,4,17)
     assert plan(db,off)[1].day_type=="OFF"
+
+
+@pytest.mark.parametrize(
+    "master_mode, master_duration, kind, source, target, expected_mode, expected_end, authorized_minutes",
+    [
+        ("FIXED", 120, "OT_CHANGE", ("17:00", "19:00"), ("17:00", "21:00"), "FIXED", "21:00:00", 120),
+        ("FIXED", 120, "OT_CANCEL", ("17:00", "19:00"), None, "NONE", None, 120),
+        ("FLEXIBLE", None, "OT_CANCEL", None, None, "NONE", None, 180),
+    ],
+)
+def test_master_ot_authorization_and_recorded_minutes_survive_personal_adjustments(
+        db, monkeypatch, master_mode, master_duration, kind, source, target,
+        expected_mode, expected_end, authorized_minutes):
+    """Changing/cancelling personal OT is a reporting update only, even after checkout."""
+    from types import SimpleNamespace
+    from app.services import location_authorization
+    from app.services.attendance_overtime import recorded_overtime_minutes
+    from app.services.scheduling.attendance_schedule import published_plans
+
+    monkeypatch.setattr(location_authorization, "uses_direct_locations", lambda db: False)
+    db.execute(text("UPDATE at_group_shift SET ot_type=:mode, ot_duration=:duration"),
+               {"mode": master_mode, "duration": master_duration})
+    db.commit()
+    before = published_plans(db, "E1", DAY)[0]
+    db.execute(text("INSERT INTO at_work_readiness VALUES ('E1','2027-01-04')"))
+    db.execute(text("INSERT INTO at_time_record VALUES ('E1','2027-01-04','2027-01-04 08:00:00','2027-01-04 20:00:00')"))
+    mark_group_schedule_used(db, before.snapshot, "E1")
+    db.commit()
+
+    record = SimpleNamespace(work_date=DAY, checkin=datetime(2027, 1, 4, 8),
+                             checkout=datetime(2027, 1, 4, 20))
+    assert recorded_overtime_minutes(db, record, before.snapshot) == authorized_minutes
+    values = dict(assignment_code="EGA1", adjustment_type=kind,
+                  from_calendar_item_code="CI1", reason="Personal reporting correction",
+                  ot_mode="NONE")
+    if source:
+        values.update(from_start_at=f"{DAY}T{source[0]}", from_end_at=f"{DAY}T{source[1]}")
+    if target:
+        values.update(to_calendar_item_code="CI1", to_start_at=f"{DAY}T{target[0]}",
+                      to_end_at=f"{DAY}T{target[1]}", ot_mode="FIXED", ot_duration=240)
+    adjustment = writes.adjustment_create(db, AdjustmentCreate(**values), "HR", hr_correction=True)
+
+    after = published_plans(db, "E1", DAY)[0]
+    # Neither the published master session nor its recording windows may
+    # change, regardless of the personal OT record or attendance history.
+    assert after.snapshot == before.snapshot
+    assert recorded_overtime_minutes(db, record, after.snapshot) == authorized_minutes
+    report = report_leave(db, after.snapshot)
+    assert report["expected_ot_type"] == expected_mode
+    assert report["report_adjustment_codes"] == [adjustment["adjustment_code"]]
+    if expected_end:
+        assert report["expected_overtime_periods"][-1]["end_at"].endswith(expected_end)
+    else:
+        assert report["expected_overtime_periods"] == []
+    assert db.execute(text("SELECT count(*) FROM at_work_readiness")).scalar_one() == 1
+    assert str(db.execute(text("SELECT checkout FROM at_time_record")).scalar_one()) == "2027-01-04 20:00:00"
+    assert db.execute(text("SELECT count(*) FROM at_emp_shift_log")).scalar_one() == 1
+    writes.adjustment_cancel(db, adjustment["adjustment_code"], "", "HR", hr_correction=True)
+    assert published_plans(db, "E1", DAY)[0].snapshot == before.snapshot
+    assert report_leave(db, before.snapshot)["expected_ot_type"] == master_mode
