@@ -84,10 +84,16 @@ def direct_location_payloads(db, employee_code, work_date):
     from sqlalchemy import inspect
     if not uses_direct_locations(db) or not inspect(db.connection()).has_table("at_unassigned_location"):
         return []
-    if active_unassigned(db,employee_code) is not None:
+    grant = active_unassigned(db, employee_code)
+    if grant is not None:
         return [dict(location_type="UNSPECIFIED",location_id=None,
                      location_name="ลงเวลาได้ทุกพื้นที่ (ชั่วคราว)",latitude=None,longitude=None,
-                     radius_meter=None,grace_meter=None,allowed_actions=["CHECKIN","CHECKOUT"])]
+                     radius_meter=None,grace_meter=None,allowed_actions=["CHECKIN","CHECKOUT"],
+                     temporary_permission=dict(
+                         reason=grant["reason"],
+                         effective_from=grant["effective_from"].isoformat(),
+                         effective_to=grant["effective_to"].isoformat(),
+                     ))]
     from app.services.attendance_group_gate import permitted_group_sites, group_site_payload
     return [dict(group_site_payload(site),location_type="GROUP_ASSIGNMENT",
                  allowed_actions=["CHECKIN","CHECKOUT"])

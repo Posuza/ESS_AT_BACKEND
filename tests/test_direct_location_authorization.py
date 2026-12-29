@@ -78,6 +78,11 @@ class LocationAuthorizationTests(unittest.TestCase):
                     self.assertEqual(rows[0]["location_type"], "UNSPECIFIED")
                     self.assertIsNone(rows[0]["location_id"])
                     self.assertEqual(rows[0]["allowed_actions"], ["CHECKIN", "CHECKOUT"])
+                    self.assertEqual(rows[0]["temporary_permission"], {
+                        "reason": "test",
+                        "effective_from": (now-timedelta(hours=1)).isoformat(),
+                        "effective_to": (now+timedelta(hours=1)).isoformat(),
+                    })
                     self.assertEqual(punch_location_type(db, "123456", "GROUP_ASSIGNMENT", None), "UNSPECIFIED")
                     for emp in ("234567", "345678", "456789", "567890"):
                         self.assertEqual(direct_location_payloads(db, emp, now.date()), [])
