@@ -131,11 +131,8 @@ def get_attendance_context(
         "reason": plan.reason if plan else None,
         "allowed_locations": [],
     }
-    from app.services.attendance_group_gate import permitted_group_sites, policy_group_sites, group_site_payload
     from app.services.attendance_group_gate import effective_group_location_payloads
     response['group_locations']=effective_group_location_payloads(db,actor.employee_code,selected_date)
-    from app.services.attendance_group_gate import group_names_by_location, group_name
-    group_names_by_site=group_names_by_location(db,actor.employee_code,selected_date)
 
     from app.services.attendance_group_gate import group_location_statuses
     response['group_location_statuses'] = group_location_statuses(db, actor.employee_code, selected_date)
@@ -169,56 +166,10 @@ def get_attendance_context(
                 "checkout_close": window.checkout_close.isoformat(),
             })
 
-    locations: dict[tuple[str, int | None], dict] = {}
-    if (plan.snapshot or {}).get("assignment_code"):
-        from app.services.location_authorization import direct_location_payloads
-        response["allowed_locations"] = direct_location_payloads(db,actor.employee_code,selected_date)
-        return response
-    for action, location_type, location_id in (
-        ("CHECKIN", plan.checkin_location_type, plan.checkin_location_id),
-        ("CHECKOUT", plan.checkout_location_type, plan.checkout_location_id),
-    ):
-        if location_type in ('GROUP_ASSIGNMENT','MULTI_GROUP_ASSIGNMENT'):
-            selected_group=(plan.snapshot or {}).get(action.lower()+'_group_code')
-            for site in policy_group_sites(db,actor.employee_code,selected_date,location_type,selected_group):
-                key=('SPECIFIED',site.location_id)
-                item=locations.setdefault(key,group_site_payload(site))
-                item['assignment_status']=response['group_location_statuses'].get(str(site.location_id))
-                item['group_names']=group_names_by_site.get(site.location_id, [])
-                if action not in item['allowed_actions']: item['allowed_actions'].append(action)
-            continue
-        key = (location_type, location_id)
-        item = locations.get(key)
-        if item is None:
-            location = db.get(SiteLocation, location_id) if location_id is not None else None
-            fallback_code = "SPECIFIED" if location_type == "SPECIFIED" else "UNSPECIFIED"
-            fallback_name = (
-                "สถานที่ลงทะเบียนที่เข้าเงื่อนไข"
-                if location_type == "SPECIFIED"
-                else "สถานที่นอกระบบ"
-            )
-            item = {
-                "location_id": location_id,
-                "location_type": location_type,
-                "contract_code": location.contract_code if location else fallback_code,
-                "location_name": location.location_name if location else fallback_name,
-                "latitude": float(location.latitude) if location and location.latitude is not None else None,
-                "longitude": float(location.longitude) if location and location.longitude is not None else None,
-                "radius_meter": location.radius_meter if location else None,
-                "grace_meter": location.grace_meter if location else None,
-                "location_detail": location.location_detail if location else None,
-
-
-                "allowed_actions": [],
-            }
-            if plan.snapshot:
-                rule = (plan.snapshot.get("location_rules_snapshot") or {}).get(action.lower()) or {}
-                for field in ("latitude", "longitude", "radius_meter", "grace_meter"):
-                    item[field] = float(rule[field]) if rule.get(field) is not None else None
-                item["location_name"] = rule.get("name") or fallback_name
-            locations[key] = item
-        item["allowed_actions"].append(action)
-    response["allowed_locations"] = list(locations.values())
+    # The current employee authorization is authoritative for all work plans,
+    # including recorded sessions, not the historical shift location policy.
+    from app.services.location_authorization import direct_location_payloads
+    response["allowed_locations"] = direct_location_payloads(db, actor.employee_code, selected_date)
     return response
 
 

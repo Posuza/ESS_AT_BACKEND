@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from app.models.location_redesign import regular, unassigned
 import unittest
 
-from app.services.location_authorization import authorization_status, punch_location_type
+from app.services.location_authorization import authorization_status, direct_location_payloads, punch_location_type
 
 class LocationAuthorizationTests(unittest.TestCase):
     def test_status(self):
@@ -49,3 +49,37 @@ class LocationAuthorizationTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as error:
             punch_location_type(None, "123456", "UNSPECIFIED", None)
         self.assertEqual(error.exception.status_code, 503)
+
+    def test_unrestricted_context_requires_current_employee_grant(self):
+        engine = create_engine("sqlite://")
+        metadata = MetaData()
+        regular.to_metadata(metadata)
+        grants = unassigned.to_metadata(metadata)
+        now = datetime(2026, 12, 29, 14)
+        try:
+            metadata.create_all(engine)
+            with Session(engine) as db:
+                for code, emp, active, start, end in [
+                    ("active", "123456", 1, -1, 1),
+                    ("expired", "234567", 1, -2, -1),
+                    ("upcoming", "345678", 1, 1, 2),
+                    ("cancelled", "456789", 0, -1, 1),
+                ]:
+                    db.execute(insert(grants), dict(
+                        unassigned_location_code=code, employee_code=emp,
+                        effective_from=now+timedelta(hours=start),
+                        effective_to=now+timedelta(hours=end),
+                        is_active=active, created_by="123456", reason="test",
+                    ))
+                with patch("app.services.location_authorization.now_bangkok", return_value=now), \
+                     patch("app.services.attendance_group_gate.permitted_group_sites", return_value=[]):
+                    rows = direct_location_payloads(db, "123456", now.date())
+                    self.assertEqual(len(rows), 1)
+                    self.assertEqual(rows[0]["location_type"], "UNSPECIFIED")
+                    self.assertIsNone(rows[0]["location_id"])
+                    self.assertEqual(rows[0]["allowed_actions"], ["CHECKIN", "CHECKOUT"])
+                    self.assertEqual(punch_location_type(db, "123456", "GROUP_ASSIGNMENT", None), "UNSPECIFIED")
+                    for emp in ("234567", "345678", "456789", "567890"):
+                        self.assertEqual(direct_location_payloads(db, emp, now.date()), [])
+        finally:
+            engine.dispose()
