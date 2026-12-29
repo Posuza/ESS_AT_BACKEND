@@ -17,13 +17,13 @@ def resolved():
 
 def test_missing_calendar_has_no_session():
     db=Mock()
-    with patch("app.services.scheduling.schedule_resolver.resolve_schedule",return_value=None):
+    with patch("app.services.scheduling.schedule_resolver.resolve_attendance_schedule",return_value=None):
         assert schedule.published_plans(db,EMPLOYEE,DAY)==[]
     db.execute.assert_not_called()
 
 def test_live_virtual_session_without_history():
     db=Mock()
-    with patch("app.services.scheduling.schedule_resolver.resolve_schedule",return_value=resolved()), \
+    with patch("app.services.scheduling.schedule_resolver.resolve_attendance_schedule",return_value=resolved()), \
          patch("app.services.location_authorization.uses_direct_locations",return_value=True), \
          patch("app.services.location_authorization.direct_location_payloads",return_value=[]):
         plan=schedule.published_plans(db,EMPLOYEE,DAY)[0]
