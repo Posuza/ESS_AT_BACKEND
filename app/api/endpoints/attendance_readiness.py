@@ -1,6 +1,7 @@
 """Authenticated employee readiness; never accepts an employee code from the UI."""
 from __future__ import annotations
 from pydantic import AliasChoices
+from app.core.attendance_session_code import GROUP_SESSION_CODE_PATTERN
 from app.api.dependencies.employee import employee_required
 from app.core.at_auditlog import audit_event
 from app.core.registries.service import at_audit_message as audit_messages
@@ -24,7 +25,7 @@ router = APIRouter(prefix="/attendance", tags=["attendance"])
 class ReadinessSubmission(BaseModel):
     status: Literal["READY", "NOT_READY"] = "READY"
     work_date: date | None = None
-    schedule_session_id: Annotated[str,Field(pattern=r"^D[A-Za-z0-9]+[0-9]{8}-[1-9][0-9]*$")] | None = Field(default=None, validation_alias=AliasChoices("emp_shift_code", "day_item_code", "schedule_session_id"))
+    schedule_session_id: Annotated[str,Field(pattern=GROUP_SESSION_CODE_PATTERN)] | None = Field(default=None, validation_alias=AliasChoices("emp_shift_code", "day_item_code", "schedule_session_id"))
     remark: str | None = Field(default=None, max_length=500)
 
 

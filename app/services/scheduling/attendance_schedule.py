@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
-from hashlib import sha256
 from datetime import date, datetime, timedelta
 
 from app.core.table_registry import get_table
+from app.core.attendance_session_code import make_group_session_code
 from sqlalchemy import select, Table, MetaData, func
 from sqlalchemy.orm import Session
 
@@ -154,9 +154,8 @@ def group_plans(resolved, employee_code, work_date):
     duration = resolved.get("attendance_duration_type",resolved["duration_type"])
     # One attendance session per day; preserve disjoint intervals in snapshot.
     # OT-only days are not silently treated as authorized working sessions.
-    identity = json.dumps([employee_code,work_date.isoformat(),resolved["assignment_code"],
-                           resolved["calendar_item_code"]],separators=(",",":"))
-    code = "GS" + sha256(identity.encode()).hexdigest()[:48]
+    code = make_group_session_code(employee_code,work_date,resolved["assignment_code"],
+                                   resolved["calendar_item_code"])
     fixed = resolved.get("base_overtime_periods",resolved["overtime_periods"])
     data = {**resolved,"adjusted_work_periods":resolved["work_periods"],"adjusted_day_type":resolved["day_type"],
             "adjusted_overtime_periods":resolved["overtime_periods"],"adjusted_ot_type":resolved["ot_type"],
