@@ -75,7 +75,10 @@ def test_leave_after_readiness_and_checkin_then_hr_correction(db):
         writes.adjustment_update(db,row["adjustment_code"],payload("12:00","17:00"),"TEAM",{"E1"})
     db.rollback()
     writes.adjustment_update(db,row["adjustment_code"],payload("12:00","17:00"),"HR",hr_correction=True)
-    assert db.execute(text("SELECT is_used FROM at_emp_shift_adjustment")).scalar_one()==1
+    assert db.execute(text("SELECT is_used FROM at_emp_shift_adjustment")).scalar_one()==0
+    from json import loads
+    old_flag = db.execute(text("SELECT before_data FROM at_emp_shift_log WHERE action='ADJUSTMENT_UPDATE'")).scalar_one()
+    assert loads(old_flag)["is_used"]==1
     assert report_leave(db,after.snapshot)["leave_minutes"]==300
     assert after.planned_end_at==datetime(2027,1,4,17)
     writes.adjustment_cancel(db,row["adjustment_code"],"","HR",hr_correction=True)
@@ -119,3 +122,16 @@ def test_future_master_change_keeps_leave_and_revalidates(db):
     assert resolved["adjustments"][0]["master_compatible"]
     assert resolved["adjustments"][0]["adjustment_code"]==row["adjustment_code"]
     assert punch.day_type=="WORK" and report_leave(db,punch.snapshot)["leave_minutes"]==240
+
+
+def test_legacy_punch_codes_do_not_relock_independent_leave(db):
+    row=writes.adjustment_create(db,payload("13:00","17:00"),"HR",hr_correction=True)
+    legacy=dict(assignment_code="EGA1",group_shift_code="S-FULL-V1",
+                adjustment_codes=[row["adjustment_code"]])
+    mark_group_schedule_used(db,legacy,"E1")
+    assert db.execute(text("SELECT is_used FROM at_emp_shift_adjustment")).scalar_one()==0
+    # A structural dependency must still protect both records on this day.
+    db.execute(text("INSERT INTO at_emp_shift_adjustment (adjustment_code,assignment_code,adjustment_type,from_calendar_item_code,is_used) VALUES ('ADJ99','EGA1','TIME_SWAP','CI1',0)"))
+    legacy["adjustment_codes"].append("ADJ99")
+    mark_group_schedule_used(db,legacy,"E1")
+    assert db.execute(text("SELECT is_used FROM at_emp_shift_adjustment ORDER BY adjustment_code")).scalars().all()==[1,1]

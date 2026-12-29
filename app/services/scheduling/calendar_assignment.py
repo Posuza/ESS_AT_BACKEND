@@ -481,6 +481,10 @@ def adjustment_update(db,code,payload,actor,allowed_employees=None,*,hr_correcti
             raise HTTPException(409,"Adjustment changed concurrently")
         validate_adjustment(db,payload,allowed_employees,hr_correction=hr_correction and independent)
         values = {**old, **payload.model_dump(), "updated_by":actor,"updated_at":now()}
+        if independent:
+            # Only structural attendance adjustments need a usage lock.
+            # The old flag remains in the immutable UPDATE before_data.
+            values["is_used"] = 0
         db.execute(insert(t).values(**values))
         for day in days:
             resolved = resolve_schedule(db,employee,day)
