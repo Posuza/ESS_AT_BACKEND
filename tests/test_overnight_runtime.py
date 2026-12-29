@@ -3,7 +3,7 @@ import os
 from datetime import date, datetime, time
 from unittest.mock import patch
 import pytest
-from sqlalchemy import create_engine, MetaData, Table, Column, String, Date, select, insert, inspect
+from sqlalchemy import create_engine, MetaData, Table, Column, String, Date, DateTime, select, insert, inspect
 from sqlalchemy.orm import Session
 from app.models.group_scheduling import employee_group, group_shift, calendar_item, employee_group_assignment, emp_shift_adjustment
 from app.models.attendance_tables import emp_shift_log
@@ -32,7 +32,10 @@ def test_overnight_schedules_and_adjustments(url):
     md=MetaData()
     g,s,c,a,j,h=[t.to_metadata(md) for t in (employee_group,group_shift,calendar_item,employee_group_assignment,emp_shift_adjustment,emp_shift_log)]
     for name in ("at_time_record","at_work_readiness"):
-        Table(name,md,Column("code",String(80),primary_key=True),Column("employee_code",String(20)),Column("work_date",Date))
+        columns = [Column("code",String(80),primary_key=True),Column("employee_code",String(20)),Column("work_date",Date)]
+        if name == "at_time_record":
+            columns.append(Column("checkout",DateTime))
+        Table(name,md,*columns)
     created=False
     try:
         assert not set(inspect(engine).get_table_names()) & set(md.tables), "Tests require empty disposable tables"
@@ -61,7 +64,13 @@ def test_overnight_schedules_and_adjustments(url):
             assert window.checkout_close.date()==date(2027,1,5)
             with patch("app.services.scheduling.calendar_assignment.now",return_value=datetime(2027,1,1)):
                 adjustment_create(db,AdjustmentCreate(assignment_code="EGA1",adjustment_type="LEAVE",from_calendar_item_code="CI1",from_start_at="2027-01-05T01:30",from_end_at="2027-01-05T02:30",reason="Test overnight leave"),"ADMIN")
-            assert resolve_schedule(db,"TEST01",day)["work_periods"]==[dict(start_at="2027-01-05T02:30:00",end_at="2027-01-05T06:00:00")]
+            adjusted = resolve_schedule(db,"TEST01",day)
+            assert adjusted["work_periods"]==[dict(start_at="2027-01-05T02:30:00",end_at="2027-01-05T06:00:00")]
+            assert adjusted["attendance_work_periods"]==resolved["work_periods"]
+            adjusted_plan=group_plans(adjusted,"TEST01",day)[0]
+            adjusted_window=build_recording_window(db,adjusted_plan)
+            assert adjusted_window.checkin_open==window.checkin_open
+            assert adjusted_window.checkout_close==window.checkout_close
             assert db.scalar(select(h.c.action))=="ADJUSTMENT_CREATE"
             with pytest.raises(HTTPException):
                 shift_interval(db,dict(row,group_shift_code="MISSING-HALF-SECOND-V1"),day)

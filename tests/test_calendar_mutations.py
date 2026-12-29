@@ -40,10 +40,12 @@ def test_atomic_bulk_and_future_edit():
             assert calendar_update(db,code,change,"ADMIN")["day_type"]=="HOLIDAY"
             with pytest.raises(HTTPException):
                 calendar_update(db,code,change,"ADMIN")
-            db.execute(insert(adj).values(adjustment_code="ADJ1",assignment_code="EGA1",adjustment_type="LEAVE",from_calendar_item_code=code,created_by="ADMIN"))
+            db.execute(insert(adj).values(adjustment_code="ADJ1",assignment_code="EGA1",adjustment_type="DAY_SWAP",from_calendar_item_code=code,to_calendar_item_code=rows[1]["calendar_item_code"],created_by="ADMIN"))
             db.commit()
             current=CalendarCreate(**{**original.model_dump(),"day_type":"HOLIDAY"})
-            with pytest.raises(HTTPException):
+            # Structural dependencies must still block master changes; leave-only
+            # calendar edits are covered by test_leave_workflow.
+            with pytest.raises(HTTPException, match="Calendar date has dependent swap or OT adjustments"):
                 calendar_update(db,code,CalendarUpdate(**original.model_dump(),expected=current),"ADMIN")
             assert db.scalar(select(c.c.day_type).where(c.c.calendar_item_code==code))=="HOLIDAY"
     finally:
